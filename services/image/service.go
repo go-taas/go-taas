@@ -137,6 +137,11 @@ type Service struct {
 	// the import RPC fails closed.
 	importer Importer
 
+	// deleter removes registry artifacts; set when the internal Harbor is
+	// configured. Deletion runs in a background worker so the HTTP delete can
+	// answer before the registry round-trip finishes.
+	deleter Deleter
+
 	// nodeMatcher validates a warmup node selector against the live node
 	// set so a selector that matches nothing fails fast with the labels
 	// the cluster actually carries. Nil until wired: no pre-check.
@@ -172,6 +177,15 @@ type Importer interface {
 	// Import copies the image at srcRef to dstRef, authenticating with
 	// the given credentials.
 	Import(ctx context.Context, srcRef string, srcCreds *registry.Credentials, dstRef string, dstCreds *registry.Credentials) error
+}
+
+// Deleter removes one image reference from the registry that holds it. It
+// is implemented by the registry package (skopeo delete) and injected at
+// wiring time so the image module never shells out itself.
+type Deleter interface {
+	// Delete removes the manifest the reference points at. The reference
+	// is "host/project/name:tag"; creds are the registry account.
+	Delete(ctx context.Context, ref string, creds *registry.Credentials) error
 }
 
 // AuditRecorder is the best-effort, non-fatal audit recorder seam
@@ -216,6 +230,16 @@ func NewWithRepositories(repo *Repository, tasks *WarmupTaskRepository) *Service
 // platform alone.
 func (s *Service) SetPlatformAdminGuard(g PlatformAdminGuard) { s.platformAdminGuard = g }
 
+// CheckDeleteGuard re-runs the injected reference guard. The deletion worker
+// calls it right before it removes an artifact, so a service created after
+// the delete request cannot lose the image it references.
+func (s *Service) CheckDeleteGuard(ctx context.Context, imageID string) error {
+	if s.deleteGuard == nil {
+		return nil
+	}
+	return s.deleteGuard(ctx, imageID)
+}
+
 // SetDeleteGuard installs the delete-image reference guard (D7). It
 // must be called before the service starts serving.
 func (s *Service) SetDeleteGuard(guard DeleteGuard) {
@@ -238,6 +262,14 @@ func (s *Service) SetImporter(imp Importer) {
 // wired. It lets the server wiring decide whether to start the import
 // worker.
 func (s *Service) Importer() Importer { return s.importer }
+
+// SetDeleter injects the registry deleter used by the asynchronous image
+// deletion. Nil leaves the platform unable to remove registry artifacts, so
+// DeleteImage falls back to removing only the catalog row.
+func (s *Service) SetDeleter(d Deleter) { s.deleter = d }
+
+// Deleter returns the injected registry deleter (nil when unconfigured).
+func (s *Service) Deleter() Deleter { return s.deleter }
 
 // SetCardTypesProvider installs the live card-type provider from the
 // accelerator inventory (feature #19, AD11). It must be called before
@@ -975,6 +1007,31 @@ func (s *Service) DeleteImage(ctx context.Context, req *imagev1.DeleteImageReque
 			return nil, err
 		}
 	}
+	img, err := repo.FindByID(ctx, req.GetImageId())
+	if err != nil {
+		return nil, err
+	}
+	// An image the platform pushed into its own Harbor must be removed from
+	// the registry before the catalog row goes away, otherwise the row
+	// disappears while the artifact stays behind. The row turns "deleting"
+	// now and the background worker removes the artifact, then the row.
+	if s.needsRegistryRemoval(img) {
+		if err := repo.MarkDeleting(ctx, img.ID); err != nil {
+			return nil, err
+		}
+		s.recordAudit(ctx, &audit.AuditEvent{
+			OrganizationID: "",
+			ActorUserID:    "admin",
+			ActorType:      "user",
+			Action:         "image.delete",
+			ResourceType:   "image",
+			ResourceID:     img.ID,
+			Result:         "accepted",
+		})
+		return &imagev1.DeleteImageResponse{Response: okResponse()}, nil
+	}
+	// An external reference (seeded from config) has no artifact inside the
+	// platform's Harbor, so dropping the row is the whole deletion.
 	if err := repo.Delete(ctx, req.GetImageId()); err != nil {
 		return nil, err
 	}
@@ -989,6 +1046,42 @@ func (s *Service) DeleteImage(ctx context.Context, req *imagev1.DeleteImageReque
 		Result:         "success",
 	})
 	return &imagev1.DeleteImageResponse{Response: okResponse()}, nil
+}
+
+// needsRegistryRemoval reports whether the image's reference points into the
+// platform's own Harbor project, i.e. whether the platform owns the artifact
+// and must delete it before dropping the row.
+func (s *Service) needsRegistryRemoval(img *Image) bool {
+	if s.deleter == nil {
+		return false
+	}
+	cfg := config.GetConfig()
+	if cfg == nil || strings.TrimSpace(cfg.Image.Harbor.URL) == "" {
+		return false
+	}
+	project := strings.TrimSpace(cfg.Image.Harbor.Project)
+	if project == "" {
+		project = "taas"
+	}
+	// Imported and uploaded images are catalogued as
+	// "<harbor host>/<project>/<name>" (see deriveImportTarget), so the
+	// prefix is what tells an owned artifact from an external reference.
+	host := strings.TrimSuffix(strings.TrimSuffix(strings.TrimSpace(cfg.Image.Harbor.URL), "/"), ":443")
+	host = strings.TrimPrefix(strings.TrimPrefix(host, "https://"), "http://")
+	return strings.HasPrefix(img.Name, host+"/"+project+"/")
+}
+
+// HarborCredentials returns the registry account the platform pushes and
+// deletes with. Empty when the Harbor is not configured.
+func (s *Service) HarborCredentials() *registry.Credentials {
+	cfg := config.GetConfig()
+	if cfg == nil || strings.TrimSpace(cfg.Image.Harbor.URL) == "" {
+		return nil
+	}
+	return &registry.Credentials{
+		Username: cfg.Image.Harbor.Username,
+		Password: cfg.Image.Harbor.Password,
+	}
 }
 
 // TriggerWarmup enqueues a pre-pull task: it writes the task row
@@ -1148,6 +1241,7 @@ func rowToSummary(row *Image) *imagev1.ImageSummary {
 		Engine:      row.Engine,
 		CreatedAt:   row.CreatedAt.Unix(),
 		Description: row.Description,
+		State:       row.State,
 	}
 }
 

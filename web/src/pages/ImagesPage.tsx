@@ -52,8 +52,8 @@ export default function ImagesPage() {
   // Read from the server so the page never hard-codes a host or project.
   const [registry, setRegistry] = useState<ImageRegistryConfig | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (quiet = false) => {
+    if (!quiet) setLoading(true);
     setError('');
     try {
       const params = new URLSearchParams({
@@ -71,13 +71,22 @@ export default function ImagesPage() {
     } catch (e) {
       setError(e instanceof Error ? e.message : t('images.loadFailed'));
     } finally {
-      setLoading(false);
+      if (!quiet) setLoading(false);
     }
   }, [orgId, offset, accelerator, engine, t]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  // A deletion finishes on the server (Harbor first, then the row), so the
+  // page polls while any row is still deleting and picks up the final state.
+  const hasDeleting = images.some((img) => img.state === 'deleting');
+  useEffect(() => {
+    if (!hasDeleting) return undefined;
+    const timer = window.setInterval(() => void load(true), 2000);
+    return () => window.clearInterval(timer);
+  }, [hasDeleting, load]);
 
   useEffect(() => {
     api
@@ -252,6 +261,16 @@ export default function ImagesPage() {
                   <td>
                     <strong className="mono">{img.name}</strong>
                     <span className="mono muted">:{img.tag}</span>
+                    {img.state === 'deleting' && (
+                      <span
+                        className="badge info"
+                        data-testid={`image-deleting-${img.name}`}
+                        title={t('images.deleteQueuedHint')}
+                        style={{ marginLeft: 8 }}
+                      >
+                        {t('images.state.deleting')}
+                      </span>
+                    )}
                   </td>
                   <td>{img.accelerator}</td>
                   <td>{img.engine}</td>
@@ -265,28 +284,30 @@ export default function ImagesPage() {
                   </td>
                   <td>{formatTime(img.createdAt)}</td>
                   <td onClick={(e) => e.stopPropagation()}>
-                    <RowActionsMenu
-                      label={t('common.actionsFor', { name: img.name })}
-                      testId={`image-actions-${img.name}`}
-                      actions={[
-                        {
-                          key: `warmup-${img.name}`,
-                          label: t('images.warmup'),
-                          onClick: () => setWarmupTarget(img),
-                        },
-                        {
-                          key: `edit-${img.name}`,
-                          label: t('common.edit'),
-                          onClick: () => setEditTarget(img),
-                        },
-                        {
-                          key: `delete-${img.name}`,
-                          label: t('common.delete'),
-                          danger: true,
-                          onClick: () => setDeleteTarget(img),
-                        },
-                      ]}
-                    />
+                    {img.state !== 'deleting' && (
+                      <RowActionsMenu
+                        label={t('common.actionsFor', { name: img.name })}
+                        testId={`image-actions-${img.name}`}
+                        actions={[
+                          {
+                            key: `warmup-${img.name}`,
+                            label: t('images.warmup'),
+                            onClick: () => setWarmupTarget(img),
+                          },
+                          {
+                            key: `edit-${img.name}`,
+                            label: t('common.edit'),
+                            onClick: () => setEditTarget(img),
+                          },
+                          {
+                            key: `delete-${img.name}`,
+                            label: t('common.delete'),
+                            danger: true,
+                            onClick: () => setDeleteTarget(img),
+                          },
+                        ]}
+                      />
+                    )}
                   </td>
                 </tr>
               ))}

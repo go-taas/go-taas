@@ -837,7 +837,7 @@ export const zh: Record<string, string> = {
   'images.editNote': '只有描述可编辑',
   'images.updateFailed': '更新镜像失败',
   'images.deleteTitle': '删除 {name}:{tag}？',
-  'images.deleteBody': '这将从目录中移除该镜像。引用它的推理服务必须先删除',
+  'images.deleteBody': '平台会先从 Harbor 删除该镜像，删除完成后才移除目录记录。删除期间该镜像显示为“删除中”。引用它的推理服务必须先删除',
   'images.deleteFailed': '删除镜像失败',
   'images.warmupTitle': '预热 {name}:{tag}',
   'images.warmupNote': '在与选择器匹配的节点上预拉取镜像。控制器会在每个匹配节点上运行一个短时辅助 pod',
@@ -882,9 +882,11 @@ export const zh: Record<string, string> = {
   'images.uploadState.failed': '失败',
   'images.uploadState.cancelled': '已取消',
   'images.viewImage': '查看镜像',
+  'images.state.deleting': '删除中',
+  'images.deleteQueuedHint': '正在从 Harbor 删除，完成后自动移除',
   'images.importSuccess': '镜像导入已开始，复制完成后会出现在目录中',
   'images.updateSuccess': '镜像“{name}”已更新',
-  'images.deleteSuccess': '镜像“{name}”已删除',
+  'images.deleteSuccess': '镜像“{name}”已开始删除，Harbor 清理完成后会自动从目录移除',
   'images.warmupSuccess': '已开始预热镜像“{name}”',
 
   // ---- Billing Invoices ----

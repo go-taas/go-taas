@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"time"
 
 	goredis "github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
@@ -161,6 +162,10 @@ func main() {
 	// whenever the Harbor registry is configured.
 	if cfg.Image.Harbor.URL != "" {
 		imageSvc.SetImporter(registry.NewSkopeoImporter())
+		// The same skopeo bridge removes an image's artifact when the operator
+		// deletes it, so a catalog row never vanishes while Harbor keeps the
+		// image.
+		imageSvc.SetDeleter(registry.NewSkopeoImporter())
 		// The upload endpoint stages a `docker save` archive and hands it to
 		// the same importer, so an upload lands exactly where a registry
 		// import does. The caller's identity is resolved here (the image
@@ -1019,6 +1024,18 @@ func main() {
 					imageSvc.Importer(),
 					cfg.Image.ImportWorker.Concurrency,
 					cfg.Image.ImportWorker.PollInterval,
+				))
+			}
+			// The image deletion worker removes the Harbor artifact of images
+			// marked deleting, then drops their catalog rows. It runs whenever
+			// the platform owns the registry it pushes to.
+			if cfg.Image.Harbor.URL != "" && imageSvc.Deleter() != nil {
+				srv.AddRunner(image.NewDeletionWorker(
+					image.NewRepository(gormDB),
+					imageSvc.Deleter(),
+					imageSvc.HarborCredentials,
+					imageSvc.CheckDeleteGuard,
+					2*time.Second,
 				))
 			}
 			// Feature #42: the batch worker and the retention runner.

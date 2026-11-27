@@ -659,6 +659,9 @@ export interface ImageSummary {
   lastWarmupState?: string;
   lastWarmupAt?: string;
   createdAt: string;
+  // state is the row lifecycle: empty for a usable image, "deleting" while
+  // the platform removes the Harbor artifact before dropping the row.
+  state?: string;
 }
 
 export interface InUseService {

@@ -108,6 +108,20 @@ func TestServiceListImages(t *testing.T) {
 	assert.Empty(t, resp.GetImages())
 }
 
+// TestServiceListImagesExposesDeletingState proves a row waiting for its
+// registry artifact to be removed is still listed, with the state the console
+// renders as "deleting", so the row does not vanish before Harbor is clean.
+func TestServiceListImagesExposesDeletingState(t *testing.T) {
+	svc, img := newServiceForTest(t)
+	ctx := context.Background()
+	require.NoError(t, svc.repo.MarkDeleting(ctx, img.ID))
+
+	resp, err := svc.ListImages(ctx, &imagev1.ListImagesRequest{})
+	require.NoError(t, err)
+	require.Len(t, resp.GetImages(), 1)
+	assert.Equal(t, ImageStateDeleting, resp.GetImages()[0].GetState())
+}
+
 func TestServiceListImagesInUseCount(t *testing.T) {
 	svc, img := newServiceForTest(t)
 	ctx := context.Background()

@@ -27,9 +27,24 @@ type Image struct {
 	Engine string `gorm:"size:64;not null"`
 	// Description is free-text build notes, the only editable field (D6).
 	Description string `gorm:"size:1024;not null;default:''"`
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	// State is the row's lifecycle state: empty for a usable catalog entry,
+	// ImageStateDeleting while the platform removes the registry artifact.
+	// The row outlives the delete request so the console can show the image
+	// as "deleting" until Harbor confirms the removal.
+	State     string `gorm:"size:16;not null;default:'';index"`
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
+
+// Image lifecycle states. An empty state is a usable catalog entry; every
+// other value is transient and drives the console badge.
+const (
+	ImageStateActive   = ""
+	ImageStateDeleting = "deleting"
+)
+
+// IsDeleting reports whether the platform is removing the registry artifact.
+func (img *Image) IsDeleting() bool { return img.State == ImageStateDeleting }
 
 // TableName overrides the default GORM table name.
 func (Image) TableName() string { return "images" }

@@ -285,6 +285,10 @@ message ImageSummary {
   // last_warmup_at is the update time of the newest warmup task
   // (unix seconds, 0 when never warmed up).
   int64 last_warmup_at = 11;
+  // state is the row's lifecycle state: empty for a usable catalog entry,
+  // "deleting" while the platform removes the registry artifact. The console
+  // shows such a row as deleting and hides its actions until it is gone.
+  string state = 12;
 }
 
 message GetImageRequest {

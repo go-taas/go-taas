@@ -64,6 +64,49 @@ func (s *SkopeoImporter) Import(ctx context.Context, srcRef string, srcCreds *Cr
 	return nil
 }
 
+// Delete implements Deleter using `skopeo delete`: it removes one
+// manifest (the reference's current digest) from its registry.
+//
+// Missing artifacts are reported as an error; callers that treat "already
+// gone" as success use IsNotFound.
+func (s *SkopeoImporter) Delete(ctx context.Context, ref string, creds *Credentials) error {
+	args := []string{"delete"}
+	if creds != nil && creds.Username != "" {
+		args = append(args, "--creds", creds.Username+":"+creds.Password)
+	}
+	args = append(args, "docker://"+ref)
+	out, err := s.Runner(ctx, "skopeo", args...)
+	if err != nil {
+		return fmt.Errorf("registry: skopeo delete %s failed: %w: %s", ref, err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// DeletePatterns are the registry answers that mean "there is nothing left to
+// delete". A retried deletion must treat them as success, so the caller can
+// drop the catalog row instead of reverting it and retrying forever.
+var DeletePatterns = []string{
+	"manifest unknown",
+	"name unknown",
+	"not found",
+	"no such manifest",
+	"already deleted",
+}
+
+// IsNotFound reports whether a delete failure is a missing artifact.
+func IsNotFound(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	for _, pattern := range DeletePatterns {
+		if strings.Contains(msg, pattern) {
+			return true
+		}
+	}
+	return false
+}
+
 // ParseReference splits a container image reference into its registry
 // host, repository and tag. It returns the host, the repository (with
 // optional namespace) and the tag. A missing tag defaults to "latest".

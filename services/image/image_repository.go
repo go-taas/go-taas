@@ -112,6 +112,35 @@ func (r *Repository) Delete(ctx context.Context, id string) error {
 	return r.DB(ctx).Delete(&Image{}, "id = ?", id).Error
 }
 
+// MarkDeleting turns a row into a pending registry removal. It is idempotent:
+// a row already marked deleting keeps its state and the caller can still
+// treat the delete request as accepted.
+func (r *Repository) MarkDeleting(ctx context.Context, id string) error {
+	return r.DB(ctx).Model(&Image{}).
+		Where("id = ? AND state <> ?", id, ImageStateDeleting).
+		Updates(map[string]any{"state": ImageStateDeleting}).Error
+}
+
+// RevertDeleting restores a row the platform could not remove from the
+// registry, so the operator can retry instead of losing the catalog entry.
+func (r *Repository) RevertDeleting(ctx context.Context, id string) error {
+	return r.DB(ctx).Model(&Image{}).
+		Where("id = ? AND state = ?", id, ImageStateDeleting).
+		Updates(map[string]any{"state": ImageStateActive}).Error
+}
+
+// ListDeleting returns the rows waiting for their registry artifact to be
+// removed, oldest first so a stalled row is retried in order.
+func (r *Repository) ListDeleting(ctx context.Context, limit int) ([]*Image, error) {
+	var rows []*Image
+	if err := r.DB(ctx).
+		Where("state = ?", ImageStateDeleting).
+		Order("updated_at ASC").Limit(limit).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
 // CountAll returns the total number of image rows. It gates the
 // first-boot seed: a non-empty table is never re-seeded (D2).
 func (r *Repository) CountAll(ctx context.Context) (int64, error) {

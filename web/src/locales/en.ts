@@ -842,7 +842,7 @@ export const en: Record<string, string> = {
   'images.editNote': 'Only the description is editable.',
   'images.updateFailed': 'failed to update image',
   'images.deleteTitle': 'Delete {name}:{tag}?',
-  'images.deleteBody': 'This removes the image from the catalog. Inference services referencing it must be deleted first.',
+  'images.deleteBody': 'The platform removes the image from Harbor first and drops the catalog row only after the registry confirms it. The image shows as “deleting” meanwhile. Inference services referencing it must be deleted first.',
   'images.deleteFailed': 'failed to delete image',
   'images.warmupTitle': 'Warmup {name}:{tag}',
   'images.warmupNote': 'Pre-pull the image on nodes matching the selector. The controller runs a short helper pod per matching node.',
@@ -887,9 +887,11 @@ export const en: Record<string, string> = {
   'images.uploadState.failed': 'Failed',
   'images.uploadState.cancelled': 'Cancelled',
   'images.viewImage': 'View image',
+  'images.state.deleting': 'Deleting',
+  'images.deleteQueuedHint': 'Removing from Harbor; the row disappears when it is gone.',
   'images.importSuccess': 'Image import started; it will appear in the catalog when the copy finishes.',
   'images.updateSuccess': 'Image “{name}” updated.',
-  'images.deleteSuccess': 'Image “{name}” deleted.',
+  'images.deleteSuccess': 'Image “{name}” is being deleted; it leaves the catalog once Harbor is cleaned up.',
   'images.warmupSuccess': 'Warmup started for image “{name}”.',
 
   // ---- Billing Invoices ----

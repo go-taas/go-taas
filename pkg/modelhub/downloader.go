@@ -399,8 +399,9 @@ func (d *HTTPDownloader) downloadFileOnce(ctx context.Context, dlURL, dest strin
 	if offset > 0 {
 		flags = os.O_WRONLY | os.O_CREATE | os.O_APPEND
 	}
-	// #nosec G304 -- dest is derived from the validated model file list
-	// and the caller-provided destination directory.
+	// #nosec G304 G302 -- dest is derived from the validated model file list
+	// and the caller-provided destination directory; the group read bit is
+	// what lets the serving group share the weights volume.
 	out, err := os.OpenFile(dest, flags, 0o640)
 	if err != nil {
 		return fmt.Errorf("modelhub: create %s: %w", dest, err)
