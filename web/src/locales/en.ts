@@ -889,6 +889,7 @@ export const en: Record<string, string> = {
   'images.viewImage': 'View image',
   'images.state.deleting': 'Deleting',
   'images.deleteQueuedHint': 'Removing from Harbor; the row disappears when it is gone.',
+  'images.importCompleted': 'Image imported and registered in the catalog.',
   'images.importSuccess': 'Image import started; it will appear in the catalog when the copy finishes.',
   'images.updateSuccess': 'Image “{name}” updated.',
   'images.deleteSuccess': 'Image “{name}” is being deleted; it leaves the catalog once Harbor is cleaned up.',

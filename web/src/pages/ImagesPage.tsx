@@ -174,18 +174,22 @@ export default function ImagesPage() {
         )}
       </div>
 
-      {importOpen && (
-        <div className="downloads-section">
-          <ImageImportPanel
-            defaultOpen
-            registry={registry}
-            onDone={() => {
-              setNotice(t('images.importSuccess'));
-              void load();
-            }}
-          />
-        </div>
-      )}
+      {/* Kept mounted while collapsed: an import keeps running on the server,
+          so its poll keeps firing and the catalog refreshes when it lands. */}
+      <div className="downloads-section" style={{ display: importOpen ? undefined : 'none' }}>
+        <ImageImportPanel
+          defaultOpen
+          registry={registry}
+          onDone={() => {
+            setNotice(t('images.importSuccess'));
+            void load();
+          }}
+          onImported={() => {
+            setNotice(t('images.importCompleted'));
+            void load();
+          }}
+        />
+      </div>
 
       {/* Kept mounted while collapsed: the panel is only a view, so hiding it
           must not abort a running transfer — collapsing then reopening shows

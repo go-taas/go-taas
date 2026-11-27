@@ -884,6 +884,7 @@ export const zh: Record<string, string> = {
   'images.viewImage': '查看镜像',
   'images.state.deleting': '删除中',
   'images.deleteQueuedHint': '正在从 Harbor 删除，完成后自动移除',
+  'images.importCompleted': '镜像已导入并注册到目录',
   'images.importSuccess': '镜像导入已开始，复制完成后会出现在目录中',
   'images.updateSuccess': '镜像“{name}”已更新',
   'images.deleteSuccess': '镜像“{name}”已开始删除，Harbor 清理完成后会自动从目录移除',

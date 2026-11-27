@@ -37,11 +37,15 @@ export default function ImageImportPanel({
   defaultOpen = false,
   registry,
   onDone,
+  onImported,
 }: {
   defaultOpen?: boolean;
   registry: ImageRegistryConfig | null;
-  // onDone lets the page reload the catalog once the panel is happy.
+  // onDone runs after an import request was accepted (the copy just started).
   onDone?: () => void;
+  // onImported runs when a running import finished successfully, so the page
+  // can reload the catalog and show the image without a manual refresh.
+  onImported?: () => void;
 }) {
   const { orgId } = useOrg();
   const { t } = useI18n();
@@ -65,6 +69,17 @@ export default function ImageImportPanel({
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
   const pollRef = useRef<number | null>(null);
+  // activeIdsRef holds the tasks that were still copying on the previous
+  // load, so a task that turned succeeded since then can tell the page the
+  // catalog changed.
+  const activeIdsRef = useRef<Set<string>>(new Set());
+  // onImportedRef keeps the completion callback out of load's dependency
+  // list: the page passes an inline arrow, and a changing identity would
+  // otherwise refetch the history on every parent render.
+  const onImportedRef = useRef(onImported);
+  useEffect(() => {
+    onImportedRef.current = onImported;
+  }, [onImported]);
 
   useEffect(() => {
     if (!accelerator) setAccelerator(fleet.vendors[0] || CPU_ACCELERATOR);
@@ -78,9 +93,18 @@ export default function ImageImportPanel({
           `/api/v1/admin/image-import-tasks?page.offset=${offset}&page.limit=${PAGE_SIZE}`,
           orgId,
         );
-        setTasks(data.tasks || []);
+        const rows = data.tasks || [];
+        const activeNow = new Set(
+          rows.filter((task) => ACTIVE_STATES.includes(task.state)).map((task) => task.taskId),
+        );
+        const finished = rows.some(
+          (task) => task.state === 'succeeded' && activeIdsRef.current.has(task.taskId),
+        );
+        activeIdsRef.current = activeNow;
+        setTasks(rows);
         setTotal(parseInt(data.pageMeta?.total || '0', 10) || 0);
         setError('');
+        if (finished) onImportedRef.current?.();
       } catch (e) {
         setError(e instanceof Error ? e.message : t('images.importHistoryLoadFailed'));
       } finally {
