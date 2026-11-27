@@ -127,9 +127,10 @@ Pitfalls to avoid:
 
 ### FR5 — Delete Image
 
-- **FR5.1** The Delete action opens a confirmation dialog naming the image and stating that only the registry entry is removed — images already cached on nodes are not deleted.
+- **FR5.1** The Delete action opens a confirmation dialog naming the image and stating that the platform removes the artifact from its own Harbor project first and drops the catalog row only after the registry confirms it — images already cached on nodes are not deleted.
 - **FR5.2** While any non-terminated inference service references the image, Delete is disabled and the dialog lists the blocking services with links (mirroring the model delete guard, feature #2 FR1.4).
-- **FR5.3** After confirmation the image leaves the list; a subsequent `GetImage` returns not-found. Deleting an image referenced only by terminated services succeeds.
+- **FR5.3** After confirmation the image stays in the list with state `deleting` (a "deleting" badge, actions hidden) while the server removes the Harbor artifact in the background; the row disappears once that removal finished, and a subsequent `GetImage` returns not-found. An image whose reference lives in an external registry has no owned artifact, so its row goes at once. Deleting an image referenced only by terminated services succeeds.
+- **FR5.4** A failed registry removal keeps the row (reverted to its normal state) and logs the reason, so the operator can retry instead of losing the catalog entry; an image that became referenced again before the removal is likewise reverted and never removed from Harbor.
 
 ### FR6 — Warmup (pre-pull) and status visibility
 
@@ -297,7 +298,7 @@ Error codes (image range 10201–10299, `pkg/errors/codes.go`):
 | AC4 | Seed is first-boot-only: after deleting a seeded image through the API and restarting, the image remains absent (config does not resurrect it), and administrator-edited rows are never overwritten by the seed | FVT |
 | AC5 | `GetImage` returns the image's metadata (reference, digest, accelerator, engine, description, timestamps) and the list of non-terminated services referencing it; a missing id returns 10201 | FVT |
 | AC6 | `UpdateImage` changes the description and `GetImage` reflects it; the request carries no identity or compatibility fields (structural immutability, D6) | FVT + contract review |
-| AC7 | `DeleteImage` on an unreferenced image succeeds and the image leaves `ListImages`; deleting an image referenced only by terminated services succeeds | FVT |
+| AC7 | `DeleteImage` on an unreferenced image succeeds; a Harbor-owned image first reports state `deleting` and leaves `ListImages` only after its artifact is removed (the row is dropped by the background deletion worker); an external-reference image leaves the list at once; deleting an image referenced only by terminated services succeeds | FVT + unit |
 | AC8 | `DeleteImage` on an image referenced by a non-terminated inference service returns 10206 naming the blocking service; after that service is deleted, the same call succeeds | FVT |
 | AC9 | `TriggerWarmup` returns a `task_id` immediately (latency bound < 2 s) with the task in `pending`; an unknown image returns 10201; a second trigger while the first task is pending or running returns 10205 | FVT |
 | AC10 | A warmup task transitions `pending → running → succeeded`; `ListWarmupTasks` returns the history newest-first and `GetWarmupTask` returns per-node results | FVT (controller harness) |
