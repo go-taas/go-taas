@@ -318,6 +318,31 @@ function TemplateDialog({
 
   const params = engineParams(engine);
 
+  // Card types come from the cluster inventory, not from free text: the
+  // operator may only scope a template to hardware the fleet actually has.
+  // Without a vendor scope every reported card type is offered, deduplicated
+  // by name; the CPU marker has no card types.
+  const cardTypeOptions = (() => {
+    const scoped = accelerator ? fleet.cardTypesFor(accelerator) : fleet.cardTypes;
+    const seen = new Set<string>();
+    return scoped.filter((card) => {
+      if (seen.has(card.cardType)) return false;
+      seen.add(card.cardType);
+      return true;
+    });
+  })();
+  // A saved template may name a card type the fleet no longer reports (or an
+  // imported one). Keep it selectable rather than silently dropping it.
+  const cardTypeKnown = cardTypeOptions.some((card) => card.cardType === acceleratorType);
+  const changeVendor = (next: string) => {
+    setAccelerator(next);
+    // A card type belongs to one vendor family; switching vendors must not
+    // leave a scope that can never match.
+    if (acceleratorType && !fleet.cardTypesFor(next).some((card) => card.cardType === acceleratorType)) {
+      setAcceleratorType('');
+    }
+  };
+
   const addRow = (paramName: string, value: string) => {
     setRows((prev) => {
       if (prev.some((r) => r.name === paramName)) {
@@ -451,7 +476,7 @@ function TemplateDialog({
             text={t('engineTemplates.fieldAccelerator')}
             requirement="optional"
           />
-          <select id="tpl-accelerator" data-testid="tpl-accelerator" value={accelerator} onChange={(e) => setAccelerator(e.target.value)}>
+          <select id="tpl-accelerator" data-testid="tpl-accelerator" value={accelerator} onChange={(e) => changeVendor(e.target.value)}>
             <option value="">{t('engineTemplates.anyAccelerator')}</option>
             {[...fleet.vendors, CPU_ACCELERATOR].map((a) => (
               <option key={a} value={a}>{a === CPU_ACCELERATOR ? t('deploy.acceleratorCpu') : a}</option>
@@ -464,7 +489,33 @@ function TemplateDialog({
             text={t('engineTemplates.fieldCardType')}
             requirement="optional"
           />
-          <input id="tpl-card" data-testid="tpl-card" value={acceleratorType} maxLength={64} onChange={(e) => setAcceleratorType(e.target.value)} placeholder={t('engineTemplates.anyAccelerator')} />
+          <select
+            id="tpl-card"
+            data-testid="tpl-card"
+            value={acceleratorType}
+            disabled={accelerator === CPU_ACCELERATOR}
+            onChange={(e) => setAcceleratorType(e.target.value)}
+          >
+            <option value="">{t('deploy.cardTypeAny')}</option>
+            {cardTypeOptions.map((card) => (
+              <option key={card.cardType} value={card.cardType}>
+                {`${accelerator ? card.cardType : `${card.vendor} · ${card.cardType}`} (${t(
+                  'deploy.cardTypeFree',
+                  { free: String(card.free), total: String(card.total) },
+                )})`}
+              </option>
+            ))}
+            {acceleratorType && !cardTypeKnown && (
+              <option value={acceleratorType}>{acceleratorType}</option>
+            )}
+          </select>
+          <div className="field-hint">
+            {accelerator === CPU_ACCELERATOR
+              ? t('deploy.cardTypeCpu')
+              : cardTypeOptions.length > 0
+                ? t('deploy.cardTypeHintFleet')
+                : t('deploy.cardTypeHintEmpty')}
+          </div>
         </div>
       </div>
       </FormSection>
