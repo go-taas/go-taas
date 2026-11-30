@@ -64,7 +64,7 @@ Pitfalls to avoid: prose-only compatibility (vLLM docs, Hugging Face cards) — 
 | **Platform operator (onboarding)** | admin | Registers a new engine image (feature #3) → the matrix gains a new engine column with default `experimental`/`unsupported` cells → curates the new column before advertising the engine |
 | **Platform operator (capacity)** | admin | A card type leaves the fleet → the matrix flags those cells "not in fleet" but keeps their status → later re-adds the card type and the curation is intact |
 | **Tenant developer / Agent** | end-user | Opens `/models/:modelId` → sees which engines and card types the model runs on → picks a model knowing its hardware/engine profile, without seeing operator curation internals |
-| **Deploying user** | admin | Opens the deploy form (feature #2) → picks a model, engine, card type → an `unsupported` combo is blocked with a message; an `experimental` combo shows a warning |
+| **Platform administrator (deploying)** | admin | Opens the deploy form (feature #2) → picks a model, engine, card type → an `unsupported` combo is blocked with a message; an `experimental` combo shows a warning |
 
 > Terminology: the consumer-side caller is an **Agent** in English and 「智能体」 in Chinese, consistent with the repository convention.
 

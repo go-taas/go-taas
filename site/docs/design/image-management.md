@@ -58,7 +58,7 @@ Pitfalls to avoid:
 | D6 | `UpdateImage` edits **description only**; name, tag, accelerator, engine, and digest are immutable — a change means registering a new image | Identity and compatibility fields are contracts consumed by `infer` validation and pinned by existing services; mutating them would silently change what a running deployment means |
 | D7 | `DeleteImage` is guarded: blocked while any non-terminated inference service references the image, with the error naming the blocking services; terminated services may keep dangling references for audit. The check is application-level — no hard foreign key | Mirrors the model delete guard (feature #2, AC3); a hard FK would either block legitimate deletion or require destroying audit history, because terminated services legitimately outlive their images |
 | D8 | Warmup (pre-pull) is an **asynchronous task**: `TriggerWarmup` returns a `task_id` with `state=pending` immediately; the Controller executes per-node pulls and reports status back through the message queue; task states are the closed set `pending`, `running`, `succeeded`, `failed`; at most one active (pending or running) task per image — re-triggering while active is rejected | Mirrors the deployment async pattern (multi-GB pulls must not block HTTP); the single-active-task rule prevents accidental double submission |
-| D9 | Images are **platform-global**, not organization-scoped: image APIs require no organization header, and every organization's deploy form sees the same catalog | Engine images are shared cluster infrastructure; per-tenant image authorization is feature #6 territory |
+| D9 | Images are **platform-global**, not organization-scoped: image APIs require no organization header, and the deploy form — a platform-administrator surface, because inference services are platform assets — picks from the same catalog | Engine images are shared cluster infrastructure; per-tenant image authorization is feature #6 territory, and no tenant manages or deploys images |
 | D10 | A new error code **10206 `CodeImageInUse`** is allocated for the delete guard, instead of overloading `CodeImageNotFound` the way the model guard overloads 10101 | "Not found" (a typo in an id) and "in use" (actionable: shows blocking services) need distinct handling in the console and by API consumers; the model guard may be aligned to a dedicated code in a later platform-wide cleanup |
 | D11 | A new error code **10207 `CodeImageReferenceInvalid`** is allocated for malformed name/tag at registration | Mirrors the model feature's dedicated syntax code (10104 `CodeModelPathInvalid`); overloading 10203 (digest) or 10204 (accelerator) for a different field would confuse API consumers |
 
@@ -75,7 +75,7 @@ Pitfalls to avoid:
 | Role | Description | Interaction with image management |
 | --- | --- | --- |
 | **Platform administrator** | The operator who runs the go-taas cluster and curates the engine fleet; today this is also the deploying user | Registers, edits, and deletes images; triggers warmup and monitors task status; sees the same filtered dropdown when deploying |
-| **Organization administrator (future)** | A tenant-side administrator consuming the platform | Sees the image dropdown filtered by accelerator in the deploy form; cannot register, edit, or delete images (D9) |
+| **Organization administrator** | A tenant-side administrator consuming the platform | **No image or deployment surface**: organizations, users and projects call inference endpoints; they cannot register, edit, delete or warm up images, and they do not deploy inference services — the image catalog and the deploy form belong to the platform administrator (D9) |
 | **Agent / SDK** | The programmatic consumer that calls `/v1/chat/completions` | Unaffected — never touches image APIs; benefits from warmup through faster cold starts |
 
 > Terminology: the consumer-side caller is called an **Agent** (English) / 「智能体」(Chinese), consistent with the repo convention.
@@ -94,7 +94,7 @@ Pitfalls to avoid:
 | US6 | Platform administrator | delete an image that is no longer used, and be blocked with actionable information while live services still reference it | the catalog stays clean without breaking scale-up of running services |
 | US7 | Platform administrator | get a clear conflict when registering a duplicate name + tag + accelerator | I do not create accidental duplicates of the same engine build |
 | US8 | Platform administrator | register a new engine version as a new tag and warm it, while old services keep running their pinned image | engine upgrades are incremental and reversible |
-| US9 | Deploying user | see only images compatible with the accelerator I selected in the deploy form | wrong image–accelerator combinations are impossible to submit |
+| US9 | Platform administrator (deploying) | see only images compatible with the accelerator I selected in the deploy form | wrong image–accelerator combinations are impossible to submit |
 | US10 | Operator upgrading from feature #2 | find the config-seeded images present with the same ids after the upgrade | existing services and automation keep working with zero migration steps |
 
 ---
@@ -268,7 +268,7 @@ Constraints on the contract:
 4. `DeleteImage` on an image referenced by a non-terminated inference service returns 10206 naming the blocking services; deleting an unreferenced image succeeds; a missing `image_id` returns 10201.
 5. `TriggerWarmup` returns immediately (latency bound < 2 s, mirroring `CreateInferenceService`); an unknown image returns 10201; a trigger while an active task exists for the image returns 10205.
 6. Warmup task states are exactly `pending`, `running`, `succeeded`, `failed` — a closed set the console's badges rely on; per-node results and failure reasons arrive through the status report, not the trigger response.
-7. Image APIs are platform-scoped: no `X-Organization-Id` header is required or honored (D9). The deploy form (organization-scoped) consumes the same global catalog.
+7. Image APIs are platform-scoped: no `X-Organization-Id` header is required or honored (D9). The deploy form is a platform-administrator surface — inference services are platform assets — and consumes the same global catalog.
 8. Wire-format conventions are unchanged: dotted pagination (`?page.offset=0&page.limit=20`, default 20, cap 100), HTTP 200 on success, business errors as `{"code": <int>, "message": "..."}`.
 
 Cross-module note: `in_use_count` and the delete-guard check require counting non-terminated inference services by `image_id`. Following the established narrow-interface pattern (`model.FindVersion` consumed by `infer`), `infer` exposes a count/lookup consumed by `image` in-process. The detailed interface is the Architect's call.
@@ -320,4 +320,4 @@ Error codes (image range 10201–10299, `pkg/errors/codes.go`):
 | Automatic warmup on registration (policy: pre-pull every new image) | Future policy enhancement; v1 is manual trigger |
 | Image signature / provenance verification (e.g. cosign) beyond digest syntax | Future (architecture Section 2.3 mentions provenance) |
 | Aligning the model delete-guard error code with a dedicated `InUse` code (mirroring 10206) | Platform-wide error-code cleanup |
-| Per-tenant image authorization (which tenants may deploy which images) | Feature #6 multi-tenancy |
+| Per-tenant image authorization (which tenants may deploy which images) | Not needed: images and deployments are platform-owned, and tenants never deploy (D9) |

@@ -30,7 +30,7 @@
 | Image registration UI, image versioning, and the full image × card-type adaptation matrix | Implemented (feature #3) |
 | Image pre-pull / warmup orchestration | Implemented (feature #3) |
 | Per-model and per-card pricing display | Implemented (pricing feature) |
-| Tenant-level model authorization (which organizations may deploy which models) | Implemented (model-authorization feature) |
+| Tenant-level model authorization (which organizations may use which models) | Implemented (model-authorization feature) |
 | Autoscaling policies | Implemented with the KServe `autoscaling` (features #16/#47) |
 | Canary upgrades and blue-green deployment | Future feature point |
 | The Inference Gateway routing of `/v1/chat/completions` to deployed services | Implemented by the serving-gateway/data-plane track |
@@ -664,7 +664,7 @@ The console is a separate deliverable; this design pins its contract: the seven-
 | `images` table + FK on `inference_services.image_id` | Implemented (feature #3) |
 | Image registration UI and warmup orchestration | Implemented (feature #3) |
 | Per-model / per-card pricing in catalog and deploy form | Implemented (pricing feature) |
-| Tenant-level model authorization | Implemented (model-authorization feature) |
+| Tenant-level model authorization (usage grants, not deployment) | Implemented (model-authorization feature) |
 | Session-derived organization identity (removes `X-Organization-Id`) | Implemented; the header remains only as a transitional fallback |
 | Autoscaling | Implemented with the KServe `autoscaling` (feature #16/#47) |
 | Canary / blue-green | Future feature point |

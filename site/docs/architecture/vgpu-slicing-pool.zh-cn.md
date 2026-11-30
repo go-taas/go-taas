@@ -210,7 +210,7 @@ flowchart TD
 
 网关路由说明：`GET /api/v1/admin/vgpu-pools`（集合根）与 `GET /api/v1/admin/vgpu-pools/{pool_id}` 是不同路径 — 无通配符冲突；PATCH 遵循同一 mux 上既有 `UpdateOrganization` 约定。租户可见 `GET /api/v1/vgpu-pools` 是不同用户前缀路径，因此域守卫把它分类为用户表面。
 
-**表面决策（记录）**：设计文档 §4 表把部署表单分配到终端用户面（`/deploy`、`/api/v1/infer/*`），但既有部署表单（功能 #2）在管理面 — `DeployDialog` 用于管理 `ModelsPage`/`ModelDetailPage` 并调用 `POST /api/v1/admin/inference-services`。与既有架构一致，共享 GPU 部署模式扩展**既有管理部署表单**；池下拉读取**管理面** `ListVGPUPools`（`GET /api/v1/admin/vgpu-pools`，平台范围），使管理部署表单绝不调用用户面路由。租户可见 `ListVGPUPools`（授权过滤，`GET /api/v1/vgpu-pools`）保持为**用户面** RPC，留给未来终端用户部署表面。服务详情切片卡片扩展既有管理 `ServiceDetailPage`。这保留设计意图（模板有界的切片选择器），同时让部署表单留在它实际所在处并严格分离两个控制台表面。设计中的 `/deploy` 终端用户路由不创建；部署表单保持管理面。
+**表面决策（记录）**：设计文档 §4 表把部署表单分配到终端用户面（`/deploy`、`/api/v1/infer/*`），但既有部署表单（功能 #2）在管理面 — `DeployDialog` 用于管理 `ModelsPage`/`ModelDetailPage` 并调用 `POST /api/v1/admin/inference-services`。与既有架构一致，共享 GPU 部署模式扩展**既有管理部署表单**；池下拉读取**管理面** `ListVGPUPools`（`GET /api/v1/admin/vgpu-pools`，平台范围），使管理部署表单绝不调用用户面路由。租户可见 `ListVGPUPools`（授权过滤，`GET /api/v1/vgpu-pools`）保持为**用户面**只读 RPC：推理服务是平台资产，租户没有部署表面。服务详情切片卡片扩展既有管理 `ServiceDetailPage`。这保留设计意图（模板有界的切片选择器），同时让部署表单留在它实际所在处并严格分离两个控制台表面。设计中的 `/deploy` 终端用户路由不创建；部署表单保持管理面。
 
 ### 5.2 Proto 契约
 
@@ -496,7 +496,7 @@ HAMI 不在本仓库；下面的契约对数据面轨道有约束力，并在 FV
 
 管理页面**无 `/api/v1/*` 调用**；用户页面**无 `/api/v1/admin/*` 调用**（AC11）。按控制台表面分离，管理页面是管理域源（`web/src/pages/*.tsx`）。
 
-**表面决策（记录）**：设计文档 §4 表把部署表单与服务详情分配到终端用户面。与既有架构一致（部署表单与服务详情今天在管理面），共享 GPU 模式与切片卡片扩展**管理** `DeployDialog` 与 `ServiceDetailPage`。部署表单的池下拉读取**管理面** `ListVGPUPools`（`GET /api/v1/admin/vgpu-pools`，平台范围）；租户可见 `ListVGPUPools`（`GET /api/v1/vgpu-pools`，授权过滤）留给未来终端用户部署表面。这是与既有架构及控制台表面分离最一致的解读；设计中的 `/deploy` 终端用户路由不创建。
+**表面决策（记录）**：设计文档 §4 表把部署表单与服务详情分配到终端用户面。与既有架构一致（部署表单与服务详情今天在管理面），共享 GPU 模式与切片卡片扩展**管理** `DeployDialog` 与 `ServiceDetailPage`。部署表单的池下拉读取**管理面** `ListVGPUPools`（`GET /api/v1/admin/vgpu-pools`，平台范围）；租户可见 `ListVGPUPools`（`GET /api/v1/vgpu-pools`，授权过滤）是只读列表；租户没有部署表面（推理服务是平台资产）。这是与既有架构及控制台表面分离最一致的解读；设计中的 `/deploy` 终端用户路由不创建。
 
 ### 6.2 导航放置
 
@@ -538,7 +538,7 @@ HAMI 不在本仓库；下面的契约对数据面轨道有约束力，并在 FV
 
 ## 7. 时序图
 
-### 7.1 运营者创建池，租户部署到切片
+### 7.1 运营者创建池并把服务部署到切片
 
 ```mermaid
 sequenceDiagram
@@ -548,7 +548,7 @@ sequenceDiagram
     participant VGPU as vgpu 服务
     participant AUD as audit
     participant ACC as 加速器清单
-    actor Ten as 租户开发者
+    actor Op2 as 平台运营者
     participant DEP as 部署表单
     participant INF as infer 服务
     participant CTL as Controller
@@ -563,7 +563,7 @@ sequenceDiagram
     VGPU-->>UI: pool_id，成功 toast，导航到详情
     Op->>UI: 用选择器给节点打标签（go-taas.com/vgpu-pool=pool-a）
     Note over ACC: 清单快照在间隔内（30 秒）拾取标签
-    Ten->>DEP: 打开共享 GPU，选池 + 模板
+    Op2->>DEP: 打开共享 GPU，选池 + 模板
     DEP->>VGPU: GET /api/v1/admin/vgpu-pools（平台范围）
     VGPU-->>DEP: 全部池及其模板
     DEP->>INF: POST /api/v1/admin/inference-services（pool_id、template）

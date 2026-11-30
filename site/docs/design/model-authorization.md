@@ -48,7 +48,7 @@ Pitfalls to avoid:
 | --- | --- | --- |
 | D1 | **A separate `model_authorizations` table** — `model_id`, `organization_id`, composite unique `(model_id, organization_id)`, `granted_by`, `created_at` — **not a field on the models table** | A grant list is inherently many-to-many; a boolean field cannot name the allowed orgs, and a JSON array column would be unqueryable. The table is the single source of truth and keeps `models` unchanged |
 | D2 | **Default-allow rule**: a model with **zero** grant rows is accessible to all organizations; once **any** grant row exists, only the granted organizations may access it | Preserves backward compatibility — every existing model and every e2e flow keeps working with no migration; the first grant is the explicit act that restricts a model |
-| D3 | **Enforce at two points**: `CreateInferenceService` (control plane) rejects a deploy by a non-granted org, and `VerifyAPIKey` (data plane) rejects inference calls for a restricted model by a non-granted org — activating the already-present-but-ignored `model` field on the key-verification request | Gating only deployment leaves a revoked tenant's live service running; gating only calls lets a tenant deploy a model it cannot use. Both gates share the same authorization check |
+| D3 | **Enforce at two points**: `CreateInferenceService` (control plane) rejects a deploy for a non-granted organization, and `VerifyAPIKey` (data plane) rejects inference calls for a restricted model by a non-granted org — activating the already-present-but-ignored `model` field on the key-verification request | Gating only deployment leaves a revoked organization's live service running; gating only calls lets the platform administrator deploy a model the organization cannot call. Both gates share the same authorization check; deploying is platform-administrator work |
 | D4 | **Reuse the existing 10105 `CodeModelUnauthorized`** (currently dead code) for both blocked deploys and blocked calls | The code was reserved for exactly this; reusing it keeps the error surface stable and documented, and avoids a redundant new code |
 
 ### 1.3 Scope Boundary
@@ -72,7 +72,7 @@ Pitfalls to avoid:
 | Role | Description | Interaction with model authorization |
 | --- | --- | --- |
 | **Platform administrator** | The operator who runs the cluster; today also the console user | Grants and revokes organization access to models, sees the "Restricted" badge, and filters the deploy form by the current org |
-| **Organization administrator (future)** | Tenant-side administrator | Will see which models their org may use (scoped by tenancy, #6/#7); today they do not exist as a distinct principal |
+| **Organization administrator** | Tenant-side administrator | Has **no catalog or grant surface**: the platform administrator grants models to the organization, and its members see the granted models in the end-user model catalog (read-only) |
 | **Agent / SDK** | The programmatic consumer calling `/v1/chat/completions` | Experiences 10105 when calling a restricted model their org is not granted |
 | **Auditor** | Whoever resolves a governance or access dispute | Traces a model's authorized orgs and the `granted_by`/`created_at` of each grant |
 

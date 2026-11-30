@@ -77,7 +77,7 @@ A single "healthy / unhealthy" flag would collapse "the credentials are wrong" i
 | Role | Description | Interaction with external providers |
 | --- | --- | --- |
 | **Platform administrator** | The operator who runs the go-taas platform | Registers providers, enters and rotates API keys, runs connectivity tests, curates upstream models, and publishes/unpublishes them into the catalog |
-| **Tenant administrator** | Administers an organization and grants it models | Never sees a provider, a base URL, a key or an upstream id; grants a **published external catalog model** exactly like a self-hosted one (feature #13) |
+| **Tenant administrator** | Administers an organization and consumes models | Never sees a provider, a base URL, a key or an upstream id; uses a **published external catalog model** exactly like a self-hosted one. Publishing, curating and granting models — external or self-hosted — is platform-administrator work (feature #13) |
 | **Agent / SDK** | The programmatic consumer that calls `/v1/chat/completions` | Calls a published external model through the same OpenAI-compatible gateway and API key as any other model, unaware of the upstream provider |
 
 > Terminology: the consumer-side caller is called an **Agent** (English) / 「智能体」(Chinese), consistent with the repo convention. Provider management is admin-only, so a tenant never sees provider terminology.
@@ -95,7 +95,7 @@ A single "healthy / unhealthy" flag would collapse "the credentials are wrong" i
 | US5 | Platform administrator | publish a curated upstream model into the catalog under a tenant-facing name | tenants can be granted and can consume it like any self-hosted model |
 | US6 | Platform administrator | unpublish a model and see clearly what happens to grants and routing | I can retire an external model without surprises |
 | US7 | Platform administrator | be blocked from enabling a provider whose credentials were rejected, and warned about a non-HTTPS endpoint | I cannot silently ship a broken or insecure provider |
-| US8 | Tenant administrator | grant a published external model to my organization | my team can use a third-party model without knowing it is external |
+| US8 | Tenant administrator | use a published external model my organization was granted | my team can use a third-party model without knowing it is external, and the platform administrator controls which organizations get it |
 | US9 | Agent / SDK | call a published external model through the same OpenAI-compatible endpoint | I get completions with the same key, metering and billing as a self-hosted model |
 
 ---

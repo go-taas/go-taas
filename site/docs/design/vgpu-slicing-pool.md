@@ -3,8 +3,8 @@
 | Attribute | Content |
 | --- | --- |
 | Feature point | HAMI-based vGPU slicing pool — designate multiple nodes as a vGPU slicing pool via a node label, allow multiple small inference jobs to co-schedule onto a single physical GPU (backlog row 52) |
-| Document scope | Requirement analysis, competitive research and the slicing-model decision (label-driven pool membership, slice templates, a pool-level placement policy), the admin-surface pages `/admin/vgpu-pools` and `/admin/vgpu-pools/:poolId` (pool CRUD, node membership, slice-template management, per-pool allocation), the end-user-surface vGPU-aware deploy mode and service-detail slice display, the page → API surface table, and numbered acceptance criteria |
-| Owning modules | `vgpu` (new module — pool membership, slice templates, capacity accounting, the pool placement policy), `infer` (deploy-form vGPU fields, service slice assignment), `Controller` (turns the slice request into HAMI GPU-slicing annotations), `k8s` (node labels, extended resources, HAMI annotations), `pkg/server` gateway (admin + user prefix bindings), `web` admin + end-user console |
+| Document scope | Requirement analysis, competitive research and the slicing-model decision (label-driven pool membership, slice templates, a pool-level placement policy), the admin-surface pages `/admin/vgpu-pools` and `/admin/vgpu-pools/:poolId` (pool CRUD, node membership, slice-template management, per-pool allocation), the platform-administrator vGPU-aware deploy mode and service-detail slice display (inference services are platform assets, so no tenant deploys a service), the page → API surface table, and numbered acceptance criteria |
+| Owning modules | `vgpu` (new module — pool membership, slice templates, capacity accounting, the pool placement policy), `infer` (deploy-form vGPU fields, service slice assignment), `Controller` (turns the slice request into HAMI GPU-slicing annotations), `k8s` (node labels, extended resources, HAMI annotations), `pkg/server` gateway (admin bindings only), `web` admin console |
 | Related documents | [Architecture Design](./architecture.md) — §2.3 heterogeneous compute, §2.4 `infer`, §2.7 Controller · [Accelerator Inventory & Health](./accelerator-inventory.md) — the per-node GPU fleet view this feature's pool nodes are a labeled subset of · [Model Catalog & One-Click Deployment](./model-catalog-deployment.md) — the deploy form this feature extends · [Inference Autoscaling](./inference-autoscaling.md) — slice-aware replica sizing · [Service Quota Management](./service-quota-management.md) — the resource dimension slice count is deferred from · [Multi-Cluster Management](./multi-cluster-management.md) — pool membership across clusters · [Console Surface Separation](./console-surface-separation.md) — the two surfaces, the masked-projection rule |
 | Status | Implemented |
 
@@ -67,7 +67,7 @@ This feature adds a **vGPU slicing pool**: the operator designates a set of node
 | Role | Surface | Description |
 | --- | --- | --- |
 | Platform operator | admin | Manages vGPU pools: creates pools, designates nodes via labels, defines slice templates, sets placement policy, monitors per-pool allocation. |
-| Tenant admin / developer | end-user | Deploys inference services; opts into shared-GPU mode and picks a slice template; reads the assigned slice on the service detail page. |
+| Tenant developer / Agent | end-user | Never sees a vGPU pool or a deploy form: inference services are platform assets. Tenants call models over the OpenAI-compatible endpoint; shared-GPU performance is documented for them at the model level. |
 
 ### 2.2 User Stories
 
@@ -79,11 +79,11 @@ This feature adds a **vGPU slicing pool**: the operator designates a set of node
 - **US4** As a platform operator, I edit a pool's templates and placement policy, and delete a pool, so that I can adjust capacity as demand changes.
 - **US5** As a platform operator, I see which inference services are using which slices, so that I can debug placement and identify noisy neighbors.
 
-**End-user surface (deploy form, service detail):**
+**Admin surface (deploy form, service detail):**
 
-- **US6** As a tenant developer, I deploy a small model with "Shared GPU" mode and pick a slice template, so that I pay for a fraction of a GPU instead of a whole card.
-- **US7** As a tenant developer, I see on the service detail page which slice (pool, template, physical GPU) my service was assigned, so that I understand my service's resource footprint.
-- **US8** As a tenant developer, I see a clear explanation of what shared-GPU mode means (shared resource, best-effort isolation), so that I can make an informed choice.
+- **US6** As a platform operator, I deploy a small model with "Shared GPU" mode and pick a slice template, so that the platform pays for a fraction of a GPU instead of a whole card.
+- **US7** As a platform operator, I see on the service detail page which slice (pool, template, physical GPU) a service was assigned, so that I understand its resource footprint.
+- **US8** As a platform operator, I see a clear explanation of what shared-GPU mode means (shared resource, best-effort isolation), so that I can explain the trade-off when handing out endpoints.
 
 ---
 
@@ -110,19 +110,19 @@ This feature adds a **vGPU slicing pool**: the operator designates a set of node
 - **FR3.2** The pool list page shows aggregate allocation per template: "small: 12/20 allocated", "medium: 3/8", etc., plus a pool-level utilization bar (allocated memory / total pool memory).
 - **FR3.3** Capacity is a projection of the accelerator-inventory snapshot (the Controller's own slice accounting), not a separate database table (D7 — capacity telemetry).
 
-### FR4 — vGPU-aware deployment (end-user)
+### FR4 — vGPU-aware deployment (admin)
 
-- **FR4.1** The deploy form (feature #2) gains a **"Shared GPU" toggle** (default off). When off, the form behaves exactly as today (whole card). When on, a **pool dropdown** (from `ListVGPUPools` filtered to pools the tenant's org may use) and a **slice-template dropdown** (from the selected pool) appear.
+- **FR4.1** The deploy form (feature #2) gains a **"Shared GPU" toggle** (default off). When off, the form behaves exactly as today (whole card). When on, a **pool dropdown** (from `ListVGPUPools` filtered to pools available to the deployment's organization) and a **slice-template dropdown** (from the selected pool) appear.
 - **FR4.2** When Shared GPU is on, the accelerator/card-type fields are constrained to the selected pool's nodes; the form shows the template's memory/compute and a plain-language note: "This service will share a physical GPU with other services. Isolation is best-effort."
 - **FR4.3** Submit calls `CreateInferenceService` with the pool id and slice-template id; the response returns `service_id` with `state=pending`; the console navigates to the service detail page, which polls until the state leaves `pending`.
 - **FR4.4** The service detail page shows, when the service is shared-GPU, a **slice card**: pool name, template name, memory/compute, and the assigned physical GPU (node + GPU index) once scheduled. A whole-card service shows no slice card.
-- **FR4.5** The tenant surface exposes **no** pool mutation — pools and templates are admin-only (D3).
+- **FR4.5** The deploy form exposes **no** pool mutation — pools and templates are admin-only (D3).
 
 ### FR5 — Surface, realm and API binding
 
-- **FR5.1** Pool management is admin-only (`/admin/vgpu-pools` + `/api/v1/admin/vgpu-pools/*`); the deploy-form slice picker is end-user (`/api/v1/infer/*` extension). A user-realm session on an admin route gets **10038 `CodeRealmMismatch`**; a session without the platform-admin role gets **10036 `CodeForbidden`**.
+- **FR5.1** Pool management is admin-only (`/admin/vgpu-pools` + `/api/v1/admin/vgpu-pools/*`); the deploy-form slice picker lives on the same admin surface (`/api/v1/admin/inference-services/*` extension). A user-realm session on an admin route gets **10038 `CodeRealmMismatch`**; a session without the platform-admin role gets **10036 `CodeForbidden`**.
 - **FR5.2** The admin pages render: the pool list (name, selector, policy, templates, nodes, allocation, utilization), the pool detail (node membership, per-GPU allocation, services, edit dialog, delete), and all states (loading, empty, error, permission-denied).
-- **FR5.3** The deploy form's pool dropdown is filtered by the tenant's org grants (a pool is usable by an org only if the org is granted access — mirroring the model-grant model of feature #13); a pool with no grant is hidden.
+- **FR5.3** The deploy form's pool dropdown is filtered by the deployment organization's grants (a pool is usable by an organization only if it is granted access — mirroring the model-grant model of feature #13); a pool with no grant is hidden.
 
 ---
 
@@ -132,8 +132,8 @@ This feature adds a **vGPU slicing pool**: the operator designates a set of node
 | --- | --- | --- | --- |
 | vGPU pools (list) | admin | `/admin/vgpu-pools` | `/api/v1/admin/vgpu-pools/*` |
 | vGPU pool detail | admin | `/admin/vgpu-pools/:poolId` | `/api/v1/admin/vgpu-pools/*` |
-| Deploy form — Shared GPU mode | end-user | `/deploy` (existing) | `/api/v1/infer/*` (extension) |
-| Service detail — slice card | end-user | `/services/:serviceId` (existing) | `/api/v1/infer/*` (extension) |
+| Deploy form — Shared GPU mode | admin | `/admin/inference-services` (deploy dialog) | `/api/v1/admin/inference-services/*` (extension) |
+| Service detail — slice card | admin | `/admin/inference-services/:id` (existing) | `/api/v1/admin/inference-services/*` (extension) |
 
 ---
 
@@ -145,8 +145,8 @@ This feature adds a **vGPU slicing pool**: the operator designates a set of node
 | --- | --- | --- | --- |
 | vGPU pools | admin | `/admin/vgpu-pools` | Pool table (name, selector, policy, templates, nodes, allocation, utilization), create dialog, empty/loading/error states |
 | vGPU pool detail | admin | `/admin/vgpu-pools/:poolId` | Pool header, node membership table, per-GPU allocation, services using slices, edit dialog, delete flow |
-| Deploy form | end-user | `/deploy` | Shared GPU toggle, pool dropdown, slice-template dropdown, shared-GPU note |
-| Service detail | end-user | `/services/:serviceId` | Slice card (pool, template, physical GPU) |
+| Deploy form | admin | `/admin/inference-services` | Shared GPU toggle, pool dropdown, slice-template dropdown, shared-GPU note |
+| Service detail | admin | `/admin/inference-services/:id` | Slice card (pool, template, physical GPU) |
 
 ### 5.2 Page: `/admin/vgpu-pools` — vGPU Pools (admin)
 
@@ -172,20 +172,20 @@ This feature adds a **vGPU slicing pool**: the operator designates a set of node
 
 **States**: loading; empty (pool has no member nodes — "No nodes carry this label yet"; a hint to label nodes); error; permission-denied.
 
-### 5.4 Page: `/deploy` — Deploy Form, Shared GPU Mode (end-user)
+### 5.4 Page: `/admin/inference-services` — Deploy Form, Shared GPU Mode (admin)
 
-The existing deploy form (feature #2) gains a **"Shared GPU" toggle** below the accelerator/card-type fields. When off, nothing changes. When on:
+The existing admin deploy form (feature #2) gains a **"Shared GPU" toggle** below the accelerator/card-type fields. When off, nothing changes. When on:
 
-- A **pool dropdown** appears (from `ListVGPUPools`, filtered to pools the org may use — FR5.3). Selecting a pool constrains the accelerator/card-type fields to the pool's nodes.
+- A **pool dropdown** appears (from `ListVGPUPools`, filtered to pools the deployment's organization may use — FR5.3). Selecting a pool constrains the accelerator/card-type fields to the pool's nodes.
 - A **slice-template dropdown** appears (from the selected pool), each option labeled "small — 8 GiB / 25% compute" with a short description.
 - A **shared-GPU note** appears: "This service will share a physical GPU with other services. Memory and compute are isolated best-effort; performance is not guaranteed."
 - Submit calls `CreateInferenceService` with the pool + template; validation errors are inline.
 
-**States**: loading (pools fetching); empty (no pools the org may use — "No shared-GPU pools are available for your organization" and the toggle is disabled with a tooltip); error (stale with retry); the toggle is disabled while no usable pool exists.
+**States**: loading (pools fetching); empty (no pools the organization may use — "No shared-GPU pools are available for this organization" and the toggle is disabled with a tooltip); error (stale with retry); the toggle is disabled while no usable pool exists.
 
-### 5.5 Page: `/services/:serviceId` — Service Detail, Slice Card (end-user)
+### 5.5 Page: `/admin/inference-services/:id` — Service Detail, Slice Card (admin)
 
-When the service is shared-GPU, a **slice card** appears in the spec section: Pool name, Template ("small — 8 GiB / 25%"), and once scheduled, the assigned physical GPU ("node-a · GPU 0"). A whole-card service shows no slice card. The card links to nothing on the user surface (pool detail is admin-only); it is informational.
+When the service is shared-GPU, a **slice card** appears in the spec section: Pool name, Template ("small — 8 GiB / 25%"), and once scheduled, the assigned physical GPU ("node-a · GPU 0"). A whole-card service shows no slice card. The card links to the pool detail page; both surfaces are admin-only.
 
 ### 5.6 Flows
 
@@ -194,7 +194,7 @@ flowchart TD
     A[Operator opens /admin/vgpu-pools] --> B[Creates pool: name, label selector, policy, templates]
     B --> C[Labels nodes with the selector]
     C --> D[Pool detail shows node membership and per-GPU allocation]
-    D --> E[Tenant opens /deploy]
+    D --> E[Platform operator opens the deploy form /admin/inference-services]
     E --> F{Toggles Shared GPU?}
     F -- No --> G[Whole-card deploy as today]
     F -- Yes --> H[Picks pool and slice template]
@@ -241,9 +241,9 @@ The vGPU RPCs live in a new **`vgpu`** module (admin surface) plus a small **`in
 | `GetVGPUPool` | `GET /api/v1/admin/vgpu-pools/{pool_id}` | admin | **new** | One pool's full detail (nodes, per-GPU allocation, services); unknown pool → 13406 |
 | `UpdateVGPUPool` | `PATCH /api/v1/admin/vgpu-pools/{pool_id}` | admin | **new** | Update policy/templates/selector; audited; 13402 on bad templates |
 | `DeleteVGPUPool` | `DELETE /api/v1/admin/vgpu-pools/{pool_id}` | admin | **new** | Delete a pool; 13405 if services use it |
-| `ListVGPUPools` (tenant-visible) | `GET /api/v1/vgpu-pools` | user | **new** | Pools the caller's org may use (grant-filtered), with templates — for the deploy form |
-| `CreateInferenceService` (`taas.infer.v1`) | `POST /api/v1/admin/inference-services` | user | **changed** | Gains optional `pool_id` + `slice_template_id`; 13403 if the pool/template is invalid or not granted |
-| `GetInferenceService` (`taas.infer.v1`) | `GET /api/v1/admin/inference-services/{service_id}` | user | **changed** | Response gains the assigned slice (pool, template, physical GPU) when shared-GPU |
+| `ListVGPUPools` (tenant-visible) | `GET /api/v1/vgpu-pools` | user | **new** | Pools the caller's org may use (grant-filtered), with templates — read-only; tenants have no deploy form |
+| `CreateInferenceService` (`taas.infer.v1`) | `POST /api/v1/admin/inference-services` | admin | **changed** | Gains optional `pool_id` + `slice_template_id`; 13403 if the pool/template is invalid or not granted |
+| `GetInferenceService` (`taas.infer.v1`) | `GET /api/v1/admin/inference-services/{service_id}` | admin | **changed** | Response gains the assigned slice (pool, template, physical GPU) when shared-GPU |
 
 **Contract notes for the Architect agent**:
 

@@ -77,7 +77,7 @@ Pitfalls to avoid:
 | Role | Description | Interaction with autoscaling |
 | --- | --- | --- |
 | **Platform administrator** | The operator who runs the go-taas cluster and curates inference services | Sets the global default autoscaling policy, configures per-service policies, reads autoscaling status, and reacts to cold-starts and scaling failures |
-| **Organization administrator** | A tenant-side administrator consuming the platform | Reads the autoscaling summary for the models their organization uses (read-only); no configuration |
+| **Organization administrator** | A tenant-side administrator consuming the platform | **No autoscaling surface**: inference services and their autoscaling are platform assets, so a tenant never sees replicas or scaling state — only the model-level "warming up" hint its developers see |
 | **Tenant developer / Agent** | The consumer that calls `/v1/chat/completions` | Never touches autoscaling; may see a "warming up" hint when a scaled-to-zero model cold-starts |
 | **Agent / SDK** | The programmatic consumer | Calls the inference endpoint; generates the concurrency that drives autoscaling; never touches a control-plane page |
 
@@ -94,7 +94,7 @@ Pitfalls to avoid:
 | US3 | Platform administrator | turn scale-to-zero on for an idle service | it releases its GPUs when idle and spins back up on demand |
 | US4 | Platform administrator | see the current replica count, desired count, and autoscaling status of a service | I can tell whether it is scaling, scaled to zero, or stuck |
 | US5 | Platform administrator | see when a scaled-to-zero service is cold-starting | I know the first request is slow because of cold-start, not a fault |
-| US6 | Organization administrator | see that a model my org uses is autoscaled and its current replica count | I can plan capacity and understand latency without operator access |
+| US6 | Organization administrator | never see service replicas or autoscaling internals — only the model-level warming hint my developers see | the platform's capacity decisions stay with the platform administrator, and my application depends only on the OpenAI-compatible contract |
 | US7 | Tenant developer | see a "warming up" hint when a scaled-to-zero model cold-starts | I do not mistake a cold-start for an outage |
 | US8 | Agent / SDK | call a model that autoscales | I get capacity that follows my demand without manual scaling |
 

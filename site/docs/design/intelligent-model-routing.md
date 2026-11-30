@@ -77,7 +77,7 @@ Feature #45 established the invariant for deployments; this feature extends it t
 | Role | Description | Interaction with routing groups |
 | --- | --- | --- |
 | **Platform administrator** | The operator who runs the go-taas platform | Creates groups under virtual names, curates ordered candidate lists with weights and cost/latency tiers, chooses the strategy, writes intent rules, dry-runs them, enables/disables groups, and inspects the decision log |
-| **Tenant administrator** | Administers an organization and grants it models | Grants a routing group to the organization exactly like a model (feature #13); never sees candidates, strategy or rules |
+| **Tenant administrator** | Administers an organization and consumes models | Uses a routing group like any model; never sees candidates, strategy or rules. Granting routing groups to organizations, like granting models, is platform-administrator work (feature #13) |
 | **Agent / SDK** | The programmatic consumer that calls `/v1/chat/completions` | Requests the virtual name with the same API key and OpenAI-compatible contract; reads the served real model from the response `model` field |
 | **Platform auditor** | Reviews operational and billing attribution | Reads the decision log to attribute virtual-name traffic to the real models that served it |
 
@@ -95,7 +95,7 @@ Feature #45 established the invariant for deployments; this feature extends it t
 | US4 | Platform administrator | write ordered keyword/regex intent rules that override the strategy when they match, and dry-run them against sample prompts | specialist prompts go to specialist models by explicit, verifiable rules — never a hidden judge |
 | US5 | Platform administrator | see every routing decision (group, strategy, matched rule, selected model, candidates considered, skip reasons) in a filterable view | platform-managed selection is fully auditable and misconfiguration is visible |
 | US6 | Platform administrator | be blocked from enabling an empty group, from deleting a granted group, and from choosing a virtual name that collides with a real model | the virtual namespace stays unambiguous and grants never dangle |
-| US7 | Tenant administrator | grant a routing group to my organization like any model | my team calls one virtual name and the platform picks the serving model |
+| US7 | Tenant administrator | call a routing group my organization was granted like any model | my team calls one virtual name and the platform picks the serving model, while the platform administrator controls the grant |
 | US8 | Agent / SDK | request the virtual name through the same OpenAI-compatible endpoint and see which real model served | I opt into platform selection knowingly and can verify what answered |
 | US9 | Platform auditor | attribute virtual-name traffic to real models for cost review | billing truth (the served model) and group attribution (the decision log) are both available |
 

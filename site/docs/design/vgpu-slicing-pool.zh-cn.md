@@ -3,8 +3,8 @@
 | 属性 | 内容 |
 | --- | --- |
 | 功能点 | 基于 HAMI 的 vGPU 切片池 — 通过节点标签将多个节点指定为 vGPU 切片池，允许多个小推理任务共调度到同一块物理 GPU 上（backlog 第 52 行） |
-| 文档范围 | 需求分析、竞品调研与切片模型决策（标签驱动的池成员、切片模板、池级放置策略）、管理面页面 `/admin/vgpu-pools` 与 `/admin/vgpu-pools/:poolId`（池 CRUD、节点成员、切片模板管理、按池分配）、终端用户面 vGPU 感知部署模式与服务详情切片展示、页面 → API 表面映射表，以及编号验收标准 |
-| 负责模块 | `vgpu`（新模块 — 池成员、切片模板、容量核算、池放置策略）、`infer`（部署表单 vGPU 字段、服务切片分配）、`Controller`（将切片请求转为 HAMI GPU 切分注解）、`k8s`（节点标签、扩展资源、HAMI 注解）、`pkg/server` 网关（管理 + 用户前缀绑定）、`web` 管理控制台 + 终端用户控制台 |
+| 文档范围 | 需求分析、竞品调研与切片模型决策（标签驱动的池成员、切片模板、池级放置策略）、管理面页面 `/admin/vgpu-pools` 与 `/admin/vgpu-pools/:poolId`（池 CRUD、节点成员、切片模板管理、按池分配）、平台管理员侧 vGPU 感知部署模式与服务详情切片展示（推理服务是平台资产，租户不部署服务）、页面 → API 表面映射表，以及编号验收标准 |
+| 负责模块 | `vgpu`（新模块 — 池成员、切片模板、容量核算、池放置策略）、`infer`（部署表单 vGPU 字段、服务切片分配）、`Controller`（将切片请求转为 HAMI GPU 切分注解）、`k8s`（节点标签、扩展资源、HAMI 注解）、`pkg/server` 网关（仅管理前缀绑定）、`web` 管理控制台 |
 | 相关文档 | [架构设计](./architecture.md) — §2.3 异构计算、§2.4 `infer`、§2.7 Controller · [加速器清单与健康](./accelerator-inventory.zh-cn.md) — 本功能池节点是其带标签子集的按节点 GPU 机群视图 · [模型目录与一键部署](./model-catalog-deployment.zh-cn.md) — 本功能扩展的部署表单 · [推理弹性伸缩](./inference-autoscaling.zh-cn.md) — 切片感知副本规模 · [服务配额管理](./service-quota-management.zh-cn.md) — 切片数配额维度由此延迟而来 · [多集群管理](./multi-cluster-management.zh-cn.md) — 跨集群池成员 · [控制台表面分离](./console-surface-separation.zh-cn.md) — 两个表面、脱敏投影规则 |
 | 状态 | 已实现 |
 
@@ -67,7 +67,7 @@
 | 角色 | 表面 | 描述 |
 | --- | --- | --- |
 | 平台运营者 | 管理面 | 管理 vGPU 池：创建池、通过标签指定节点、定义切片模板、设置放置策略、监控按池分配。 |
-| 租户管理员 / 开发者 | 终端用户面 | 部署推理服务；选择共享 GPU 模式并选切片模板；在服务详情页读取分配的切片。 |
+| 租户开发者 / 智能体 | 终端用户面 | 从不接触 vGPU 池或部署表单：推理服务是平台资产。租户通过 OpenAI 兼容端点调用模型；共享 GPU 的性能特征在模型层面向其说明。 |
 
 ### 2.2 用户故事
 
@@ -79,11 +79,11 @@
 - **US4** 作为平台运营者，我编辑池的模板与放置策略、删除池，以便随需求变化调整容量。
 - **US5** 作为平台运营者，我看到哪些推理服务在用哪些切片，以便排查放置并识别吵闹邻居。
 
-**终端用户面（部署表单、服务详情）：**
+**管理面（部署表单、服务详情）：**
 
-- **US6** 作为租户开发者，我用"共享 GPU"模式部署小模型并选切片模板，以便为一块 GPU 的一部分付费而非整卡。
-- **US7** 作为租户开发者，我在服务详情页看到我的服务被分配到哪个切片（池、模板、物理 GPU），以便理解服务的资源占用。
-- **US8** 作为租户开发者，我看到共享 GPU 模式的清晰说明（共享资源、尽力隔离），以便做出知情选择。
+- **US6** 作为平台运营者，我用"共享 GPU"模式部署小模型并选切片模板，以便为一块 GPU 的一部分付费而非整卡。
+- **US7** 作为平台运营者，我在服务详情页看到某个服务被分配到哪个切片（池、模板、物理 GPU），以便理解其资源占用。
+- **US8** 作为平台运营者，我看到共享 GPU 模式的清晰说明（共享资源、尽力隔离），以便在交付端点时说明这一权衡。
 
 ---
 
@@ -110,17 +110,17 @@
 - **FR3.2** 池列表页显示每个模板的聚合分配："small: 12/20 已分配"、"medium: 3/8" 等，外加池级利用率条（已分配显存 / 池总显存）。
 - **FR3.3** 容量是加速器清单快照（Controller 自身的切片账目）的投影，不是独立数据库表（D7 — 容量遥测）。
 
-### FR4 — vGPU 感知部署（终端用户面）
+### FR4 — vGPU 感知部署（管理面）
 
-- **FR4.1** 部署表单（功能 #2）新增**"共享 GPU"开关**（默认关）。关时表单行为与今天完全一致（整卡）。开时出现**池下拉**（来自 `ListVGPUPools`，过滤到租户组织可用的池）与**切片模板下拉**（来自所选池）。
+- **FR4.1** 部署表单（功能 #2）新增**"共享 GPU"开关**（默认关）。关时表单行为与今天完全一致（整卡）。开时出现**池下拉**（来自 `ListVGPUPools`，过滤到部署所属组织可用的池）与**切片模板下拉**（来自所选池）。
 - **FR4.2** 共享 GPU 开时，加速器/卡型字段被约束到所选池的节点；表单显示模板的显存/算力与一句通俗说明："此服务将与其他服务共享一块物理 GPU。隔离为尽力而为。"
 - **FR4.3** 提交调用 `CreateInferenceService` 并携带池 id 与切片模板 id；响应返回 `service_id` 且 `state=pending`；控制台导航到服务详情页，轮询直到状态离开 `pending`。
 - **FR4.4** 服务详情页在服务为共享 GPU 时显示**切片卡片**：池名、模板名、显存/算力、以及调度后分配的物理 GPU（节点 + GPU 索引）。整卡服务不显示切片卡片。
-- **FR4.5** 终端用户面暴露**无**池变更 — 池与模板仅限管理面（D3）。
+- **FR4.5** 部署表单暴露**无**池变更 — 池与模板仅限管理面（D3）。
 
 ### FR5 — 表面、域与 API 绑定
 
-- **FR5.1** 池管理仅限管理面（`/admin/vgpu-pools` + `/api/v1/admin/vgpu-pools/*`）；部署表单切片选择器在终端用户面（`/api/v1/infer/*` 扩展）。用户域会话访问管理路由得到 **10038 `CodeRealmMismatch`**；无平台管理员角色的会话得到 **10036 `CodeForbidden`**。
+- **FR5.1** 池管理仅限管理面（`/admin/vgpu-pools` + `/api/v1/admin/vgpu-pools/*`）；部署表单切片选择器位于同一管理面（`/api/v1/admin/inference-services/*` 扩展）。用户域会话访问管理路由得到 **10038 `CodeRealmMismatch`**；无平台管理员角色的会话得到 **10036 `CodeForbidden`**。
 - **FR5.2** 管理页面渲染：池列表（名称、选择器、策略、模板、节点、分配、利用率）、池详情（节点成员、按 GPU 分配、服务、编辑对话框、删除）、以及所有状态（加载、空、错误、权限拒绝）。
 - **FR5.3** 部署表单的池下拉按租户组织授权过滤（组织仅当被授权访问池时才可用 — 镜像功能 #13 的模型授权模型）；无授权的池隐藏。
 
@@ -132,8 +132,8 @@
 | --- | --- | --- | --- |
 | vGPU 池（列表） | 管理面 | `/admin/vgpu-pools` | `/api/v1/admin/vgpu-pools/*` |
 | vGPU 池详情 | 管理面 | `/admin/vgpu-pools/:poolId` | `/api/v1/admin/vgpu-pools/*` |
-| 部署表单 — 共享 GPU 模式 | 终端用户面 | `/deploy`（现有） | `/api/v1/infer/*`（扩展） |
-| 服务详情 — 切片卡片 | 终端用户面 | `/services/:serviceId`（现有） | `/api/v1/infer/*`（扩展） |
+| 部署表单 — 共享 GPU 模式 | 管理面 | `/admin/inference-services`（部署对话框） | `/api/v1/admin/inference-services/*`（扩展） |
+| 服务详情 — 切片卡片 | 管理面 | `/admin/inference-services/:id`（现有） | `/api/v1/admin/inference-services/*`（扩展） |
 
 ---
 
@@ -145,8 +145,8 @@
 | --- | --- | --- | --- |
 | vGPU 池 | 管理面 | `/admin/vgpu-pools` | 池表格（名称、选择器、策略、模板、节点、分配、利用率）、创建对话框、空/加载/错误状态 |
 | vGPU 池详情 | 管理面 | `/admin/vgpu-pools/:poolId` | 池头部、节点成员表格、按 GPU 分配、使用切片的服务、编辑对话框、删除流程 |
-| 部署表单 | 终端用户面 | `/deploy` | 共享 GPU 开关、池下拉、切片模板下拉、共享 GPU 说明 |
-| 服务详情 | 终端用户面 | `/services/:serviceId` | 切片卡片（池、模板、物理 GPU） |
+| 部署表单 | 管理面 | `/admin/inference-services` | 共享 GPU 开关、池下拉、切片模板下拉、共享 GPU 说明 |
+| 服务详情 | 管理面 | `/admin/inference-services/:id` | 切片卡片（池、模板、物理 GPU） |
 
 ### 5.2 页面：`/admin/vgpu-pools` — vGPU 池（管理面）
 
@@ -172,7 +172,7 @@
 
 **状态**：加载；空（池无成员节点 — "尚无节点带此标签"；提示给节点打标签）；错误；权限拒绝。
 
-### 5.4 页面：`/deploy` — 部署表单，共享 GPU 模式（终端用户面）
+### 5.4 页面：`/admin/inference-services` — 部署表单，共享 GPU 模式（管理面）
 
 现有部署表单（功能 #2）在加速器/卡型字段下方新增**"共享 GPU"开关**。关时无变化。开时：
 
@@ -183,7 +183,7 @@
 
 **状态**：加载（池获取中）；空（组织无可用的池 — "您的组织暂无可用共享 GPU 池"，开关禁用并带 tooltip）；错误（过期带重试）；无可用池时开关禁用。
 
-### 5.5 页面：`/services/:serviceId` — 服务详情，切片卡片（终端用户面）
+### 5.5 页面：`/admin/inference-services/:id` — 服务详情，切片卡片（管理面）
 
 当服务为共享 GPU 时，规格区出现**切片卡片**：池名、模板（"small — 8 GiB / 25%"）、以及调度后的物理 GPU（"node-a · GPU 0"）。整卡服务不显示切片卡片。卡片在用户面不链接任何内容（池详情仅限管理面）；仅作信息展示。
 
@@ -194,7 +194,7 @@ flowchart TD
     A[运营者打开 /admin/vgpu-pools] --> B[创建池：名称、标签选择器、策略、模板]
     B --> C[给节点打上选择器标签]
     C --> D[池详情显示节点成员与按 GPU 分配]
-    D --> E[租户打开 /deploy]
+    D --> E[平台运营者打开部署表单 /admin/inference-services]
     E --> F{开启共享 GPU?}
     F -- 否 --> G[如今天一样整卡部署]
     F -- 是 --> H[选池与切片模板]
@@ -241,9 +241,9 @@ vGPU RPC 位于新 **`vgpu`** 模块（管理面）外加一个小的 **`infer`*
 | `GetVGPUPool` | `GET /api/v1/admin/vgpu-pools/{pool_id}` | 管理面 | **新** | 一个池的完整详情（节点、按 GPU 分配、服务）；未知池 → 13406 |
 | `UpdateVGPUPool` | `PATCH /api/v1/admin/vgpu-pools/{pool_id}` | 管理面 | **新** | 更新策略/模板/选择器；审计；模板非法 13402 |
 | `DeleteVGPUPool` | `DELETE /api/v1/admin/vgpu-pools/{pool_id}` | 管理面 | **新** | 删除池；有服务使用则 13405 |
-| `ListVGPUPools`（租户可见） | `GET /api/v1/vgpu-pools` | 用户面 | **新** | 调用者组织可用的池（授权过滤）含模板 — 供部署表单 |
-| `CreateInferenceService`（`taas.infer.v1`） | `POST /api/v1/admin/inference-services` | 用户面 | **改** | 新增可选 `pool_id` + `slice_template_id`；池/模板非法或未授权则 13403 |
-| `GetInferenceService`（`taas.infer.v1`） | `GET /api/v1/admin/inference-services/{service_id}` | 用户面 | **改** | 响应在共享 GPU 时新增分配的切片（池、模板、物理 GPU） |
+| `ListVGPUPools`（租户可见） | `GET /api/v1/vgpu-pools` | 用户面 | **新** | 调用者组织可用的池（授权过滤）含模板 — 只读；租户没有部署表单 |
+| `CreateInferenceService`（`taas.infer.v1`） | `POST /api/v1/admin/inference-services` | 管理面 | **改** | 新增可选 `pool_id` + `slice_template_id`；池/模板非法或未授权则 13403 |
+| `GetInferenceService`（`taas.infer.v1`） | `GET /api/v1/admin/inference-services/{service_id}` | 管理面 | **改** | 响应在共享 GPU 时新增分配的切片（池、模板、物理 GPU） |
 
 **给架构师 agent 的契约说明**：
 

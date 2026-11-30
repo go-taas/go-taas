@@ -51,7 +51,7 @@ AD1–AD10 restate the UI/UX design's decisions (D1–D8) as implementation-leve
 | AD6 | **No performance-isolation guarantee.** The pool page and the deploy form state that a shared GPU is a shared resource; memory isolation (and compute isolation where the backend enforces it) is best-effort | Design D6. Honest about the shared-resource trade-off; avoids over-promising to tenants |
 | AD7 | **Slice allocation is capacity telemetry, not metering.** The pool's allocation view shows how many slices of each template are allocated/free; billing stays per-request token-based (#4) | Design D7. Keeps the metering chain untouched; the pool view is an operations surface |
 | AD8 | **Slice count as a quota dimension is deferred.** The service-quota feature (#51) ships three dimensions; a per-org slice-count quota is future work | Design D8. Keeps this feature focused on the sharing mechanism; quota integration is a clean follow-up |
-| AD9 | **Pool management is admin-only; the deploy-form slice picker is admin.** Pool CRUD, templates and capacity accounting are admin (`/admin/vgpu-pools` + `/api/v1/admin/vgpu-pools/*`); the deploy form's pool/template dropdowns and the service-detail slice card are also admin (`/api/v1/admin/vgpu-pools` + the `/api/v1/admin/inference-services` extension). A user-realm session on an admin route gets **10038**; a session without the platform-admin role gets **10036** | Design D10/FR5.1. Consistent with the console-surface separation; pool internals (fleet-wide capacity) are operator knowledge, the deploy-time slice choice is made on the admin deploy form (the tenant-visible grant-filtered pool list is reserved for future end-user deploy surfaces) |
+| AD9 | **Pool management is admin-only; the deploy-form slice picker is admin.** Pool CRUD, templates and capacity accounting are admin (`/admin/vgpu-pools` + `/api/v1/admin/vgpu-pools/*`); the deploy form's pool/template dropdowns and the service-detail slice card are also admin (`/api/v1/admin/vgpu-pools` + the `/api/v1/admin/inference-services` extension). A user-realm session on an admin route gets **10038**; a session without the platform-admin role gets **10036** | Design D10/FR5.1. Consistent with the console-surface separation; pool internals (fleet-wide capacity) are operator knowledge, the deploy-time slice choice is made on the admin deploy form (a tenant-visible grant-filtered pool list exists for read-only visibility only — tenants have no deploy surface) |
 | AD10 | **The tenant-visible pool list is grant-filtered at the service layer.** A pool is usable by an org only if the org is granted access (mirroring the model-grant model of feature #13); the caller's org is resolved from the session, never from a client-supplied id. A pool with no grant is hidden | Design FR5.3. The deploy form's pool dropdown must not leak pools the org cannot use; the grant check is server-side, never trusted from the client |
 | AD11 | **REFINEMENT of design D1/FR1.1 — the pool is a database table; membership and capacity are projections.** The pool's own state (name, label selector, placement policy, slice templates) is a GORM table `vgpu_pools` owned by the new `vgpu` module. Node membership and per-GPU slice allocation are **not** stored — they are a projection of the accelerator-inventory snapshot (which already carries node labels and per-GPU state, feature #18) plus the Controller's own slice accounting carried in that snapshot (design FR3.3: "capacity is a projection of the reported device state, not a separate database table") | The design pins "pool membership is declarative" and "capacity is a projection, not a database table" but does not pin where the pool's own state lives. A `vgpu_pools` table is the smallest faithful reading: the pool's CRUD state (name, selector, policy, templates) is durable and audited, while the volatile membership/capacity is derived from the cluster. This avoids a second source of truth for capacity while keeping the pool's configuration durable |
 | AD12 | **REFINEMENT of design D1/FR1.1 — pool membership is derived from the accelerator-inventory snapshot, not a separate node watch.** The `vgpu` module consumes the same `accelerator.inventory` snapshot the accelerator service does (feature #18); a node is a pool member when its `labels` map contains the pool's selector key/value. The Controller's inventory collector already publishes node labels (feature #18, AD3) — no new node watch is needed | The design says "the Controller watches nodes for the label selector and reports membership" (design §6 note 2). The inventory collector already lists nodes and publishes their labels on an interval; reusing that snapshot is the smallest change and keeps one node-collection loop. The pool's membership view is therefore as fresh as the inventory interval (default 30 s) |
@@ -204,13 +204,13 @@ Six RPCs are new (five admin, one user); two existing RPCs change behavior (one 
 | `GetVGPUPool` | `GET /api/v1/admin/vgpu-pools/{pool_id}` | admin | **new** | One pool's full detail (nodes, per-GPU allocation, services); unknown pool → 13406 |
 | `UpdateVGPUPool` | `PATCH /api/v1/admin/vgpu-pools/{pool_id}` | admin | **new** | Update policy/templates/selector; audited; 13402 on bad templates |
 | `DeleteVGPUPool` | `DELETE /api/v1/admin/vgpu-pools/{pool_id}` | admin | **new** | Delete a pool; 13405 if services use it |
-| `ListVGPUPools` (tenant-visible) | `GET /api/v1/vgpu-pools` | user | **new** | Pools the caller's org may use (grant-filtered), with templates — reserved for future end-user deploy surfaces |
+| `ListVGPUPools` (tenant-visible) | `GET /api/v1/vgpu-pools` | user | **new** | Pools the caller's org may use (grant-filtered), with templates — read-only visibility; tenants have no deploy surface |
 | `CreateInferenceService` (`taas.infer.v1`) | `POST /api/v1/admin/inference-services` | admin | **changed** | Gains optional `pool_id` + `slice_template_id`; 13403 if the pool/template is invalid or not granted |
 | `GetInferenceService` (`taas.infer.v1`) | `GET /api/v1/admin/inference-services/{service_id}` | admin | **changed** | Response gains the assigned slice (pool, template, physical GPU) when shared-GPU |
 
 Gateway routing notes: `GET /api/v1/admin/vgpu-pools` (collection root) and `GET /api/v1/admin/vgpu-pools/{pool_id}` are distinct paths — no wildcard conflict; the PATCH follows the existing `UpdateOrganization` convention on the same mux. The tenant-visible `GET /api/v1/vgpu-pools` is a distinct user-prefix path, so the realm guard classifies it as the user surface.
 
-**Surface decision (recorded)**: the design doc's §4 table assigns the deploy form to the end-user surface (`/deploy`, `/api/v1/infer/*`), but the existing deploy form (feature #2) lives on the admin surface — `DeployDialog` is used in the admin `ModelsPage`/`ModelDetailPage` and calls `POST /api/v1/admin/inference-services`. Consistent with the existing architecture, the Shared GPU deploy mode extends the **existing admin deploy form**; the pool dropdown reads the **admin-surface** `ListVGPUPools` (`GET /api/v1/admin/vgpu-pools`, platform-wide) so the admin deploy form never calls a user-surface route. The tenant-visible `ListVGPUPools` (grant-filtered, `GET /api/v1/vgpu-pools`) remains a **user-surface** RPC for future end-user deploy surfaces. The service-detail slice card extends the existing admin `ServiceDetailPage`. This preserves the design's intent (a template-bounded slice picker) while keeping the deploy form where it actually lives and the two console surfaces strictly separated. The design's `/deploy` end-user route is not created; the deploy form remains admin-surface.
+**Surface decision (recorded)**: the design doc's §4 table assigns the deploy form to the end-user surface (`/deploy`, `/api/v1/infer/*`), but the existing deploy form (feature #2) lives on the admin surface — `DeployDialog` is used in the admin `ModelsPage`/`ModelDetailPage` and calls `POST /api/v1/admin/inference-services`. Consistent with the existing architecture, the Shared GPU deploy mode extends the **existing admin deploy form**; the pool dropdown reads the **admin-surface** `ListVGPUPools` (`GET /api/v1/admin/vgpu-pools`, platform-wide) so the admin deploy form never calls a user-surface route. The tenant-visible `ListVGPUPools` (grant-filtered, `GET /api/v1/vgpu-pools`) is a **user-surface** read-only RPC: inference services are platform assets, so tenants have no deploy surface and cannot see pool internals beyond the grant-filtered list. The service-detail slice card extends the existing admin `ServiceDetailPage`. This preserves the design's intent (a template-bounded slice picker) while keeping the deploy form where it actually lives and the two console surfaces strictly separated. The design's `/deploy` end-user route is not created; the deploy form remains admin-surface.
 
 ### 5.2 Proto contract
 
@@ -503,7 +503,7 @@ Serialization conventions unchanged: HTTP 200 on success, business errors as `{"
 
 The admin pages contain **no `/api/v1/*` call**; the user pages contain **no `/api/v1/admin/*` call** (AC11). Per the console-surface separation, the admin pages are admin-realm sources (`web/src/pages/*.tsx`).
 
-**Surface decision (recorded)**: the design doc's §4 table assigns the deploy form and service detail to the end-user surface. Consistent with the existing architecture (the deploy form and service detail are admin-surface today), the Shared GPU mode and slice card extend the **admin** `DeployDialog` and `ServiceDetailPage`. The deploy form's pool dropdown reads the **admin-surface** `ListVGPUPools` (`GET /api/v1/admin/vgpu-pools`, platform-wide); the tenant-visible `ListVGPUPools` (`GET /api/v1/vgpu-pools`, grant-filtered) is reserved for future end-user deploy surfaces. This is the interpretation most consistent with the existing architecture and the console-surface separation; the design's `/deploy` end-user route is not created.
+**Surface decision (recorded)**: the design doc's §4 table assigns the deploy form and service detail to the end-user surface. Consistent with the existing architecture (the deploy form and service detail are admin-surface today), the Shared GPU mode and slice card extend the **admin** `DeployDialog` and `ServiceDetailPage`. The deploy form's pool dropdown reads the **admin-surface** `ListVGPUPools` (`GET /api/v1/admin/vgpu-pools`, platform-wide); the tenant-visible `ListVGPUPools` (`GET /api/v1/vgpu-pools`, grant-filtered) is a read-only listing; tenants have no deploy surface (inference services are platform assets). This is the interpretation most consistent with the existing architecture and the console-surface separation; the design's `/deploy` end-user route is not created.
 
 ### 6.2 Navigation placement
 
@@ -545,7 +545,7 @@ Service detail: `service-slice-card`, `service-slice-pool`, `service-slice-templ
 
 ## 7. Sequence Diagrams
 
-### 7.1 The operator creates a pool and a tenant deploys onto a slice
+### 7.1 The operator creates a pool and deploys a service onto a slice
 
 ```mermaid
 sequenceDiagram
@@ -555,7 +555,7 @@ sequenceDiagram
     participant VGPU as vgpu service
     participant AUD as audit
     participant ACC as accelerator inventory
-    actor Ten as Tenant developer
+    actor Op2 as Platform operator
     participant DEP as Deploy form
     participant INF as infer service
     participant CTL as Controller
@@ -570,7 +570,7 @@ sequenceDiagram
     VGPU-->>UI: pool_id, success toast, navigate to detail
     Op->>UI: Label nodes with the selector (go-taas.com/vgpu-pool=pool-a)
     Note over ACC: The inventory snapshot picks up the labels within the interval (30 s)
-    Ten->>DEP: Toggle Shared GPU, pick pool + template
+    Op2->>DEP: Toggle Shared GPU, pick pool + template
     DEP->>VGPU: GET /api/v1/admin/vgpu-pools (platform-wide)
     VGPU-->>DEP: Every pool, with templates
     DEP->>INF: POST /api/v1/admin/inference-services (pool_id, template)

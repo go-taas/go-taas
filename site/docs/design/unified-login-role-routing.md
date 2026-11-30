@@ -85,7 +85,7 @@ Pitfalls to avoid:
 | **Platform administrator** | admin | Signs in at `/login` → selects the Keycloak provider → enters `admin`/`admin` on the TaaS custom login page → the session is minted with the `admin` realm → lands on `/admin/models` → manages the platform |
 | **Platform administrator (dual-surface)** | both | Signs in → lands on the admin console → uses "Switch to user console" to reach `/usage` and test their own API keys → uses the "Switch to admin" button on the user console to return to `/admin/models` |
 | **Tenant developer** | end-user | Signs in at `/login` → selects the Keycloak provider → enters their credentials on the TaaS custom login page → the session is minted with the `user` realm → lands on `/usage` → creates an API key and consumes models |
-| **Tenant administrator** | admin | Signs in → the session carries an admin role → lands on `/admin/models` → manages members, projects, and model grants |
+| **Tenant administrator** | admin | Signs in → the session carries an admin role → lands on `/admin/models` (the admin home, where the catalog is visible but its management is platform-administrator-only) → manages members, invitations, and projects |
 | **Agent / SDK** | neither | Calls the inference endpoint with an API key; touches no control-plane page. It is unaffected by the login change |
 
 > Terminology: the consumer-side caller is an **Agent** in English and 「智能体」 in Chinese, consistent with the repository convention.

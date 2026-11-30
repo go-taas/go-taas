@@ -82,7 +82,7 @@ Pitfalls to avoid:
 | Role | Description | Interaction with tenancy |
 | --- | --- | --- |
 | **Platform administrator** | The operator who runs the go-taas cluster; today also the console user | Creates and names organizations and projects, disables misbehaving tenants, watches the directory's resource counts |
-| **Organization administrator (future)** | A tenant-side administrator consuming the platform | Will manage their own org's projects and members once sessions and roles exist (#7); today they do not exist as a distinct principal |
+| **Organization administrator (future)** | A tenant-side administrator consuming the platform | Will manage their own org's projects and members once sessions and roles exist (#7); models, images and inference services are platform assets and stay with the platform administrator |
 | **Agent / SDK** | The programmatic consumer whose calls generate usage | Unaffected directly: their API key's org must exist and be active for new keys to be created; inference traffic keeps flowing under existing keys |
 | **Auditor** | Whoever resolves a billing or usage dispute | Traces charges to an organization row with a display name and creation time, not a bare string |
 | **Console (this feature)** | The admin web UI | Renders the tenant directory, the project directory, and the validated org switcher |
