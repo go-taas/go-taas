@@ -1,3 +1,16 @@
+# [1.133.0](https://github.com/go-taas/go-taas/compare/v1.132.1...v1.133.0) (2026-11-30)
+
+
+### Bug Fixes
+
+* **image:** delete the Harbor artifact before dropping the catalog row ([25ec9d2](https://github.com/go-taas/go-taas/commit/25ec9d26845ebdedcd22f542765c877bb6fa25b4))
+* **web:** refresh the image catalog when an import finishes ([8b781fe](https://github.com/go-taas/go-taas/commit/8b781fed7f568b2fe320620f29129695f56741e4))
+
+
+### Features
+
+* **web:** pick the template card type from the live cluster inventory ([8f3fcb0](https://github.com/go-taas/go-taas/commit/8f3fcb08e4c5c65cebb113dbb7b6ccbc47b7a4f9))
+
 ## [1.132.1](https://github.com/go-taas/go-taas/compare/v1.132.0...v1.132.1) (2026-11-27)
 
 
