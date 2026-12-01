@@ -88,6 +88,26 @@
       }
     }
 
+    // Images and their alternative text follow the language too, so the
+    // diagrams are not stuck in the language the page was authored in.
+    var images = document.querySelectorAll("[data-i18n-src]");
+    for (var s = 0; s < images.length; s++) {
+      var image = images[s];
+      var imageSrc = table[image.getAttribute("data-i18n-src")];
+      if (typeof imageSrc === "string") {
+        image.setAttribute("src", imageSrc);
+      }
+    }
+
+    var alts = document.querySelectorAll("[data-i18n-alt]");
+    for (var a = 0; a < alts.length; a++) {
+      var alt = alts[a];
+      var altValue = table[alt.getAttribute("data-i18n-alt")];
+      if (typeof altValue === "string") {
+        alt.setAttribute("alt", altValue);
+      }
+    }
+
     document.documentElement.setAttribute("lang", lang);
     if (toggleBtn) {
       toggleBtn.textContent = lang === "zh-CN" ? "English" : "中文";

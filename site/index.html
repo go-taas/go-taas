@@ -303,72 +303,44 @@
           <p data-i18n="arch.subtitle">Control plane and data plane, separated by audience and network.</p>
         </div>
         <div class="arch-layout">
-          <div class="arch mid" data-reveal>
-            <div class="alayer">
-              <div class="alabel"><span class="ln">LAYER 01</span><strong data-i18n="arch.l1.name">Access layer</strong></div>
-              <div class="abody"><div class="arow">
-                <div class="abox"><div class="t">REST API</div><div class="d" data-i18n="arch.l1.api.d">/api/v1 control plane · /v1 data plane · OpenAPI 3.1</div></div>
-                <div class="abox"><div class="t">Console</div><div class="d" data-i18n="arch.l1.console.d">Web console · OIDC login · Guided deployment</div></div>
-                <div class="abox"><div class="t">SDK</div><div class="d" data-i18n="arch.l1.sdk.d">Python / Go / Node · SSE streaming · Automatic retries</div></div>
-                <div class="abox"><div class="t">CLI / Skill</div><div class="d">taas CLI · Agent Skill · GitOps</div></div>
-              </div></div>
-            </div>
-            <div class="abar"><span>HTTPS · SSE · OIDC · API Key</span><span class="arr">▼</span><span data-i18n="arch.l1.bar">Split by traffic type</span></div>
-            <div class="alayer">
-              <div class="alabel"><span class="ln">LAYER 02</span><strong data-i18n="arch.l2.name">Gateway layer</strong></div>
-              <div class="abody"><div class="arow two">
-                <div class="abox hi"><div class="t" data-i18n="arch.l2.cp.t">TaaS Gateway (control plane)</div><div class="d" data-i18n="arch.l2.cp.d">TLS · AuthN · RBAC · Rate limiting · Audit · Request validation · Routing to TaaS Server</div></div>
-                <div class="abox em"><div class="t" data-i18n="arch.l2.dp.t">Envoy Gateway + TaaS Plugin (data plane)</div><div class="d" data-i18n="arch.l2.dp.d">OpenAI API · Model routing · Token-aware load balancing · Same-model failover · Metering · Trace</div></div>
-              </div></div>
-            </div>
-            <div class="abar"><span data-i18n="arch.l2.bar1">Control flow: REST / gRPC</span><span class="arr">▼</span><span data-i18n="arch.l2.bar2">Data flow: OpenAI /v1 · SSE</span></div>
-            <div class="alayer">
-              <div class="alabel"><span class="ln">LAYER 03</span><strong data-i18n="arch.l3.name">K8s cluster</strong></div>
-              <div class="abody">
-                <div class="agroup">
-                  <div class="aglabel" data-i18n="arch.l3.g1">① Control plane + middleware</div>
-                  <div class="arow three">
-                    <div class="abox hi"><div class="t">TaaS Server</div><div class="d" data-i18n="arch.l3.server.d">Stateless business service: tenants, models, deployments, keys, pricing, metering, billing, quotas, audit</div></div>
-                    <div class="abox hi"><div class="t">TaaS Controller</div><div class="d" data-i18n="arch.l3.controller.d">K8s Operator: CRD reconcile, workload orchestration, status and rollback</div></div>
-                    <div class="abox hi"><div class="t">TaaS Console</div><div class="d" data-i18n="arch.l3.console.d">Console service: static assets, BFF aggregation, guided flows (no direct database access)</div></div>
-                  </div>
-                  <div class="arow three">
-                    <div class="abox am"><div class="t">PostgreSQL (CNPG)</div><div class="d" data-i18n="arch.l3.pg.d">Source of truth: tenants, models, deployments, prices, usage ledger, audit</div></div>
-                    <div class="abox am"><div class="t">Redis</div><div class="d" data-i18n="arch.l3.redis.d">Cache, rate-limit counters, quota reservations, distributed locks, routing table</div></div>
-                    <div class="abox am"><div class="t">RabbitMQ</div><div class="d" data-i18n="arch.l3.mq.d">Deployment jobs, metering ingestion, settlement, batch processing, notifications; retries + DLQ</div></div>
-                  </div>
-                </div>
-                <div class="agroup">
-                  <div class="aglabel" data-i18n="arch.l3.g2">② Third-party dependencies · Helm Chart</div>
-                  <div class="arow five">
-                    <div class="abox em"><div class="t">KServe</div><div class="d" data-i18n="arch.l3.kserve.d">LLMInferenceService serving, canary releases and traffic split</div></div>
-                    <div class="abox em"><div class="t">HAMi</div><div class="d" data-i18n="arch.l3.hami.d">GPU slicing: partition a physical GPU by memory / compute</div></div>
-                    <div class="abox em"><div class="t">Volcano</div><div class="d" data-i18n="arch.l3.volcano.d">Gang scheduling, queues and fair sharing</div></div>
-                    <div class="abox"><div class="t">GPU / NPU Operator</div><div class="d" data-i18n="arch.l3.gpu.d">Drivers, device plugin, topology and health</div></div>
-                    <div class="abox"><div class="t" data-i18n="arch.l3.obs.t">Observability stack</div><div class="d">Prometheus / OTel / Loki</div></div>
-                  </div>
-                </div>
-                <div class="agroup">
-                  <div class="aglabel" data-i18n="arch.l3.g3">③ Compute nodes · inference engines</div>
-                  <div class="arow">
-                    <div class="abox hi"><div class="t">vLLM</div><div class="d" data-i18n="arch.l3.vllm.d">PagedAttention · Continuous batching</div></div>
-                    <div class="abox hi"><div class="t">SGLang</div><div class="d" data-i18n="arch.l3.sglang.d">RadixAttention · Structured output · Parallelism</div></div>
-                    <div class="abox hi"><div class="t">TensorRT-LLM / MindIE</div><div class="d" data-i18n="arch.l3.tensorrt.d">NVIDIA / Ascend native inference stack</div></div>
-                    <div class="abox hi"><div class="t" data-i18n="arch.l3.other.t">In-house / other engines</div><div class="d" data-i18n="arch.l3.other.d">Integrated by image, unified OpenAI protocol</div></div>
-                  </div>
-                </div>
-              </div>
-            </div>
+          <figure class="arch-figure" data-reveal>
+            <img data-i18n-src="arch.img" data-i18n-alt="arch.imgAlt"
+                 src="assets/architecture/architecture-en.png"
+                 alt="go-taas platform architecture: access, ingress, control plane, data plane, middleware and platform dependencies"
+                 width="1240" height="1004" loading="lazy" decoding="async" />
+          </figure>
+          <div class="arch-cards" data-reveal>
+            <article class="arch-card">
+              <span class="arch-kicker">01</span>
+              <h3 data-i18n="arch.c1.t">Two gateways</h3>
+              <p data-i18n="arch.c1.d">Control API and inference API are separate workloads, so each scales, upgrades and fails on its own.</p>
+            </article>
+            <article class="arch-card">
+              <span class="arch-kicker">02</span>
+              <h3 data-i18n="arch.c2.t">One gRPC process</h3>
+              <p data-i18n="arch.c2.d">All 26 modules run in a single Deployment and call each other in-process — no per-module hop.</p>
+            </article>
+            <article class="arch-card">
+              <span class="arch-kicker">03</span>
+              <h3 data-i18n="arch.c3.t">Queue-decoupled</h3>
+              <p data-i18n="arch.c3.d">Desired state reaches the Controller through RabbitMQ, so API serving never waits on Kubernetes.</p>
+            </article>
+            <article class="arch-card">
+              <span class="arch-kicker">04</span>
+              <h3 data-i18n="arch.c4.t">Wasm at the edge</h3>
+              <p data-i18n="arch.c4.d">Key verification, rate limits, metering and tracing run in the data plane, not in business processes.</p>
+            </article>
+            <article class="arch-card">
+              <span class="arch-kicker">05</span>
+              <h3 data-i18n="arch.c5.t">Fail closed</h3>
+              <p data-i18n="arch.c5.d">Keys resolve through a Wasm-local cache, then Redis, then the auth module; a timeout rejects the request.</p>
+            </article>
+            <article class="arch-card">
+              <span class="arch-kicker">06</span>
+              <h3 data-i18n="arch.c6.t">One cluster</h3>
+              <p data-i18n="arch.c6.d">Namespaces, NetworkPolicies and node taints isolate the planes; the inference path can ride RDMA.</p>
+            </article>
           </div>
-          <ul class="arch-points" data-reveal>
-            <li data-i18n="arch.p1">Traffic is split by audience: administrators enter through the Control Gateway (HTTP, generated from the Protobuf contract by grpc-gateway), while agents and SDKs call the Inference Gateway (Envoy + Wasm). Both are exposed through the cluster's north-south entry point (Envoy Gateway with TLS).</li>
-            <li data-i18n="arch.p2">The two gateways are deployed as separate workloads, so control plane APIs and inference APIs scale, upgrade, and fail independently.</li>
-            <li data-i18n="arch.p3">All 26 microservice gRPC servers run in a single Deployment — auth, tenancy, account, model, image, infer, runtime, routing, provider, metering, billing, batch, audit, webhook, notification, observability, tracing, resourcemetrics, accelerator, cluster, optimization, prompt, evaluation, fault, vgpu, and docs — handing work to the Controller through a message queue (RabbitMQ).</li>
-            <li data-i18n="arch.p4">Authentication, metering, and routing run in Wasm plugins at the Inference Gateway, so inference traffic never passes through business processes.</li>
-            <li data-i18n="arch.p5">The Inference Gateway verifies every API Key by calling the auth module over gRPC, backed by a two-level cache (Wasm-local TTL cache, then Redis); on timeout or auth unavailability it fails closed.</li>
-            <li data-i18n="arch.p6">Cluster networking: pods talk over the CNI network with ClusterIP Services and CoreDNS discovery, north-south traffic enters through Envoy Gateway with TLS, NetworkPolicies isolate the control plane, data plane, and tenant namespaces, and the inference data path can ride an optional RDMA fabric.</li>
-            <li data-i18n="arch.p7">Inference services and the control plane share one Kubernetes cluster, isolated through Namespaces, node labels, and taints/tolerations.</li>
-          </ul>
         </div>
       </div>
     </section>

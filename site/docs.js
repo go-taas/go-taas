@@ -616,6 +616,17 @@
         load(state.byId.get(targetId), { docLang: docLang, pin: true, anchor: anchor || null });
       });
     });
+
+    // Relative image sources resolve against the document's own directory, so
+    // one path works both on GitHub and in this reader. The reader serves from
+    // the site root, so a repository-root path drops its leading "site/".
+    Array.prototype.slice.call(root.querySelectorAll("img[src]")).forEach(function (img) {
+      var src = img.getAttribute("src");
+      if (!src || /^[a-z][a-z0-9+.-]*:/i.test(src) || src.indexOf("//") === 0) return;
+      img.src = resolvePath(dir + src).replace(/^site\//, "");
+      img.loading = "lazy";
+      img.decoding = "async";
+    });
   }
 
   function external(link) {

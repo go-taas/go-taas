@@ -317,6 +317,17 @@
 .docs-body { font-size: 15.4px; color: var(--ink-900); }
 .docs-body > *:first-child { margin-top: 0; }
 
+/* Architecture diagrams sit inside the article and must never overflow it. */
+.docs-body img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 4px 0 18px;
+  border: 1px solid #e4e9f1;
+  border-radius: 10px;
+  background: #fff;
+}
+
 .docs-body h2, .docs-body h3, .docs-body h4 {
   position: relative;
   font-weight: 700;

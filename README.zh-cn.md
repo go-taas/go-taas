@@ -104,75 +104,15 @@
 
 ## 架构
 
-```mermaid
-flowchart TB
-subgraph L1["LAYER 01 · 接入层"]
-    direction LR
-    A1["REST API<br/>/api/v1 控制面 · /v1 数据面 · OpenAPI 3.1"]:::cell
-    A2["Console<br/>Web 控制台 · OIDC 登录 · 引导式部署"]:::cell
-    A3["SDK<br/>Python / Go / Node · SSE 流式 · 自动重试"]:::cell
-    A4["CLI / Skill<br/>taas CLI · Agent Skill · GitOps"]:::cell
-    A1 ~~~ A2 ~~~ A3 ~~~ A4
-end
+<p align="center">
+  <img src="./assets/architecture/architecture-zh.png" alt="go-taas 平台架构：接入层、南北向入口、控制面、数据面、中间件与存储、平台依赖" title="go-taas 平台架构" width="100%" />
+</p>
 
-subgraph L2["LAYER 02 · 网关层"]
-    direction LR
-    G1["TaaS Gateway（控制面）<br/>TLS · 认证 · RBAC · 限流 · 审计 · 请求校验 · 路由到 TaaS Server"]:::cp
-    G2["Gateway + TaaS Plugin（数据面）<br/>OpenAI API · 模型路由 · 前缀/队列感知负载均衡 · 同模型 failover · 计量 · Trace"]:::dp
-    G1 ~~~ G2
-end
-
-subgraph L3["LAYER 03 · K8s 集群"]
-    direction TB
-    subgraph L3A["① 控制面 + 中间件"]
-        direction TB
-        subgraph L3A1["控制面"]
-            direction LR
-            S1["TaaS Server<br/>无状态业务服务：租户、模型、部署、密钥、定价、计量、账单、配额、审计"]:::cp
-            S2["TaaS Controller<br/>K8s Operator：CRD Reconcile、工作负载编排、状态与回滚"]:::cp
-            S3["TaaS Console<br/>控制台服务：静态资源、BFF 聚合、引导式流程（不直连数据库）"]:::cp
-            S1 ~~~ S2 ~~~ S3
-        end
-        subgraph L3A2["中间件"]
-            direction LR
-            M1["PostgreSQL（CNPG）<br/>业务真源：租户、模型、部署、价格、用量账本、审计"]:::mw
-            M2["Redis<br/>缓存、限流计数、配额预留、分布式锁、路由表"]:::mw
-            M3["RabbitMQ<br/>部署任务、计量摄取、结算、批处理、通知；重试 + DLQ"]:::mw
-            M1 ~~~ M2 ~~~ M3
-        end
-        L3A1 ~~~ L3A2
-    end
-    subgraph L3B["② 第三方依赖 · Helm Chart"]
-        direction LR
-        B1["KServe<br/>LLMInferenceService · InferencePool · Prefill/Decode、KV Cache 路由"]:::dp
-        B2["HAMi<br/>GPU 切分：按显存 / 算力切分物理 GPU"]:::dp
-        B3["Volcano<br/>Gang Scheduling、队列与公平共享"]:::dp
-        B4["GPU / NPU Operator<br/>驱动、设备插件、拓扑与健康"]:::cell
-        B5["可观测栈<br/>Prometheus / OTel / Loki"]:::cell
-        B1 ~~~ B2 ~~~ B3 ~~~ B4 ~~~ B5
-    end
-    subgraph L3C["③ 计算节点 · 推理引擎"]
-        direction LR
-        C1["vLLM<br/>PagedAttention · Continuous Batching"]:::cp
-        C2["SGLang<br/>RadixAttention · 结构化输出 · 并行"]:::cp
-        C3["TensorRT-LLM / MindIE<br/>NVIDIA / 昇腾原生推理栈"]:::cp
-        C4["自研 / 其他引擎<br/>按镜像接入，统一 OpenAI 协议"]:::cp
-        C1 ~~~ C2 ~~~ C3 ~~~ C4
-    end
-    L3A ~~~ L3B ~~~ L3C
-end
-
-L1 -->|"HTTPS · SSE · OIDC · API Key<br/>按流量类型分流"| L2
-L2 -->|"控制流：REST / gRPC<br/>数据流：OpenAI /v1 · SSE"| L3
-
-classDef cell fill:#ffffff,stroke:#c7ccd6,color:#1b2530
-classDef cp fill:#f4f3ff,stroke:#a9a4ea,color:#1f2340
-classDef dp fill:#eefaf3,stroke:#8fd6ae,color:#123a25
-classDef mw fill:#fff7ec,stroke:#eec796,color:#4a3410
-```
+<sub>Editable source: <a href="./assets/architecture/architecture-zh.svg">architecture-zh.svg</a></sub>
 
 - 流量按受众分流：管理员经**控制面 Gateway**（HTTP，由 `grpc-gateway` 从 Protobuf 契约生成）进入，智能体与 SDK 调用**推理 Gateway**（Envoy + Wasm）；两者都通过集群的南北向入口（Envoy Gateway + TLS 终结）对外暴露。
 - 两个网关作为独立工作负载部署，控制面 API 与推理 API 的扩缩容、升级与故障域完全隔离。
+- 推理流量经 **Envoy 推理网关（Wasm）→ Model Router → 模型所属 KServe 工作负载 Service → 引擎 Pod**；Model Router 是独立无状态 Deployment，控制面滚动发布不会中断在途生成。
 - API 按受众分区：普通用户控制台及其租户调用 `/api/v1/*`，`/api/v1/admin/*` 专供 admin 控制台；携带错误面会话的请求会在进入任何 handler 之前被拒绝。
 - **gRPC Server 以单个 Deployment 承载全部 26 个微服务** —— `auth`、`tenancy`、`account`、`model`、`image`、`infer`、`runtime`、`routing`、`provider`、`metering`、`billing`、`batch`、`audit`、`webhook`、`notification`、`observability`、`tracing`、`resourcemetrics`、`accelerator`、`cluster`、`optimization`、`prompt`、`evaluation`、`fault`、`vgpu`、`docs` —— 模块间进程内调用，并经**消息队列**（RabbitMQ）把工作交给 Controller，API 服务与 Kubernetes 调谐解耦。
 - 鉴权、计量与路由运行在推理 Gateway 的 **Wasm 插件**中，推理流量不经过业务进程。

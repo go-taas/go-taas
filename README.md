@@ -105,75 +105,15 @@ console and is covered by an end-to-end test suite.
 
 ## Architecture
 
-```mermaid
-flowchart TB
-subgraph L1["LAYER 01 · Access"]
-    direction LR
-    A1["REST API<br/>/api/v1 control plane · /v1 data plane · OpenAPI 3.1"]:::cell
-    A2["Console<br/>Web console · OIDC login · Guided deployment"]:::cell
-    A3["SDK<br/>Python / Go / Node · SSE streaming · Automatic retries"]:::cell
-    A4["CLI / Skill<br/>taas CLI · Agent Skill · GitOps"]:::cell
-    A1 ~~~ A2 ~~~ A3 ~~~ A4
-end
+<p align="center">
+  <img src="./assets/architecture/architecture-en.png" alt="go-taas platform architecture: access, north-south ingress, control plane, data plane, middleware and storage, platform dependencies" title="go-taas Platform Architecture" width="100%" />
+</p>
 
-subgraph L2["LAYER 02 · Gateways"]
-    direction LR
-    G1["TaaS Gateway (control plane)<br/>TLS · AuthN · RBAC · Rate limiting · Audit · Request validation · Routing to TaaS Server"]:::cp
-    G2["Gateway + TaaS Plugin (data plane)<br/>OpenAI API · model routing · prefix/queue-aware load balancing · same-model failover · metering · trace"]:::dp
-    G1 ~~~ G2
-end
-
-subgraph L3["LAYER 03 · K8s cluster"]
-    direction TB
-    subgraph L3A["① Control plane + middleware"]
-        direction TB
-        subgraph L3A1["Control plane"]
-            direction LR
-            S1["TaaS Server<br/>Stateless business service: tenants, models, deployments, keys, pricing, metering, billing, quotas, audit"]:::cp
-            S2["TaaS Controller<br/>K8s Operator: CRD reconcile, workload orchestration, status and rollback"]:::cp
-            S3["TaaS Console<br/>Console service: static assets, BFF aggregation, guided flows (no direct database access)"]:::cp
-            S1 ~~~ S2 ~~~ S3
-        end
-        subgraph L3A2["Middleware"]
-            direction LR
-            M1["PostgreSQL (CNPG)<br/>Source of truth: tenants, models, deployments, prices, usage ledger, audit"]:::mw
-            M2["Redis<br/>Cache, rate-limit counters, quota reservations, distributed locks, routing table"]:::mw
-            M3["RabbitMQ<br/>Deployment jobs, metering ingestion, settlement, batch processing, notifications; retries + DLQ"]:::mw
-            M1 ~~~ M2 ~~~ M3
-        end
-        L3A1 ~~~ L3A2
-    end
-    subgraph L3B["② Third-party dependencies · Helm Chart"]
-        direction LR
-        B1["KServe<br/>LLMInferenceService · InferencePool · prefill/decode, KV-cache routing"]:::dp
-        B2["HAMi<br/>GPU slicing: partition a physical GPU by memory / compute"]:::dp
-        B3["Volcano<br/>Gang scheduling, queues and fair sharing"]:::dp
-        B4["GPU / NPU Operator<br/>Drivers, device plugin, topology and health"]:::cell
-        B5["Observability stack<br/>Prometheus / OTel / Loki"]:::cell
-        B1 ~~~ B2 ~~~ B3 ~~~ B4 ~~~ B5
-    end
-    subgraph L3C["③ Compute nodes · inference engines"]
-        direction LR
-        C1["vLLM<br/>PagedAttention · Continuous batching"]:::cp
-        C2["SGLang<br/>RadixAttention · Structured output · Parallelism"]:::cp
-        C3["TensorRT-LLM / MindIE<br/>NVIDIA / Ascend native inference stack"]:::cp
-        C4["In-house / other engines<br/>Integrated by image, unified OpenAI protocol"]:::cp
-        C1 ~~~ C2 ~~~ C3 ~~~ C4
-    end
-    L3A ~~~ L3B ~~~ L3C
-end
-
-L1 -->|"HTTPS · SSE · OIDC · API Key<br/>split by traffic type"| L2
-L2 -->|"Control flow: REST / gRPC<br/>Data flow: OpenAI /v1 · SSE"| L3
-
-classDef cell fill:#ffffff,stroke:#c7ccd6,color:#1b2530
-classDef cp fill:#f4f3ff,stroke:#a9a4ea,color:#1f2340
-classDef dp fill:#eefaf3,stroke:#8fd6ae,color:#123a25
-classDef mw fill:#fff7ec,stroke:#eec796,color:#4a3410
-```
+<sub>Editable source: <a href="./assets/architecture/architecture-en.svg">architecture-en.svg</a></sub>
 
 - Traffic is split by audience: administrators enter through the **Control Gateway** (HTTP, generated from the Protobuf contract by `grpc-gateway`), while agents and SDKs call the **Inference Gateway** (Envoy + Wasm). Both are exposed through the cluster's north-south entry point (Envoy Gateway with TLS termination).
 - The two gateways are deployed as separate workloads, so control plane APIs and inference APIs scale, upgrade, and fail independently.
+- Inference traffic flows **Envoy Inference Gateway (Wasm) → Model Router → the model's KServe workload Service → engine pods**; the Model Router is its own stateless Deployment, so a control-plane rollout never interrupts an in-flight generation.
 - APIs are partitioned by audience: the end-user console and its tenants call `/api/v1/*`, while `/api/v1/admin/*` is reserved for the admin console. A request that carries a session from the wrong surface is rejected before any handler runs.
 - The **gRPC Server's single Deployment hosts all 26 microservices** — `auth`, `tenancy`, `account`, `model`, `image`, `infer`, `runtime`, `routing`, `provider`, `metering`, `billing`, `batch`, `audit`, `webhook`, `notification`, `observability`, `tracing`, `resourcemetrics`, `accelerator`, `cluster`, `optimization`, `prompt`, `evaluation`, `fault`, `vgpu`, and `docs` — which call each other in-process and hand work to the Controller through a **message queue** (RabbitMQ), decoupling API serving from Kubernetes reconciliation.
 - Authentication, metering, and routing run in **Wasm plugins** at the Inference Gateway, so inference traffic never passes through business processes.

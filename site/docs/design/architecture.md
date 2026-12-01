@@ -12,144 +12,51 @@
 
 ## 1. Architecture Overview and Topology Design
 
-```mermaid
-flowchart TB
-subgraph L1["LAYER 01 · Access"]
-    direction LR
-    A1["REST API<br/>/api/v1 control plane · /v1 data plane · OpenAPI 3.1"]:::cell
-    A2["Console<br/>Web console · OIDC login · Guided deployment"]:::cell
-    A3["SDK<br/>Python / Go / Node · SSE streaming · Automatic retries"]:::cell
-    A4["CLI / Skill<br/>taas CLI · Agent Skill · GitOps"]:::cell
-    A1 ~~~ A2 ~~~ A3 ~~~ A4
-end
+![go-taas platform architecture: access, north-south ingress, control plane, data plane, middleware and storage, and platform dependencies](../../../assets/architecture/architecture-en.png)
 
-subgraph L2["LAYER 02 · Gateways"]
-    direction LR
-    G1["TaaS Gateway (control plane)<br/>TLS · AuthN · RBAC · Rate limiting · Audit · Request validation · Routing to TaaS Server"]:::cp
-    G2["Inference Gateway + TaaS Plugin (data plane)<br/>OpenAI API · Model routing · Token-aware load balancing · Same-model failover · Metering · Trace"]:::dp
-    G1 ~~~ G2
-end
-
-subgraph L3["LAYER 03 · K8s cluster"]
-    direction TB
-    subgraph L3A["① Control plane + middleware"]
-        direction TB
-        subgraph L3A1["Control plane"]
-            direction LR
-            S1["TaaS Server<br/>Stateless business service: tenants, models, deployments, keys, pricing, metering, billing, quotas, audit"]:::cp
-            S2["TaaS Controller<br/>K8s Operator: CRD reconcile, workload orchestration, status and rollback"]:::cp
-            S3["TaaS Console<br/>Console service: static assets, BFF aggregation, guided flows (no direct database access)"]:::cp
-            S1 ~~~ S2 ~~~ S3
-        end
-        subgraph L3A2["Middleware"]
-            direction LR
-            M1["PostgreSQL (CNPG)<br/>Source of truth: tenants, models, deployments, prices, usage ledger, audit"]:::mw
-            M2["Redis<br/>Cache, rate-limit counters, quota reservations, distributed locks, routing table"]:::mw
-            M3["RabbitMQ<br/>Deployment jobs, metering ingestion, settlement, batch processing, notifications; retries + DLQ"]:::mw
-            M1 ~~~ M2 ~~~ M3
-        end
-        L3A1 ~~~ L3A2
-    end
-    subgraph L3B["② Third-party dependencies · Helm Chart"]
-        direction LR
-        B1["KServe<br/>Distributed runtime, KV cache"]:::dp
-        B2["HAMi<br/>GPU slicing: partition a physical GPU by memory / compute"]:::dp
-        B3["Volcano<br/>Gang scheduling and priority preemption"]:::dp
-        B4["GPU / NPU Operator<br/>Drivers, device plugin, topology and health"]:::cell
-        B5["Observability stack<br/>Prometheus / OTel / Loki"]:::cell
-        B1 ~~~ B2 ~~~ B3 ~~~ B4 ~~~ B5
-    end
-    subgraph L3C["③ Compute nodes · inference engines"]
-        direction LR
-        C1["vLLM<br/>PagedAttention · Continuous batching"]:::cp
-        C2["SGLang<br/>RadixAttention · Structured output · Parallelism"]:::cp
-        C3["TensorRT-LLM / MindIE<br/>NVIDIA / Ascend native inference stack"]:::cp
-        C4["In-house / other engines<br/>Integrated by image, unified OpenAI protocol"]:::cp
-        C1 ~~~ C2 ~~~ C3 ~~~ C4
-    end
-    L3A ~~~ L3B ~~~ L3C
-end
-
-L1 -->|"HTTPS · SSE · OIDC · API Key<br/>split by traffic type"| L2
-L2 -->|"Control flow: REST / gRPC<br/>Data flow: OpenAI /v1 · SSE"| L3
-
-classDef cell fill:#ffffff,stroke:#c7ccd6,color:#1b2530
-classDef cp fill:#f4f3ff,stroke:#a9a4ea,color:#1f2340
-classDef dp fill:#eefaf3,stroke:#8fd6ae,color:#123a25
-classDef mw fill:#fff7ec,stroke:#eec796,color:#4a3410
-```
+Five layers, one cluster: clients enter through a single north-south ingress that splits traffic by hostname; the control plane and the inference data plane are separate workloads with separate failure domains; both share the middleware and the Kubernetes cluster beneath.
 
 ### 1.1 Control Plane / Data Plane Separation
 
-- **Control plane**: hosts the platform's own APIs — SSO federated login, users and organizations, API Keys, model and image management, inference service orchestration, pricing, and bills. Its entry point is the **Control Gateway** (HTTP), auto-generated from the Protobuf contract by `grpc-gateway` and backed by the unified gRPC Server.
-- **Data plane**: hosts inference service APIs — OpenAI-compatible endpoints such as `/v1/chat/completions` and `/v1/embeddings`. Its entry point is the **Inference Gateway**, built on **Envoy** and serving programmatic callers such as **agents / SDKs**; authentication, metering, and routing are all performed at the gateway by **Wasm plugins**.
-- **Independent deployment**: the two gateways are deployed as separate workloads. Control plane APIs and inference APIs are fully isolated in scaling, upgrade cadence, and failure domains — an overloaded or upgrading Inference Gateway does not affect platform management capabilities, and vice versa.
+| Plane | Workload | Entry point | Serves |
+| --- | --- | --- | --- |
+| Control | `taasServer` (Deployment: `grpc-gateway` front end + unified gRPC server) | the platform Gateway's route for the console hostname (e.g. `taas.example.com`) | `/api/v1/*`, `/api/v1/admin/*`, the console |
+| Data | KServe Envoy gateway (`taas-inference` Gateway → Envoy proxy Service) | the platform Gateway's route for the inference hostname (e.g. `api.example.com`) | `/v1/chat/completions`, `/v1/embeddings`, … |
+
+- **Control plane** owns the platform's own APIs — SSO login, users and organizations, API keys, model and image management, inference orchestration, pricing and bills. Its HTTP front end is generated from the Protobuf contract by `grpc-gateway` and backed by the unified gRPC server.
+- **Data plane** owns the inference APIs. **Envoy** terminates them for programmatic callers (agents, SDKs); authentication, metering and routing run in **Wasm plugins** at the gateway.
+- **Independent deployment**: either plane scales, upgrades and fails without the other — an overloaded or upgrading inference gateway cannot take platform management down, and a control-plane rollout cannot interrupt a streaming response in flight.
 
 #### 1.1.1 How the split is deployed
 
-The two gateways are separate workloads with separate addresses, and the
-chart publishes both:
+| Rule | What it buys |
+| --- | --- |
+| One route owner | With `dataPlane.enabled` + `dataPlane.hostname`, the **server** creates the `HTTPRoute` and the cross-namespace `ReferenceGrant`. Chart and server no longer both write `spec.hostnames`, so a Helm upgrade cannot fight a console save over which hostname survives. |
+| Publish before store | Saving the hostname reconciles the route **before** the value is stored; a route that cannot be published fails the update with `12909` instead of advertising an endpoint that answers 404. |
+| Self-healing | A periodic resync republishes the route: an out-of-band delete repairs itself, and a fresh install gets its configured hostname without anyone opening the console. Clearing the field is a no-op, so an empty input cannot take the data plane offline. |
+| Split addresses | Users are given the **public** URL while platform-internal calls (the console playground) prefer an **in-cluster** URL — a public hostname is not necessarily resolvable from a pod, and hairpinning would add the hop this split exists to avoid. Set `inference_gateway_internal_url` when the cluster cannot resolve the public name. |
 
-| Plane | Workload | Entry point | Serves |
-| --- | --- | --- | --- |
-| Control | `taasServer` (Deployment) | the platform Gateway's route for the console hostname (e.g. `taas.example.com`) | `/api/v1/*`, `/api/v1/admin/*`, the console |
-| Data | KServe Envoy gateway (`taas-inference` Gateway → Envoy proxy Service) | the platform Gateway's route for the inference hostname (e.g. `api.example.com`) | `/v1/chat/completions`, `/v1/embeddings`, … |
-
-`dataPlane.enabled` + `dataPlane.hostname` make the **server** create an
-`HTTPRoute` that forwards the inference hostname straight to the inference
-gateway's Service (plus the `ReferenceGrant` the cross-namespace backend
-needs). The chart deliberately does not render that route: while both it and
-the server wrote `spec.hostnames`, every Helm upgrade conflicted with a
-console save and the surviving hostname depended on which writer ran last.
-One owner — the server — ends that class of bug. Inference traffic therefore
-never enters the control-plane process, and a control-plane rollout cannot
-interrupt a streaming response in flight.
-
-Because the inference hostname is a deployment fact rather than a build
-constant, it is also an operator setting: the admin console's **Gateway
-settings** page (`/admin/settings`, `GET|PUT /api/v1/admin/platform-settings`)
-stores it, and `GetInferenceEndpoint` reports
-`<scheme>://<hostname>/v1` to the quickstart page, the API docs and every
-client that asks. Precedence is: the console setting, then
-`infer.endpointBaseURL`, then the gateway discovered in the cluster.
-
-Saving the hostname is not just a database write: the server reconciles the
-data-plane `HTTPRoute` so it serves exactly the saved hostname. The write
-happens **before** the value is stored, and a route that cannot be published
-(for example publishing is disabled, or the parent Gateway/backend are not
-configured) fails the update with `12909` — otherwise the console would
-advertise an endpoint that answers 404. A periodic resync republishes the
-route, so a route deleted out of band repairs itself and a fresh install gets
-its configured initial hostname without anyone opening the console. Clearing the hostname is a no-op so an
-accidental empty field cannot take the data plane offline. The route's
-parent Gateway, backend Service and timeouts stay chart-owned: they are
-install-time facts, while the hostname is the one part an operator changes at
-runtime. `served_hostnames` in the settings response reports what the route
-actually publishes, which is how the console shows whether the setting is in
-effect.
-
-The stored value has two forms on purpose. Users are given the **public**
-URL, while the platform's own calls (the console playground) prefer an
-**in-cluster** URL — a public hostname is not necessarily resolvable from a
-pod, and hairpinning inference through the public ingress would add a hop
-the split exists to avoid. Set `inference_gateway_internal_url` when the
-cluster cannot resolve the public name.
+The route's parent Gateway, backend Service and timeouts stay **chart-owned**: they are install-time facts, while the hostname is the one part an operator changes at runtime. Endpoint precedence is the console setting, then `infer.endpointBaseURL`, then the gateway discovered in the cluster; `GetInferenceEndpoint` reports `<scheme>://<hostname>/v1` to the quickstart page, the API docs and every client that asks, and `served_hostnames` reports what the route actually publishes.
 
 ### 1.2 Service Topology and Communication Mechanisms
 
-- **Unified gRPC service process**: the gRPC servers of **all 26 microservices** (`auth`, `tenancy`, `account`, `model`, `image`, `infer`, `runtime`, `routing`, `provider`, `metering`, `billing`, `batch`, `audit`, `webhook`, `notification`, `observability`, `tracing`, `resourcemetrics`, `accelerator`, `cluster`, `optimization`, `prompt`, `evaluation`, `fault`, `vgpu`, `docs`) are deployed together in a single Deployment; modules call each other in-process, with no separate process per module;
-- **Message queue decouples gRPC servers from the Controller**: the message queue (RabbitMQ) carries **message passing between the microservice gRPC servers and the Controller**. gRPC servers only expose APIs, write desired state, and publish messages; the Controller consumes messages and drives Kubernetes resources, so the two can scale and restart independently;
-- **Auto-generated RESTful APIs**: control plane HTTP/JSON APIs and OpenAPI documents are auto-generated from the Protobuf contract by `grpc-gateway`;
-- **The data plane bypasses business processes**: inference requests are proxied by Envoy directly to inference instances; authentication and metering happen inside Wasm plugins, so business processes never become a forwarding bottleneck and streaming responses are not copied twice.
+| Mechanism | Decision |
+| --- | --- |
+| One gRPC process | All **26 modules** run in a single Deployment and call each other in-process — no per-module process and no per-module network hop. |
+| Queue decoupling | The server only serves APIs, writes desired state and publishes messages; the **Controller** consumes them from RabbitMQ and drives Kubernetes, so the two scale and restart independently. |
+| Generated REST | Control-plane HTTP/JSON APIs and the OpenAPI document are generated from the Protobuf contract by `grpc-gateway`. |
+| No business hop | Envoy proxies an inference request straight to the serving workload; authentication and metering happen in Wasm, so business processes are never a forwarding bottleneck and streaming responses are not copied twice. |
 
 ### 1.3 Deployment and Resource Model
 
-- **Single cluster**: inference services and the control plane are deployed in the **same Kubernetes cluster**, sharing one control plane, message queue, and observability stack;
-- **Cluster networking**: the cluster runs a CNI pod network with ClusterIP Services and CoreDNS service discovery for east-west traffic; north-south traffic enters through an Envoy Gateway with TLS termination; NetworkPolicies isolate the control plane, data plane, and tenant namespaces; an optional RDMA fabric (RoCE / InfiniBand) carries the inference data path while the control plane stays on standard Ethernet (see §5.2);
-- **Quota and admission control**: the platform does not introduce a standalone quota microservice; admission control lives where the traffic is — per-API-key request-rate limits and per-organization service quotas (max concurrent inference requests, max inference services, max batch jobs per day, max output tokens per request) are enforced at the inference gateway and on the control-plane create paths, and organization spend limits are enforced by the billing chain. Within those bounds, administrators create inference services against the **cluster's available resources**, and cluster capacity is naturally bounded by the Kubernetes scheduler and node resources;
-- **Workload isolation**: inference workloads and control plane workloads are isolated through Namespaces, node labels, and taints/tolerations, so they coexist stably within one cluster.
-- **Bundled dependencies**: the Helm chart provisions single-replica PostgreSQL, Redis and RabbitMQ in-cluster by default (each switchable to an external instance via `dependencies.<name>.mode`). **Keycloak is not part of the default install** (`dependencies.keycloak.mode: disabled`): the platform seeds the administrator `admin` in its own account store (password from `auth.seedSso.adminLocalPassword`), so the console is usable without any IdP. Setting the mode to `internal` provisions a single-replica Keycloak and seeds the `go-taas` realm's client plus an `admin`/`admin` Keycloak user; `external` seeds the provider row against your own IdP. In both cases the auth Migrate hook inserts the matching SSO provider row from `auth.seedSso` (issuer/redirectUri point at the IdP and the exposed URL).
-- **Resource labeling**: every resource the chart and the controller create carries the standard `app.kubernetes.io/*` labels (`name`, `instance`, `version`, `managed-by`, `part-of: go-taas`, plus `component` for `server`, `controller`, `postgresql`, `redis`, `rabbitmq`, and `keycloak`). Platform-specific keys use the project's own DNS prefix `go-taas.com/` (the official website), never a domain the project does not control: `go-taas.com/service-id`, `go-taas.com/replica-index`, `go-taas.com/origin`, `go-taas.com/model`, `go-taas.com/model-id`, `go-taas.com/task-type`, `go-taas.com/task-id`, `go-taas.com/role`, `go-taas.com/accelerator`, `go-taas.com/accelerator-type`, `go-taas.com/driver-version`, `go-taas.com/device-plugin`, and `go-taas.com/vgpu-pool`. Keys that appear in selectors are an API surface: renaming one is a rolling-update event for the affected workloads, not a cosmetic change.
+| Concern | Decision |
+| --- | --- |
+| Topology | One Kubernetes cluster for control plane and inference, sharing one control plane, message queue and observability stack. |
+| Networking | CNI pod network, ClusterIP Services and CoreDNS for east-west; Envoy Gateway + TLS for north-south; NetworkPolicies isolate control plane, data plane and tenant namespaces; the inference data path can optionally ride **RDMA** (RoCE / InfiniBand) while the control plane stays on Ethernet (§5.2). |
+| Quotas | No standalone quota service: per-API-key rate limits and per-organization service quotas are enforced where the traffic is (inference gateway and control-plane create paths), and organization spend limits by the billing chain. Within those bounds, administrators create inference services against the cluster's available capacity. |
+| Isolation | Namespaces, node labels and taints/tolerations keep inference workloads and control-plane workloads apart inside the same cluster. |
+| Bundled dependencies | The chart provisions single-replica PostgreSQL, Redis and RabbitMQ (each switchable to an external instance via `dependencies.<name>.mode`). **Keycloak is not part of the default install** (`dependencies.keycloak.mode: disabled`): the platform seeds `admin` in its own account store, so the console is usable with no IdP. `internal` provisions a single-replica Keycloak and seeds the `go-taas` realm; `external` seeds the provider row against your own IdP. In both cases the auth Migrate hook inserts the matching SSO provider row from `auth.seedSso`. |
+| Resource labeling | Every chart- and controller-created resource carries the standard `app.kubernetes.io/*` labels plus a `component` label (`server`, `controller`, `postgresql`, `redis`, `rabbitmq`, `keycloak`). Platform-specific keys use the project's own `go-taas.com/` prefix (`service-id`, `replica-index`, `origin`, `model`, `model-id`, `task-type`, `task-id`, `role`, `accelerator`, `accelerator-type`, `driver-version`, `device-plugin`, `vgpu-pool`). Keys that appear in selectors are an API surface: renaming one is a rolling update for the affected workloads, not a cosmetic change. |
 
 ---
 

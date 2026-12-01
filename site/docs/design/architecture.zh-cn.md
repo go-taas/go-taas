@@ -12,125 +12,51 @@
 
 ## 1. 架构总览与拓扑设计
 
-```mermaid
-flowchart TB
-subgraph L1["LAYER 01 · 接入层"]
-    direction LR
-    A1["REST API<br/>/api/v1 控制面 · /v1 数据面 · OpenAPI 3.1"]:::cell
-    A2["Console<br/>Web 控制台 · OIDC 登录 · 引导式部署"]:::cell
-    A3["SDK<br/>Python / Go / Node · SSE 流式 · 自动重试"]:::cell
-    A4["CLI / Skill<br/>taas CLI · Agent Skill · GitOps"]:::cell
-    A1 ~~~ A2 ~~~ A3 ~~~ A4
-end
+![go-taas 平台架构：接入层、南北向入口、控制面、数据面、中间件与存储、平台依赖](../../../assets/architecture/architecture-zh.png)
 
-subgraph L2["LAYER 02 · 网关层"]
-    direction LR
-    G1["TaaS Gateway（控制面）<br/>TLS · 认证 · RBAC · 限流 · 审计 · 请求校验 · 路由到 TaaS Server"]:::cp
-    G2["Inference Gateway + TaaS Plugin（数据面）<br/>OpenAI API · 模型路由 · Token 感知负载均衡 · 同模型 failover · 计量 · Trace"]:::dp
-    G1 ~~~ G2
-end
-
-subgraph L3["LAYER 03 · K8s 集群"]
-    direction TB
-    subgraph L3A["① 控制面 + 中间件"]
-        direction TB
-        subgraph L3A1["控制面"]
-            direction LR
-            S1["TaaS Server<br/>无状态业务服务：租户、模型、部署、密钥、定价、计量、账单、配额、审计"]:::cp
-            S2["TaaS Controller<br/>K8s Operator：CRD Reconcile、工作负载编排、状态与回滚"]:::cp
-            S3["TaaS Console<br/>控制台服务：静态资源、BFF 聚合、引导式流程（不直连数据库）"]:::cp
-            S1 ~~~ S2 ~~~ S3
-        end
-        subgraph L3A2["中间件"]
-            direction LR
-            M1["PostgreSQL（CNPG）<br/>业务真源：租户、模型、部署、价格、用量账本、审计"]:::mw
-            M2["Redis<br/>缓存、限流计数、配额预留、分布式锁、路由表"]:::mw
-            M3["RabbitMQ<br/>部署任务、计量摄取、结算、批处理、通知；重试 + DLQ"]:::mw
-            M1 ~~~ M2 ~~~ M3
-        end
-        L3A1 ~~~ L3A2
-    end
-    subgraph L3B["② 第三方依赖 · Helm Chart"]
-        direction LR
-        B1["KServe<br/>分布式运行时、KV Cache"]:::dp
-        B2["HAMi<br/>GPU 切分：按显存 / 算力切分物理 GPU"]:::dp
-        B3["Volcano<br/>Gang 调度与优先级抢占"]:::dp
-        B4["GPU / NPU Operator<br/>驱动、设备插件、拓扑与健康"]:::cell
-        B5["可观测栈<br/>Prometheus / OTel / Loki"]:::cell
-        B1 ~~~ B2 ~~~ B3 ~~~ B4 ~~~ B5
-    end
-    subgraph L3C["③ 计算节点 · 推理引擎"]
-        direction LR
-        C1["vLLM<br/>PagedAttention · Continuous Batching"]:::cp
-        C2["SGLang<br/>RadixAttention · 结构化输出 · 并行"]:::cp
-        C3["TensorRT-LLM / MindIE<br/>NVIDIA / 昇腾原生推理栈"]:::cp
-        C4["自研 / 其他引擎<br/>按镜像接入，统一 OpenAI 协议"]:::cp
-        C1 ~~~ C2 ~~~ C3 ~~~ C4
-    end
-    L3A ~~~ L3B ~~~ L3C
-end
-
-L1 -->|"HTTPS · SSE · OIDC · API Key<br/>按流量类型分流"| L2
-L2 -->|"控制流：REST / gRPC<br/>数据流：OpenAI /v1 · SSE"| L3
-
-classDef cell fill:#ffffff,stroke:#c7ccd6,color:#1b2530
-classDef cp fill:#f4f3ff,stroke:#a9a4ea,color:#1f2340
-classDef dp fill:#eefaf3,stroke:#8fd6ae,color:#123a25
-classDef mw fill:#fff7ec,stroke:#eec796,color:#4a3410
-```
+五层、一个集群：客户端经同一个南北向入口按域名分流；控制面与推理数据面是两套独立工作负载、各自独立的故障域；二者共享下面的中间件与 Kubernetes 集群。
 
 ### 1.1 控制面与数据面分离
 
-- **控制面（Control Plane）**：承载平台自身的 API——SSO 联邦登录、用户与组织、API Key、模型与镜像管理、推理服务编排、定价与账单。入口是**控制面 Gateway**（HTTP），由 `grpc-gateway` 从 Protobuf 契约自动生成，背后是统一的 gRPC Server。
-- **数据面（Data Plane）**：承载推理服务的 API——OpenAI 兼容的 `/v1/chat/completions`、`/v1/embeddings` 等端点。入口是**推理 Gateway**，基于 **Envoy** 实现，面向**智能体 / SDK** 等程序化调用方，鉴权、计量与路由均由 **Wasm 插件**在网关侧完成。
-- **独立部署**：两个网关各自作为独立工作负载部署。控制面 API 与推理 API 在扩缩容、升级节奏与故障域上完全隔离——推理 Gateway 过载或升级不会影响平台管理能力，反之亦然。
+| 平面 | 工作负载 | 入口 | 承载 |
+| --- | --- | --- | --- |
+| 控制面 | `taasServer`（Deployment：`grpc-gateway` 前端 + 统一 gRPC Server） | 平台 Gateway 上控制台主机名的路由（如 `taas.example.com`） | `/api/v1/*`、`/api/v1/admin/*`、控制台 |
+| 数据面 | KServe Envoy 网关（`taas-inference` Gateway → Envoy 代理 Service） | 平台 Gateway 上推理主机名的路由（如 `api.example.com`） | `/v1/chat/completions`、`/v1/embeddings` 等 |
+
+- **控制面**承载平台自身的 API——SSO 登录、用户与组织、API Key、模型与镜像管理、推理服务编排、定价与账单。其 HTTP 前端由 `grpc-gateway` 从 Protobuf 契约生成，背后是统一的 gRPC Server。
+- **数据面**承载推理 API。**Envoy** 面向智能体 / SDK 等程序化调用方终结请求；鉴权、计量与路由由**Wasm 插件**在网关侧完成。
+- **独立部署**：两个平面各自扩缩容、升级与故障，互不影响——推理网关过载或升级不会让平台管理不可用，控制面滚动发布也不会打断在途的流式响应。
 
 #### 1.1.1 分离是如何落地的
 
-两个网关是独立的工作负载、独立的地址，Chart 会同时发布两者：
+| 规则 | 作用 |
+| --- | --- |
+| 路由只有一个所有者 | 打开 `dataPlane.enabled` 并设置 `dataPlane.hostname` 后，由**服务端**（而非 Chart）创建 `HTTPRoute` 与跨命名空间 `ReferenceGrant`。Chart 与服务端不再同时写 `spec.hostnames`，Helm 升级与控制台保存不会互相覆盖主机名。 |
+| 先发布后落库 | 保存主机名会先调谐路由、再落库；路由无法发布时以 `12909` 失败，而不是对外公布一个返回 404 的端点。 |
+| 自愈 | 周期性重同步会重新发布路由：被误删的路由自行修复，全新安装也会自动发布初始主机名，无需有人打开控制台。清空主机名是空操作，误操作不会把数据面下线。 |
+| 两种地址 | 对外给用户**公网**地址，平台自身调用（控制台试用）优先使用**集群内**地址——公网主机名在 Pod 内不一定可解析，绕回公网入口还会多出一次正是拆分要避免的跳转。集群内无法解析公网名称时设置 `inference_gateway_internal_url`。 |
 
-| 平面 | 工作负载 | 入口 | 承载 |
-| --- | --- | --- | --- |
-| 控制面 | `taasServer`（Deployment） | 平台 Gateway 上控制台主机名的路由（如 `taas.example.com`） | `/api/v1/*`、`/api/v1/admin/*`、控制台 |
-| 数据面 | KServe Envoy 网关（`taas-inference` Gateway → Envoy 代理 Service） | 平台 Gateway 上推理主机名的路由（如 `api.example.com`） | `/v1/chat/completions`、`/v1/embeddings` 等 |
-
-打开 `dataPlane.enabled` 并设置 `dataPlane.hostname` 后，会由**服务端**创建一条 `HTTPRoute`，
-把推理主机名直接转发到推理网关的 Service，并创建跨命名空间后端所需的 `ReferenceGrant`。
-Chart 刻意不再渲染这条路由：此前 Chart 与服务端同时写 `spec.hostnames`，每次 Helm 升级都会
-与控制台保存互相冲突，最终哪个主机名生效取决于谁后写。改为服务端唯一所有者后，这类问题不再出现。
-因此推理流量从不经过控制面进程，控制面滚动发布也不会打断正在进行的流式响应。
-
-推理主机名是部署事实而非编译期常量，所以它同时是一个运维设置项：管理端**网关设置**页
-（`/admin/settings`，`GET|PUT /api/v1/admin/platform-settings`）保存该值，
-`GetInferenceEndpoint` 把 `<scheme>://<hostname>/v1` 报告给快速开始页、API 文档以及所有
-查询该接口的客户端。优先级为：控制台设置 → `infer.endpointBaseURL` → 集群内自动发现的网关。
-
-保存主机名不只是写数据库：服务端会调谐数据面的 `HTTPRoute`，使其恰好发布该主机名。
-写入发生在**落库之前**；无法发布时（例如未启用发布、未配置父 Gateway 或后端）更新会以
-`12909` 失败——否则控制台会对外公布一个返回 404 的端点。周期性重同步还会重新发布路由，
-因此被误删的路由会自愈，全新安装也会自动发布配置中的初始主机名，无需有人打开控制台。清空主机名是空操作，避免误操作把数据面下线。路由的父 Gateway、
-后端 Service 与超时仍由 Chart 持有：它们是安装期事实，而主机名是运维在运行期唯一要改的部分。
-设置响应里的 `served_hostnames` 报告路由实际发布的主机名，控制台据此提示设置是否生效。
-
-存储值刻意分成两种形态：给用户的是**公网**地址，而平台自身的调用（控制台试用）优先使用
-**集群内**地址——公网主机名在 Pod 内不一定可解析，且把推理流量绕回公网入口会多一跳，
-正是这次拆分要避免的。集群内无法解析公网名称时，请设置 `inference_gateway_internal_url`。
+路由的父 Gateway、后端 Service 与超时仍由 **Chart** 持有：它们是安装期事实，而主机名是运维在运行期唯一要改的部分。端点优先级为：控制台设置 → `infer.endpointBaseURL` → 集群内自动发现的网关；`GetInferenceEndpoint` 把 `<scheme>://<hostname>/v1` 报告给快速开始页、API 文档与所有查询方，`served_hostnames` 则报告路由实际发布的主机名。
 
 ### 1.2 服务形态与通信机制
 
-- **统一 gRPC 服务进程**：**全部 26 个微服务**（`auth`、`tenancy`、`account`、`model`、`image`、`infer`、`runtime`、`routing`、`provider`、`metering`、`billing`、`batch`、`audit`、`webhook`、`notification`、`observability`、`tracing`、`resourcemetrics`、`accelerator`、`cluster`、`optimization`、`prompt`、`evaluation`、`fault`、`vgpu`、`docs`）的 gRPC server 合并部署于同一个 Deployment，模块间在进程内直接调用，无需为每个模块单独部署进程；
-- **消息队列解耦 gRPC server 与 Controller**：消息队列（RabbitMQ）承担**微服务 gRPC server 与 Controller 之间的消息传递**。gRPC server 只负责对外接口与期望状态写入并投递消息，Controller 消费消息后驱动 Kubernetes 资源，二者可独立扩缩容与重启；
-- **RESTful API 自动生成**：控制面 HTTP/JSON 接口与 OpenAPI 文档由 `grpc-gateway` 从 Protobuf 契约自动生成；
-- **数据面不经过业务进程**：推理请求由 Envoy 直接代理至推理实例，鉴权与计量在 Wasm 插件内完成，避免业务进程成为转发瓶颈，也避免流式响应的二次拷贝。
+| 机制 | 决策 |
+| --- | --- |
+| 单一 gRPC 进程 | **26 个模块**同处一个 Deployment，进程内互相调用——没有每模块进程，也没有每模块的网络跳。 |
+| 队列解耦 | Server 只负责对外接口、写期望状态与投递消息；**Controller** 从 RabbitMQ 消费并驱动 Kubernetes，二者独立扩缩容与重启。 |
+| REST 自动生成 | 控制面 HTTP/JSON 接口与 OpenAPI 文档由 `grpc-gateway` 从 Protobuf 契约生成。 |
+| 不经过业务进程 | Envoy 把推理请求直接代理到服务负载；鉴权与计量在 Wasm 内完成，业务进程不会成为转发瓶颈，流式响应也不会二次拷贝。 |
 
 ### 1.3 部署与资源形态
 
-- **单一集群**：推理服务与控制面部署在**同一个 Kubernetes 集群**内，共享一套控制面、消息队列与可观测性设施；
-- **集群网络**：集群内运行 CNI Pod 网络，并通过 ClusterIP Service 与 CoreDNS 提供东西向服务发现；南北向流量经 Envoy Gateway + TLS 终结进入；NetworkPolicy 对控制面、数据面与租户命名空间做隔离；推理数据链路可选走 RDMA 网络（RoCE / InfiniBand），控制面保持常规以太网（详见 §5.2）；
-- **配额与准入控制**：平台不引入独立的配额微服务，准入控制落在流量所在的位置——按 API Key 的请求限流与按组织的服务配额（最大并发推理请求数、每日批量作业数、单请求最大输出 token 数）在推理 Gateway 与控制面创建路径上强制，组织支出上限由计费链路强制。推理服务数不是配额维度。在上述约束内，管理员按**集群可用资源**创建推理服务，集群容量由 Kubernetes 调度器与节点资源自然约束；
-- **负载隔离**：推理工作负载与控制面工作负载通过 Namespace、节点标签与污点/容忍度隔离，可在同一集群内稳定共存。
-- **内置依赖**：Helm Chart 默认在集群内置备单副本的 PostgreSQL、Redis 与 RabbitMQ（每个依赖均可通过 `dependencies.<name>.mode` 切换为外部实例）。**Keycloak 不属于默认安装的一部分**（`dependencies.keycloak.mode: disabled`）：平台在自有账号体系中 seed 管理员 `admin`（密码取自 `auth.seedSso.adminLocalPassword`），因此不需要任何 IdP 即可使用控制台。设为 `internal` 时会置备单副本 Keycloak，并 seed 出 `go-taas` realm 的客户端以及 Keycloak 侧的 `admin`/`admin` 用户；设为 `external` 时则对着你自己的 IdP seed 提供商记录。两种情况下 auth 的 Migrate 钩子都会按 `auth.seedSso` 配置（issuer/redirectUri 指向 IdP 与暴露地址）写入对应的 SSO 提供商记录。
-- **资源标签**：Chart 与 Controller 创建的每个资源都带标准 `app.kubernetes.io/*` 标签（`name`、`instance`、`version`、`managed-by`、`part-of: go-taas`，并按组件补充 `component`：`server`、`controller`、`postgresql`、`redis`、`rabbitmq`、`keycloak`）。平台自有键统一使用项目自己的 DNS 前缀 `go-taas.com/`（官方网站），不使用项目并不拥有的域名：`go-taas.com/service-id`、`go-taas.com/replica-index`、`go-taas.com/origin`、`go-taas.com/model`、`go-taas.com/model-id`、`go-taas.com/task-type`、`go-taas.com/task-id`、`go-taas.com/role`、`go-taas.com/accelerator`、`go-taas.com/accelerator-type`、`go-taas.com/driver-version`、`go-taas.com/device-plugin` 与 `go-taas.com/vgpu-pool`。出现在 selector 中的键属于 API 面：改名会触发受影响工作负载的滚动更新，不是纯展示性修改。
+| 关注点 | 决策 |
+| --- | --- |
+| 拓扑 | 控制面与推理共处一个 Kubernetes 集群，共享一套控制面、消息队列与可观测设施。 |
+| 网络 | 东西向走 CNI Pod 网络、ClusterIP Service 与 CoreDNS；南北向经 Envoy Gateway + TLS 进入；NetworkPolicy 隔离控制面、数据面与租户命名空间；推理数据链路可选走 **RDMA**（RoCE / InfiniBand），控制面保持以太网（详见 §5.2）。 |
+| 配额 | 不引入独立的配额微服务：按 API Key 的限流与按组织的服务配额落在流量所在处（推理网关与控制面创建路径），组织支出上限由计费链路强制。在此约束内，管理员按集群可用容量创建推理服务。 |
+| 隔离 | Namespace、节点标签与污点/容忍度把推理工作负载与控制面工作负载隔离在同一集群内。 |
+| 内置依赖 | Chart 默认内置单副本 PostgreSQL、Redis 与 RabbitMQ（可用 `dependencies.<name>.mode` 换成外部实例）。**Keycloak 不属于默认安装**（`dependencies.keycloak.mode: disabled`）：平台在自有账号体系 seed `admin`，没有 IdP 也能使用控制台。`internal` 会置备单副本 Keycloak 并 seed `go-taas` realm；`external` 则对着你自己的 IdP seed 提供商记录。两种情况下 auth 的 Migrate 钩子都会按 `auth.seedSso` 写入对应的 SSO 提供商记录。 |
+| 资源标签 | Chart 与 Controller 创建的每个资源都带标准 `app.kubernetes.io/*` 标签与 `component` 标签（`server`、`controller`、`postgresql`、`redis`、`rabbitmq`、`keycloak`）。平台自有键统一用项目自己的 `go-taas.com/` 前缀（`service-id`、`replica-index`、`origin`、`model`、`model-id`、`task-type`、`task-id`、`role`、`accelerator`、`accelerator-type`、`driver-version`、`device-plugin`、`vgpu-pool`）。出现在 selector 中的键属于 API 面：改名会触发受影响工作负载的滚动更新，不是纯展示性修改。 |
 
 ---
 
