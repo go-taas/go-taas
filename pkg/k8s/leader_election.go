@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -130,6 +131,15 @@ func newLeaseLock(client kubernetes.Interface, cfg LeaderElectionConfig) *resour
 
 // newLeaderElector builds the client-go elector for cfg. It is a variable so
 // tests can replace it with a deterministic fake.
+//
+// ReleaseOnCancel is deliberately off: client-go releases the lease inside
+// renew() *before* Run returns, and Run's deferred cancel is what stops the
+// leader's work. On a lost lease that order lets the work keep running while
+// the release attempt blocks (up to RenewDeadline) — long enough for a standby
+// to acquire the expired lease and for both replicas to write at once. With
+// the release off, losing the lease stops the work immediately (work stops at
+// renewDeadline, the lease only expires at leaseDuration). Graceful shutdown
+// releases explicitly from RunLeaderElected, before the work is cancelled.
 var newLeaderElector = func(client kubernetes.Interface, cfg LeaderElectionConfig, callbacks leaderelection.LeaderCallbacks) (*leaderElectionHandle, error) {
 	lock := newLeaseLock(client, cfg)
 	elector, err := leaderelection.NewLeaderElector(leaderelection.LeaderElectionConfig{
@@ -137,7 +147,7 @@ var newLeaderElector = func(client kubernetes.Interface, cfg LeaderElectionConfi
 		LeaseDuration:   cfg.LeaseDuration,
 		RenewDeadline:   cfg.RenewDeadline,
 		RetryPeriod:     cfg.RetryPeriod,
-		ReleaseOnCancel: true,
+		ReleaseOnCancel: false,
 		Name:            cfg.LockName,
 		Callbacks:       callbacks,
 	})
@@ -149,10 +159,29 @@ var newLeaderElector = func(client kubernetes.Interface, cfg LeaderElectionConfi
 			elector.Run(ctx)
 		},
 		release: func() {
-			// elector.Run releases the lease on context cancellation
-			// (ReleaseOnCancel), so a separate release call is not needed.
+			releaseLease(client, cfg)
 		},
 	}, nil
+}
+
+// releaseLease clears the holder identity so a standby takes over on its next
+// poll instead of waiting for the lease to expire. It only clears a lease this
+// replica still holds, so a stale replica cannot knock out the current leader.
+func releaseLease(client kubernetes.Interface, cfg LeaderElectionConfig) {
+	ctx, cancel := context.WithTimeout(context.Background(), cfg.RetryPeriod*2)
+	defer cancel()
+	lock := newLeaseLock(client, cfg)
+	record, _, err := lock.Get(ctx)
+	if err != nil || record.HolderIdentity != cfg.Identity {
+		return
+	}
+	now := metav1.NewTime(time.Now())
+	_ = lock.Update(ctx, resourcelock.LeaderElectionRecord{
+		HolderIdentity:       "",
+		LeaseDurationSeconds: 1,
+		AcquireTime:          now,
+		RenewTime:            now,
+	})
 }
 
 // RunLeaderElected runs work while this replica holds the Lease and returns
@@ -177,7 +206,12 @@ func RunLeaderElected(ctx context.Context, client kubernetes.Interface, cfg Lead
 
 	workResult := make(chan error, 1)
 	lost := make(chan struct{}, 1)
+	// isLeader tracks whether this replica currently holds the lease, so a
+	// graceful shutdown only releases a lease it actually owns.
+	var isLeader atomic.Bool
 	runOnce := func(leaderCtx context.Context) {
+		isLeader.Store(true)
+		defer isLeader.Store(false)
 		logger.S().Infow("leader election: started leading",
 			"lease", cfg.LockName, "namespace", cfg.Namespace, "identity", cfg.Identity)
 		err := work(leaderCtx)
@@ -220,11 +254,13 @@ func RunLeaderElected(ctx context.Context, client kubernetes.Interface, cfg Lead
 
 	select {
 	case <-ctx.Done():
-		// Graceful shutdown: stop the work and let the elector release the
-		// lease before the process exits, so a rolling update fails over at
-		// once instead of after the lease expires.
+		// Graceful shutdown: hand the lease over first, then stop the work.
+		// Releasing before cancelling keeps the write gap at the handover down
+		// to the next leader's poll interval instead of the lease duration.
+		if isLeader.Load() {
+			handle.release()
+		}
 		cancelElection()
-		handle.release()
 		waitDone(electorDone, cfg.RetryPeriod)
 		return nil
 	case err := <-workResult:
@@ -235,7 +271,6 @@ func RunLeaderElected(ctx context.Context, client kubernetes.Interface, cfg Lead
 			select {
 			case <-electorDone:
 				cancelElection()
-				handle.release()
 				logger.S().Errorw("leader election: leadership lost",
 					"lease", cfg.LockName, "namespace", cfg.Namespace, "identity", cfg.Identity)
 				return ErrLeadershipLost
@@ -243,13 +278,11 @@ func RunLeaderElected(ctx context.Context, client kubernetes.Interface, cfg Lead
 			}
 		}
 		cancelElection()
-		handle.release()
 		return err
 	case <-lost:
 		logger.S().Errorw("leader election: leadership lost",
 			"lease", cfg.LockName, "namespace", cfg.Namespace, "identity", cfg.Identity)
 		cancelElection()
-		handle.release()
 		waitDone(electorDone, cfg.RetryPeriod)
 		return ErrLeadershipLost
 	}

@@ -37,10 +37,10 @@
 | --- | --- | --- |
 | D1 | **主备选举使用 `coordination.k8s.io/v1` Lease**，作为任何并行化工作之前对 reconciler 的生产级加固。 | Lease 是 Kubernetes 自身控制面选举所用的原语：小、命名空间级、续约开销低，且任何运维都能用 `kubectl get lease` 读到。用 Kubernetes 而不是消息队列作为"谁活跃"的单一事实来源，使其在 broker 重启后依然有效。 |
 | D2 | **只有 leader 运行 reconciler、消费者与采集器。** 其余副本启动进程、通过 lease 预检后等待。 | 两个副本消费同一主题会变成竞争消费者：每条消息被随机一个副本处理，没有顺序，一个对象两个写入方。lease 是互斥锁，而"等待时什么都不做"正是热备不产生负载的原因。 |
-| D3 | **leader 无法续约时立刻停止工作并退出进程。** 失去 lease 的副本以非零码退出，容器重启为新的热备。 | lease 转移后仍继续 reconcile 的持有者就是脑裂：两个控制器写同一批对象。在 `renewDeadline`（先于 lease 过期）停止，保证旧 leader 在他人可获取 lease 之前已静默。随后退出是释放队列消费者的干净方式，其未确认消息会回到队列交给新 leader。 |
+| D3 | **leader 无法续约时立刻停止工作并退出进程。** 失去 lease 的副本以非零码退出，容器重启为新的热备。 | lease 转移后仍继续 reconcile 的持有者就是脑裂：两个控制器写同一批对象。在 `renewDeadline`（先于 lease 过期）停止，保证旧 leader 在他人可获取 lease 之前已静默。为此封装**关闭了 client-go 的 release-on-cancel**：它在 `renew()` 内部、`Run` 返回之前释放 lease，而 leader 的工作只由 `Run` 的 defer cancel 停止 —— 于是释放尝试阻塞期间（最长 `renewDeadline`）工作仍在继续，热备可能在这段时间取得已过期 lease。关闭后，续约放弃即刻取消工作。随后退出是释放队列消费者的干净方式，其未确认消息会回到队列交给新 leader。 |
 | D4 | **故障切换靠队列重放，而不是数据库 resync。** RabbitMQ 使用手动确认与 `prefetch=1`，消息只在处理函数返回后才确认；处理中途失效的 leader 会留下未确认消息，broker 会重投给下一个 leader。 | 事件流已携带完整期望状态（变更事件即 spec），因此重放正是数据库扫描会重建的内容 —— 且无需第二条可能分叉的代码路径。reconcile 是幂等的（应用期望状态），重复投递无害。 |
 | D9 | **控制器的期望状态消费者使用持久化队列**（`taas.durable.<subject>`，durable 且不自动删除，并带 7 天 `x-expires` 上界）；其余组件沿用既有自动删除队列。 | 普通队列是 auto-delete：最后一个消费者断开即消失，上一个 leader 失效到下一个取得 lease 之间发布的事件会被丢弃 —— 这是仅靠 lease 无法覆盖的唯一空窗。持久化队列会把这些事件留到下一个 leader 订阅。使用独立名称可避免用冲突参数重复声明既有非持久队列（broker 会拒绝），`x-expires` 限制被卸载组件遗留的存储。 |
-| D5 | **优雅关闭时先释放 lease 再退出**（`ReleaseOnCancel`），使滚动更新立即交接，而不必等待 lease 过期。 | 控制器重启的常见场景是滚动发布而非崩溃。在 SIGTERM 时释放，把写入空窗限制在 Pod 终止的几秒内，而不是 `leaseDuration`。 |
+| D5 | **优雅关闭时显式交接 lease**：封装先清空持有者（仅当自己仍持有时）**再**停止工作，使滚动更新在一个轮询周期内交接，而不必等待 lease 过期。 | 控制器重启的常见场景是滚动发布而非崩溃。在 SIGTERM 时释放，把写入空窗限制在 Pod 终止的几秒内，而不是 `leaseDuration`。把它放在 client-go 的 cancel 路径之外，才能保证顺序是"先释放、再停止"，而不是"尝试释放、同时继续 reconcile"。 |
 | D6 | **选举是配置而非编译期模式**：`controller.leaderElection.enabled`，含 lease 名称、命名空间、身份与时序；身份和命名空间默认取自 downward API（`POD_NAME`、`POD_NAMESPACE`）。 | 单副本安装（compose、小型测试集群）必须能不带 lease 运行。从 Pod 派生身份，避免出现与其命名对象不一致的第二配置来源。 |
 | D7 | **Chart 默认两副本、PodDisruptionBudget 与拓扑打散。** 打散使用 `ScheduleAnyway`，单节点集群仍能调度两个 Pod。 | 高可用必须是 `helm install` 的默认结果，否则只有细心的运维才享受得到。`ScheduleAnyway` 保证本项目自身的单节点开发集群仍可用。 |
 | D8 | **lease 权限使用命名空间级 Role**，而不是往现有 ClusterRole 加规则。 | lease 位于 release 命名空间；集群级 lease 授权会让控制器去竞争它根本用不到的 lease。最小权限也让 ClusterRole 的 RBAC 评审保持不变。 |
@@ -65,7 +65,7 @@
 | --- | --- | --- |
 | 优雅关闭（SIGTERM） | 进程取消自身 context | lease 立即释放；热备在下一次轮询（≈ `retryPeriod`）取得 |
 | leader Pod 消亡 / 节点失联 | 持有者不再续约 | `leaseDuration`（默认 15s）无续约后热备取得 |
-| leader 无法访问 API server | 续约失败 | leader 在 `renewDeadline`（默认 10s）停止工作并退出；API server 不可达期间它无法重新取得 |
+| leader 无法访问 API server | 续约失败 | leader 在 `renewDeadline`（默认 10s）停止工作并退出 —— 续约放弃即取消工作 context，因此不会与在 `leaseDuration`（15s）取得 lease 的热备重叠；API server 不可达期间它无法重新取得 |
 | lease 被抢 / 冲突（在余量下不应发生） | 续约更新被拒绝 | 旧 leader 在 `renewDeadline` 停止并以非零码退出 |
 
 ### 3.4 热备不做什么
