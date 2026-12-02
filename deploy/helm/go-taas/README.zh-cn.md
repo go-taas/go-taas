@@ -351,7 +351,11 @@ secrets:
 | `taasServer.config` / `secretConfig` | `{}` | `configs/*.yaml` 覆盖项 |
 | `taasServer.extraEnv` / `extraVolumes` / `extraVolumeMounts` | `[]` | 逃生舱：共享权重文件系统、`secretKeyRef` 等 |
 | `taasServer.livenessProbe` / `readinessProbe` | 启用 | 基于监控端口的 HTTP 探针 |
-| `controller.enabled` / `replicaCount` | `true` / `1` | 是否部署控制器及副本数 |
+| `controller.enabled` / `replicaCount` | `true` / `2` | 是否部署控制器及副本数；默认 2 副本以支持高可用 |
+| `controller.leaderElection.enabled` | `true` | 通过 `coordination.k8s.io` Lease 选举唯一活跃副本；副本数大于 1 时必须开启，否则每个副本都会消费整条期望状态流 |
+| `controller.leaderElection.leaseName` / `namespace` | `""` / `""` | Lease 名称与命名空间；留空分别使用控制器名称与 release 命名空间 |
+| `controller.leaderElection.leaseDuration` / `renewDeadline` / `retryPeriod` | `15s` / `10s` / `2s` | client-go 选举时序；`renewDeadline` 必须显著小于 `leaseDuration` |
+| `controller.podDisruptionBudget.enabled` / `minAvailable` | `true` / `1` | 节点排水时仍保留一个副本在 reconcile（仅当副本数大于 1 时创建） |
 | `controller.rbac.create` | `true` | 是否创建 ClusterRole 及其绑定 |
 | `controller.rbac.existingClusterRole` | `""` | 改为绑定已有的 ClusterRole |
 | `controller.createNamespace` | `true` | 是否创建受管推理命名空间 |

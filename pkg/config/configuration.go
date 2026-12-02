@@ -182,6 +182,24 @@ func (c *Configuration) applyDefaults() {
 	if c.Controller.PodFailureDetector.Interval == 0 {
 		c.Controller.PodFailureDetector.Interval = 30 * time.Second
 	}
+	// Leader election (controller HA). The timings follow the client-go
+	// defaults: a leader renews well inside its lease, and a slow replica
+	// gives up before the lease expires, so two active controllers never
+	// overlap. The identity/namespace resolve from the pod environment at
+	// startup (see pkg/k8s.ResolveLeaderElection), not here: the config
+	// layer does not read the environment.
+	if c.Controller.LeaderElection.LeaseName == "" {
+		c.Controller.LeaderElection.LeaseName = "taas-controller"
+	}
+	if c.Controller.LeaderElection.LeaseDuration == 0 {
+		c.Controller.LeaderElection.LeaseDuration = 15 * time.Second
+	}
+	if c.Controller.LeaderElection.RenewDeadline == 0 {
+		c.Controller.LeaderElection.RenewDeadline = 10 * time.Second
+	}
+	if c.Controller.LeaderElection.RetryPeriod == 0 {
+		c.Controller.LeaderElection.RetryPeriod = 2 * time.Second
+	}
 	if c.Infer.TeardownConverger.Interval == 0 {
 		c.Infer.TeardownConverger.Interval = time.Minute
 	}

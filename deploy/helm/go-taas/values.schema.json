@@ -145,6 +145,51 @@
             },
             "createNamespace": {
               "type": "boolean"
+            },
+            "leaderElection": {
+              "type": "object",
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                },
+                "leaseName": {
+                  "type": "string"
+                },
+                "namespace": {
+                  "type": "string"
+                },
+                "leaseDuration": {
+                  "type": "string"
+                },
+                "renewDeadline": {
+                  "type": "string"
+                },
+                "retryPeriod": {
+                  "type": "string"
+                }
+              }
+            },
+            "podDisruptionBudget": {
+              "type": "object",
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                },
+                "minAvailable": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "string"
+                    }
+                  ]
+                }
+              }
+            },
+            "topologySpreadConstraints": {
+              "type": "array"
             }
           }
         }

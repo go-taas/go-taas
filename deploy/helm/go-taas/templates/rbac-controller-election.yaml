@@ -1,0 +1,39 @@
+{{- if and .Values.controller.enabled .Values.controller.rbac.create .Values.controller.leaderElection.enabled }}
+{{/*
+Leader election needs a coordination.k8s.io Lease in the release namespace.
+It is a *namespaced* Role rather than another ClusterRole rule: a lease is
+release-scoped, so a cluster-wide grant would let the controller contend for
+leases it never uses. The Lease names the holder with the pod's identity, which
+is why the deployment injects POD_NAME/POD_NAMESPACE.
+*/}}
+{{- $name := printf "%s-leader-election" (include "go-taas.controller.name" .) }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "go-taas.labels" . | nindent 4 }}
+    app.kubernetes.io/component: controller
+rules:
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "go-taas.labels" . | nindent 4 }}
+    app.kubernetes.io/component: controller
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "go-taas.controller.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

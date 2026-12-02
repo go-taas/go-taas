@@ -1,0 +1,22 @@
+{{- if and .Values.controller.enabled .Values.controller.podDisruptionBudget.enabled (gt (int .Values.controller.replicaCount) 1) }}
+{{/*
+A leader-elected controller keeps reconciling from the surviving replica, so a
+node drain may evict one replica. Without the budget, draining the node that
+hosts the leader would stop reconciliation for the length of the drain; with
+it, the lease moves first. It is only created when there is a spare replica:
+minAvailable on a single replica would block every voluntary eviction.
+*/}}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "go-taas.controller.name" . }}
+  labels:
+    {{- include "go-taas.labels" . | nindent 4 }}
+    app.kubernetes.io/component: controller
+spec:
+  minAvailable: {{ .Values.controller.podDisruptionBudget.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "go-taas.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: controller
+{{- end }}

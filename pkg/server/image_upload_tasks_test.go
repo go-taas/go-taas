@@ -105,9 +105,9 @@ func TestImageUploadTaskListHandlerShapesPage(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	var body struct {
-		Response map[string]any          `json:"response"`
-		Uploads  []*ImageUploadTaskView  `json:"uploads"`
-		PageMeta map[string]any          `json:"pageMeta"`
+		Response map[string]any         `json:"response"`
+		Uploads  []*ImageUploadTaskView `json:"uploads"`
+		PageMeta map[string]any         `json:"pageMeta"`
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
 	require.Len(t, body.Uploads, 1)

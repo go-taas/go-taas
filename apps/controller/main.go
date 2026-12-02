@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/signal"
 	"strings"
@@ -243,8 +244,39 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	logger.S().Info("controller started")
-	if err := ctrl.Run(ctx); err != nil {
+	run := func(runCtx context.Context) error { return ctrl.Run(runCtx) }
+
+	// Controller HA: replicas contend for a coordination.k8s.io Lease and only
+	// the holder consumes the desired-state stream. A follower holds no queue
+	// consumer, so it cannot reconcile anything; when the leader dies the next
+	// replica takes the lease and replays whatever the dead one had not
+	// acknowledged (the queue delivers at-least-once).
+	election := cfg.Controller.LeaderElection
+	if election.Enabled {
+		electionCfg := k8s.LeaderElectionConfig{
+			LockName:      election.LeaseName,
+			Namespace:     election.Namespace,
+			Identity:      election.Identity,
+			LeaseDuration: election.LeaseDuration,
+			RenewDeadline: election.RenewDeadline,
+			RetryPeriod:   election.RetryPeriod,
+		}
+		logger.S().Info("controller started with leader election")
+		err := k8s.RunLeaderElected(ctx, k8sClient.Clientset(), electionCfg, run)
+		if errors.Is(err, k8s.ErrLeadershipLost) {
+			// Exit non-zero so the container restarts as a follower: a
+			// replica that keeps running after losing the lease would be a
+			// half-stopped consumer still holding queue messages the new
+			// leader needs.
+			logger.S().Errorw("controller: leadership lost; exiting so this replica restarts as a follower",
+				"lease", electionCfg.LockName, "namespace", electionCfg.Namespace)
+			stop()
+			os.Exit(1)
+		}
+		if err != nil {
+			logger.S().Fatalw("controller exited with error", "err", err)
+		}
+	} else if err := run(ctx); err != nil {
 		logger.S().Fatalw("controller exited with error", "err", err)
 	}
 	logger.S().Info("controller stopped")

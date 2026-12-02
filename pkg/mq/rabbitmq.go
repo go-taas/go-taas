@@ -171,23 +171,63 @@ func (c *rabbitMQClient) Publish(ctx context.Context, subject string, body []byt
 // with the subject as the binding key, and consumes until ctx is cancelled.
 // It reconnects forever so the consumer survives broker restarts.
 func (c *rabbitMQClient) Subscribe(ctx context.Context, subject string, handler Handler) error {
-	return c.subscribeLoop(ctx, subject, "", handler)
+	return c.subscribeLoop(ctx, subscription{subject: subject}, handler)
 }
 
 // SubscribeInGroup binds a queue named after the group, so every group
 // receives every message on the subject.
 func (c *rabbitMQClient) SubscribeInGroup(ctx context.Context, subject, group string, handler Handler) error {
-	return c.subscribeLoop(ctx, subject, group, handler)
+	return c.subscribeLoop(ctx, subscription{subject: subject, group: group}, handler)
 }
 
+// SubscribeDurable binds a durable queue: the queue and its messages outlive
+// the consumer, so a consumer that is briefly absent (a leader-election
+// handover, a rolling restart, a broker restart) does not lose the events
+// published meanwhile.
+//
+// The durable queue gets its own name so it never re-declares an existing
+// non-durable queue with different arguments — the broker treats that as an
+// inequivalent declaration and refuses it.
+func (c *rabbitMQClient) SubscribeDurable(ctx context.Context, subject, group string, handler Handler) error {
+	return c.subscribeLoop(ctx, subscription{subject: subject, group: group, durable: true}, handler)
+}
+
+// subscription is one consumer's queue identity.
+type subscription struct {
+	subject string
+	group   string
+	durable bool
+}
+
+// queueName derives the queue name from the subject and consumer group.
+// Durable queues live under a distinct prefix so they never collide with the
+// non-durable queues the other components declare.
+func (s subscription) queueName() string {
+	prefix := "taas."
+	if s.durable {
+		prefix = "taas.durable."
+	}
+	name := prefix + s.subject
+	if s.group != "" {
+		name += "." + s.group
+	}
+	return name
+}
+
+// durableQueueExpiry is how long an abandoned durable queue is kept. A queue
+// with no consumers expires after this window, bounding the storage a
+// component that is uninstalled (or down for weeks) leaves behind while still
+// covering any realistic failover and restart.
+const durableQueueExpiry = 7 * 24 * 60 * 60 * 1000 // 7 days in milliseconds
+
 // subscribeLoop reconnects until ctx ends.
-func (c *rabbitMQClient) subscribeLoop(ctx context.Context, subject, group string, handler Handler) error {
+func (c *rabbitMQClient) subscribeLoop(ctx context.Context, sub subscription, handler Handler) error {
 	for {
-		if err := c.subscribeOnce(ctx, subject, group, handler); err != nil {
+		if err := c.subscribeOnce(ctx, sub, handler); err != nil {
 			if ctx.Err() != nil {
 				return nil
 			}
-			logger.S().Warnw("mq: rabbitmq consumer loop error, retrying", "subject", subject, "err", err)
+			logger.S().Warnw("mq: rabbitmq consumer loop error, retrying", "subject", sub.subject, "err", err)
 			select {
 			case <-ctx.Done():
 				return nil
@@ -199,7 +239,7 @@ func (c *rabbitMQClient) subscribeLoop(ctx context.Context, subject, group strin
 	}
 }
 
-func (c *rabbitMQClient) subscribeOnce(ctx context.Context, subject, group string, handler Handler) error {
+func (c *rabbitMQClient) subscribeOnce(ctx context.Context, sub subscription, handler Handler) error {
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
@@ -218,31 +258,35 @@ func (c *rabbitMQClient) subscribeOnce(ctx context.Context, subject, group strin
 	}
 	defer func() { _ = ch.Close() }()
 
-	// A per-consumer, auto-delete queue. The name is derived from the subject
-	// and the consumer group so a reconnect re-binds the same queue.
+	// A per-consumer queue. The name is derived from the subject and the
+	// consumer group so a reconnect re-binds the same queue.
 	//
 	// The group is not cosmetic: two independent consumers on one queue get
 	// *different* messages (the broker round-robins), which silently halves
 	// both. Metering and billing both consume metering.events, and with a
 	// shared queue about half of all usage events produced a voucher while the
 	// other half produced only a billing line.
-	queueName := "taas." + subject
-	if group != "" {
-		queueName += "." + group
+	//
+	// Durable queues (desired-state subjects) are the exception: they must
+	// survive the consumer, so they are declared durable and not auto-delete.
+	// The other components keep the lighter auto-delete queue.
+	queueArgs := amqp.Table(nil)
+	if sub.durable {
+		queueArgs = amqp.Table{"x-expires": int64(durableQueueExpiry)}
 	}
 	q, err := ch.QueueDeclare(
-		queueName,
-		false, // durable
-		true,  // auto-delete
-		false, // exclusive
-		false, // no-wait
-		nil,
+		sub.queueName(),
+		sub.durable,  // durable
+		!sub.durable, // auto-delete
+		false,        // exclusive
+		false,        // no-wait
+		queueArgs,
 	)
 	if err != nil {
 		return fmt.Errorf("mq: declare queue: %w", err)
 	}
-	if err := ch.QueueBind(q.Name, subject, c.exchange(), false, nil); err != nil {
-		return fmt.Errorf("mq: bind queue %s to %s: %w", q.Name, subject, err)
+	if err := ch.QueueBind(q.Name, sub.subject, c.exchange(), false, nil); err != nil {
+		return fmt.Errorf("mq: bind queue %s to %s: %w", q.Name, sub.subject, err)
 	}
 
 	// Bound the unacked window: without a QoS limit the broker hands the
@@ -250,7 +294,7 @@ func (c *rabbitMQClient) subscribeOnce(ctx context.Context, subject, group strin
 	// queued message unacked (and invisible to a queue purge) instead of
 	// leaving them available for another consumer.
 	if err := ch.Qos(1, 0, false); err != nil {
-		return fmt.Errorf("mq: set prefetch for %s: %w", subject, err)
+		return fmt.Errorf("mq: set prefetch for %s: %w", sub.subject, err)
 	}
 
 	deliveries, err := ch.Consume(
@@ -273,7 +317,7 @@ func (c *rabbitMQClient) subscribeOnce(ctx context.Context, subject, group strin
 		case d, ok := <-deliveries:
 			if !ok {
 				// Channel closed (broker restart); reconnect.
-				return fmt.Errorf("mq: consume channel closed for %s", subject)
+				return fmt.Errorf("mq: consume channel closed for %s", sub.subject)
 			}
 			headers := make(map[string]string, len(d.Headers))
 			for k, v := range d.Headers {
@@ -284,13 +328,13 @@ func (c *rabbitMQClient) subscribeOnce(ctx context.Context, subject, group strin
 				}
 			}
 			msg := Message{
-				Subject:   subject,
+				Subject:   sub.subject,
 				Body:      d.Body,
 				Headers:   headers,
 				Timestamp: d.Timestamp,
 			}
 			if err := handler(msg); err != nil {
-				logger.S().Warnw("mq: handler error", "subject", subject, "err", err)
+				logger.S().Warnw("mq: handler error", "subject", sub.subject, "err", err)
 				if IsPermanent(err) {
 					// Reject without requeue: the message can never
 					// succeed.

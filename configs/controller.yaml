@@ -47,6 +47,23 @@ controller:
     # mountPath is the path the weights volume is mounted at inside
     # inference pods. Defaults to "/data/weights".
     mountPath: "/data/weights"
+  # leaderElection makes the controller a multi-replica component: every
+  # replica starts, but only the one holding this coordination.k8s.io Lease
+  # consumes the desired-state stream. Enable it whenever the replica count is
+  # above one. The chart supplies the pod identity (POD_NAME) and the lease
+  # RBAC; namespace/identity fall back to the pod environment so a second
+  # configuration source is not needed. The compose stack runs one controller,
+  # so the shipped default stays off.
+  leaderElection:
+    enabled: false
+    leaseName: taas-controller
+    # leaseDuration, renewDeadline and retryPeriod are the client-go election
+    # timings. Keep renewDeadline well below leaseDuration: that margin is what
+    # stops the next replica from acquiring the lease while the old leader may
+    # still be reconciling.
+    leaseDuration: 15s
+    renewDeadline: 10s
+    retryPeriod: 2s
   # scheduling configures how inference pods are placed. Volcano is the
   # default gang scheduler: the pods of one replica are placed together or not
   # at all, and a service's priority may preempt a lower one.

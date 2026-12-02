@@ -468,8 +468,12 @@ Three mechanisms, highest precedence first:
 | `console.service.type` / `port` | `ClusterIP` / `8080` | the console's Service |
 | `console.proxyPass` | `""` | the gateway `/api/` is proxied to; defaults to the server service |
 | `console.extraEnv` / `extraVolumes` / `extraVolumeMounts` | `[]` | escape hatches for the console pod |
-| `controller.enabled` / `replicaCount` | `true` / `1` | deploy the reconciler |
-| `controller.rbac.create` | `true` | create the ClusterRole and its binding |
+| `controller.enabled` / `replicaCount` | `true` / `2` | deploy the reconciler; two replicas for high availability |
+| `controller.leaderElection.enabled` | `true` | elect one active replica through a `coordination.k8s.io` Lease; required whenever `replicaCount` > 1, since without it every replica consumes the whole stream |
+| `controller.leaderElection.leaseName` / `namespace` | `""` / `""` | Lease name and namespace; empty uses the controller name and the release namespace |
+| `controller.leaderElection.leaseDuration` / `renewDeadline` / `retryPeriod` | `15s` / `10s` / `2s` | client-go election timings; `renewDeadline` must stay well below `leaseDuration` |
+| `controller.podDisruptionBudget.enabled` / `minAvailable` | `true` / `1` | keep one replica reconciling while a node drains (only rendered when `replicaCount` > 1) |
+| `controller.rbac.create` | `true` | create the ClusterRole and its binding, plus the namespaced Lease Role when leader election is on |
 | `controller.rbac.existingClusterRole` | `""` | bind an existing ClusterRole instead |
 | `controller.createNamespace` | `true` | create the managed inference namespace |
 | `controller.config.controller.namespace` | `taas-infer` | namespace the controller manages |

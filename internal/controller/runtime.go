@@ -86,7 +86,10 @@ func (c *RuntimeSchemeConsumer) Run(ctx context.Context) error {
 	if c.client == nil || c.cache == nil {
 		return nil
 	}
-	return c.client.Subscribe(ctx, mq.DefaultSubjects().RuntimeScheme, c.handle)
+	// The serving scheme is desired state: a scheme change published while
+	// the controller is between leaders must survive (durable queue), or the
+	// new leader keeps building objects for the old scheme.
+	return mq.SubscribeDurable(ctx, c.client, mq.DefaultSubjects().RuntimeScheme, "", c.handle)
 }
 
 // handle applies one scheme broadcast.

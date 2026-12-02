@@ -18,15 +18,20 @@ import (
 // and delivers them to a registered consumer.
 type fakeChannel struct {
 	// prefetch is the last Qos request (0 = unlimited).
-	prefetch   int
-	mu         sync.Mutex
-	closed     bool
-	exchange   string
-	kind       string
-	queue      string
-	bindKey    string
-	deliveries chan amqp.Delivery
-	published  []amqp.Publishing
+	prefetch int
+	mu       sync.Mutex
+	closed   bool
+	exchange string
+	kind     string
+	queue    string
+	// queueDurable / queueAutoDelete / queueArgs record the last
+	// QueueDeclare so tests can assert the queue's durability contract.
+	queueDurable    bool
+	queueAutoDelete bool
+	queueArgs       amqp.Table
+	bindKey         string
+	deliveries      chan amqp.Delivery
+	published       []amqp.Publishing
 }
 
 func newFakeChannel() *fakeChannel {
@@ -47,10 +52,13 @@ func (f *fakeChannel) ExchangeDeclare(name, kind string, _, _, _, _ bool, _ amqp
 	return nil
 }
 
-func (f *fakeChannel) QueueDeclare(name string, _, _, _, _ bool, _ amqp.Table) (amqp.Queue, error) {
+func (f *fakeChannel) QueueDeclare(name string, durable, autoDelete, _, _ bool, args amqp.Table) (amqp.Queue, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.queue = name
+	f.queueDurable = durable
+	f.queueAutoDelete = autoDelete
+	f.queueArgs = args
 	return amqp.Queue{Name: name}, nil
 }
 
@@ -303,4 +311,77 @@ func TestSubscribeSetsPrefetch(t *testing.T) {
 	require.Eventually(t, func() bool { return conn.channel.prefetch != 0 },
 		2*time.Second, 10*time.Millisecond)
 	assert.Equal(t, 1, conn.channel.prefetch)
+}
+
+// TestRabbitMQSubscribeDurableDeclaresDurableQueue proves the controller's
+// desired-state consumers get a durable, non-auto-delete queue under the
+// durable prefix: an event published while the only consumer is between
+// leaders (or while the broker restarts) must not be dropped, and the name
+// must not collide with the plain queue's arguments.
+func TestRabbitMQSubscribeDurableDeclaresDurableQueue(t *testing.T) {
+	conn := installFakeBroker(t)
+	c, err := newRabbitMQClient(&config.MQConfig{Driver: "rabbitmq", URL: "amqp://guest:guest@127.0.0.1:5672/", Namespace: "taas-dev"})
+	require.NoError(t, err)
+	defer func() { _ = c.Close() }()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- c.SubscribeDurable(ctx, "infer.services.changes", "", func(Message) error { return nil })
+	}()
+
+	require.Eventually(t, func() bool {
+		conn.channel.mu.Lock()
+		defer conn.channel.mu.Unlock()
+		return conn.channel.queue != ""
+	}, 5*time.Second, 10*time.Millisecond)
+
+	conn.channel.mu.Lock()
+	queue := conn.channel.queue
+	durable := conn.channel.queueDurable
+	autoDelete := conn.channel.queueAutoDelete
+	args := conn.channel.queueArgs
+	bindKey := conn.channel.bindKey
+	conn.channel.mu.Unlock()
+
+	assert.Equal(t, "taas.durable.infer.services.changes", queue)
+	assert.True(t, durable, "desired-state queues must survive the consumer")
+	assert.False(t, autoDelete, "a durable queue must not be auto-deleted when the consumer leaves")
+	assert.NotNil(t, args)
+	assert.Contains(t, args, "x-expires")
+	assert.Equal(t, "infer.services.changes", bindKey)
+
+	cancel()
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the durable subscription did not stop on cancellation")
+	}
+}
+
+// TestRabbitMQSubscribeKeepsAutoDeleteQueue proves the plain subscription is
+// unchanged: metering/billing and the other subjects keep the lightweight
+// auto-delete queue they always had.
+func TestRabbitMQSubscribeKeepsAutoDeleteQueue(t *testing.T) {
+	conn := installFakeBroker(t)
+	c, err := newRabbitMQClient(&config.MQConfig{Driver: "rabbitmq", URL: "amqp://guest:guest@127.0.0.1:5672/", Namespace: "taas-dev"})
+	require.NoError(t, err)
+	defer func() { _ = c.Close() }()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = c.Subscribe(ctx, "metering.events", func(Message) error { return nil }) }()
+
+	require.Eventually(t, func() bool {
+		conn.channel.mu.Lock()
+		defer conn.channel.mu.Unlock()
+		return conn.channel.queue != ""
+	}, 5*time.Second, 10*time.Millisecond)
+
+	conn.channel.mu.Lock()
+	defer conn.channel.mu.Unlock()
+	assert.Equal(t, "taas.metering.events", conn.channel.queue)
+	assert.False(t, conn.channel.queueDurable)
+	assert.True(t, conn.channel.queueAutoDelete)
 }

@@ -841,8 +841,39 @@ rdma:
 controller:
   # -- Deploy the controller.
   enabled: true
-  # -- Number of controller replicas. Each replica consumes the full desired-state stream.
-  replicaCount: 1
+  # -- Number of controller replicas. Only the replica holding the leader
+  # lease consumes the desired-state stream and reconciles; the others stand
+  # by and take over within one lease when the leader dies. Keep this at 2 for
+  # high availability, and keep leaderElection enabled whenever it is above 1:
+  # without the lease every replica would consume the whole stream.
+  replicaCount: 2
+  # -- Leader election (controller HA). The replicas contend for a
+  # coordination.k8s.io Lease in the release namespace; exactly one reconciles
+  # at a time, and the queue's at-least-once delivery replays whatever the
+  # previous leader had not acknowledged.
+  leaderElection:
+    # -- Elect a single active controller replica through a Lease. Required
+    # whenever replicaCount > 1.
+    enabled: true
+    # -- Lease name. Empty uses the controller's name.
+    leaseName: ""
+    # -- Namespace holding the Lease. Empty uses the release namespace.
+    namespace: ""
+    # -- How long a leader may hold the lease without renewing it.
+    leaseDuration: 15s
+    # -- How long the leader retries a renewal before it stops reconciling.
+    # Must stay well below leaseDuration.
+    renewDeadline: 10s
+    # -- Interval between acquire/renew attempts. Must stay below
+    # renewDeadline.
+    retryPeriod: 2s
+  # -- PodDisruptionBudget for the controller replicas. With a lease-based
+  # leader, one replica may be evicted without losing reconciliation.
+  podDisruptionBudget:
+    # -- Create a PodDisruptionBudget for the controller.
+    enabled: true
+    # -- Minimum available replicas while a node drains.
+    minAvailable: 1
   image:
     # -- Image name appended to `image.repository` (the Dockerfile build target).
     name: taas-controller
@@ -896,6 +927,10 @@ controller:
   tolerations: []
   # -- Affinity for the controller pod.
   affinity: {}
+  # -- Explicit topology spread constraints for the controller pods. Empty
+  # spreads the replicas across nodes when replicaCount > 1 (ScheduleAnyway,
+  # so a single-node cluster still schedules both).
+  topologySpreadConstraints: []
   # Config overrides for `configs/*.yaml`, rendered as `CONFIG_*` env vars.
   # The defaults below are the keys a Kubernetes deployment usually changes;
   # everything else follows the shipped defaults.

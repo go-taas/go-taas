@@ -410,6 +410,40 @@ type ControllerConfig struct {
 	// RDMA configures the DRA DeviceClass inference pods request when a
 	// service enables RDMA.
 	RDMA ControllerRDMAConfig `mapstructure:"rdma"`
+	// LeaderElection turns the controller into a multi-replica component:
+	// every replica starts, but only the one holding the Lease reconciles.
+	LeaderElection ControllerLeaderElectionConfig `mapstructure:"leaderElection"`
+}
+
+// ControllerLeaderElectionConfig holds the leader-election settings. Only the
+// holder of the coordination.k8s.io Lease consumes the desired-state stream
+// and runs the collectors, so several replicas never reconcile concurrently.
+type ControllerLeaderElectionConfig struct {
+	// Enabled turns leader election on. It must be on whenever more than one
+	// controller replica runs: without it every replica consumes the whole
+	// stream and reconciles the same resources.
+	Enabled bool `mapstructure:"enabled"`
+	// LeaseName is the Lease object's name. Empty defaults to
+	// "taas-controller".
+	LeaseName string `mapstructure:"leaseName"`
+	// Namespace is the namespace that holds the Lease. Empty falls back to
+	// the POD_NAMESPACE environment variable (the pod's own namespace),
+	// then to "default".
+	Namespace string `mapstructure:"namespace"`
+	// Identity names this replica in the Lease. Empty falls back to the
+	// POD_NAME environment variable, then to the hostname.
+	Identity string `mapstructure:"identity"`
+	// LeaseDuration is how long a leader may hold the lease without
+	// renewing it. Defaults to 15s.
+	LeaseDuration time.Duration `mapstructure:"leaseDuration"`
+	// RenewDeadline is how long the leader keeps trying to renew before it
+	// gives up and stops working. Defaults to 10s, which must stay below
+	// LeaseDuration (the margin is what keeps a stuck leader from
+	// overlapping with the next one).
+	RenewDeadline time.Duration `mapstructure:"renewDeadline"`
+	// RetryPeriod is the interval between acquire/renew attempts. Defaults
+	// to 2s and must stay below RenewDeadline.
+	RetryPeriod time.Duration `mapstructure:"retryPeriod"`
 }
 
 // ControllerRDMAConfig holds the RDMA device-allocation settings.

@@ -51,6 +51,31 @@ spec:
           env:
             {{- include "go-taas.postgresql.env" . | nindent 12 }}
             {{- include "go-taas.mq.env" . | nindent 12 }}
+            {{- /* Leader election identity: the Lease names the holder, so the
+                   pod's own name and namespace come from the downward API
+                   rather than from a second configuration source. */}}
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            {{- if .Values.controller.leaderElection.enabled }}
+            - name: CONFIG_CONTROLLER_LEADERELECTION_ENABLED
+              value: "true"
+            - name: CONFIG_CONTROLLER_LEADERELECTION_LEASENAME
+              value: {{ .Values.controller.leaderElection.leaseName | default (include "go-taas.controller.name" .) | quote }}
+            - name: CONFIG_CONTROLLER_LEADERELECTION_NAMESPACE
+              value: {{ .Values.controller.leaderElection.namespace | default .Release.Namespace | quote }}
+            - name: CONFIG_CONTROLLER_LEADERELECTION_LEASEDURATION
+              value: {{ .Values.controller.leaderElection.leaseDuration | toString | quote }}
+            - name: CONFIG_CONTROLLER_LEADERELECTION_RENEWDEADLINE
+              value: {{ .Values.controller.leaderElection.renewDeadline | toString | quote }}
+            - name: CONFIG_CONTROLLER_LEADERELECTION_RETRYPERIOD
+              value: {{ .Values.controller.leaderElection.retryPeriod | toString | quote }}
+            {{- end }}
             {{- with .Values.controller.config }}
             {{- include "go-taas.configEnv" (dict "prefix" "CONFIG" "values" . "indent" 12) }}
             {{- end }}
@@ -120,5 +145,20 @@ spec:
       {{- with .Values.controller.affinity }}
       affinity:
         {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if .Values.controller.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- toYaml .Values.controller.topologySpreadConstraints | nindent 8 }}
+      {{- else if gt (int .Values.controller.replicaCount) 1 }}
+      # High availability: keep the replicas on different nodes when the
+      # cluster has room. ScheduleAnyway keeps a single-node cluster working.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "go-taas.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: controller
       {{- end }}
 {{- end }}

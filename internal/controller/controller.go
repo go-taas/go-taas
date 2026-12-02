@@ -137,14 +137,14 @@ func (c *Controller) Run(ctx context.Context) error {
 	errCh := make(chan error, 4)
 
 	go func() {
-		if err := c.client.Subscribe(ctx, subjects.InferServiceChanges, func(msg mq.Message) error {
+		if err := mq.SubscribeDurable(ctx, c.client, subjects.InferServiceChanges, "", func(msg mq.Message) error {
 			return c.reconciler.ApplyInferServiceChange(ctx, msg)
 		}); err != nil {
 			errCh <- err
 		}
 	}()
 	go func() {
-		if err := c.client.Subscribe(ctx, subjects.ImageWarmups, func(msg mq.Message) error {
+		if err := mq.SubscribeDurable(ctx, c.client, subjects.ImageWarmups, "", func(msg mq.Message) error {
 			return c.reconciler.ApplyImageWarmup(ctx, msg)
 		}); err != nil {
 			errCh <- err
@@ -152,7 +152,7 @@ func (c *Controller) Run(ctx context.Context) error {
 	}()
 	if c.modelTransfer != nil {
 		go func() {
-			if err := c.client.Subscribe(ctx, subjects.ModelTransfers, func(msg mq.Message) error {
+			if err := mq.SubscribeDurable(ctx, c.client, subjects.ModelTransfers, "", func(msg mq.Message) error {
 				return c.modelTransfer.ApplyModelTransfer(ctx, msg)
 			}); err != nil {
 				errCh <- err
@@ -162,14 +162,14 @@ func (c *Controller) Run(ctx context.Context) error {
 	}
 	if c.modelWarmup != nil {
 		go func() {
-			if err := c.client.Subscribe(ctx, subjects.ModelWarmups, func(msg mq.Message) error {
+			if err := mq.SubscribeDurable(ctx, c.client, subjects.ModelWarmups, "", func(msg mq.Message) error {
 				return c.modelWarmup.ApplyModelWarmup(ctx, msg)
 			}); err != nil {
 				errCh <- err
 			}
 		}()
 		go func() {
-			if err := c.client.Subscribe(ctx, subjects.ModelWarmupGroups, func(msg mq.Message) error {
+			if err := mq.SubscribeDurable(ctx, c.client, subjects.ModelWarmupGroups, "", func(msg mq.Message) error {
 				return c.modelWarmup.ApplyNodeGroup(ctx, msg)
 			}); err != nil {
 				errCh <- err

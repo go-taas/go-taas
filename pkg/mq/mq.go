@@ -91,6 +91,33 @@ func SubscribeInGroup(ctx context.Context, client Client, subject, group string,
 	return client.Subscribe(ctx, subject, handler)
 }
 
+// DurableSubscriber is implemented by clients that can declare a durable
+// queue: the queue and the messages published to it outlive the consumer, so
+// a consumer that is briefly absent (a leader election handover, a rolling
+// restart, a broker restart) does not lose the events published meanwhile.
+//
+// It is a separate interface rather than a Client method for the same reason
+// as GroupedSubscriber: subscribing is the only thing that varies, and a
+// client without the capability degrades to the plain Subscribe.
+type DurableSubscriber interface {
+	// SubscribeDurable is Subscribe with a durable queue. The queue is named
+	// apart from the plain one so an existing non-durable queue is never
+	// re-declared with conflicting arguments (the broker rejects that).
+	SubscribeDurable(ctx context.Context, subject, group string, handler Handler) error
+}
+
+// SubscribeDurable subscribes to a durable queue when the client supports it,
+// and falls back to a grouped (or plain) subscription otherwise. Consumers of
+// desired-state subjects use it: losing an event while the only consumer is
+// between leaders would leave the cluster state unreconciled until the next
+// unrelated change.
+func SubscribeDurable(ctx context.Context, client Client, subject, group string, handler Handler) error {
+	if durable, ok := client.(DurableSubscriber); ok {
+		return durable.SubscribeDurable(ctx, subject, group, handler)
+	}
+	return SubscribeInGroup(ctx, client, subject, group, handler)
+}
+
 // Subjects groups the canonical subjects used by the platform. All subjects
 // are prefixed with the configured namespace at the client construction
 // site, so environments sharing one broker never see each other's traffic.
@@ -242,6 +269,13 @@ func (f *fakeClient) Publish(_ context.Context, subject string, body []byte, hea
 		}
 	}
 	return nil
+}
+
+// SubscribeDurable mirrors Subscribe: the fake broker has no queue
+// durability, but it must accept the subscription so code that asks for a
+// durable queue still works in tests.
+func (f *fakeClient) SubscribeDurable(ctx context.Context, subject, _ string, handler Handler) error {
+	return f.Subscribe(ctx, subject, handler)
 }
 
 func (f *fakeClient) Subscribe(ctx context.Context, subject string, handler Handler) error {
