@@ -1,3 +1,15 @@
+# [1.134.0](https://github.com/go-taas/go-taas/compare/v1.133.0...v1.134.0) (2026-12-02)
+
+
+### Bug Fixes
+
+* **controller:** stop reconciling before releasing the lease on shutdown ([f21c53f](https://github.com/go-taas/go-taas/commit/f21c53fc4728dbfad34eb6a9ac6e1f5d108b8730))
+
+
+### Features
+
+* **controller:** elect one active replica through a Kubernetes Lease ([d2e84ae](https://github.com/go-taas/go-taas/commit/d2e84ae4f40cf7d5e4e6dd4b1c46526753e7bf2f))
+
 # [1.133.0](https://github.com/go-taas/go-taas/compare/v1.132.1...v1.133.0) (2026-11-30)
 
 
