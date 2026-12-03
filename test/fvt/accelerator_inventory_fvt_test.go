@@ -407,3 +407,91 @@ func TestFVTAccleratorVendorOperatorLabels(t *testing.T) {
 	assert.Equal(t, "Instinct MI300X", got["amd"])
 	assert.Equal(t, "Flex_170", got["intel"])
 }
+
+// TestFVTAccleratorVGPUSlicingProjection pins the vGPU fleet accuracy fix
+// at the API boundary: a HAMi node's capacity is reported in vGPU slots
+// (2/20), the physical cards (2) are carried as context, the node counts
+// once, and the row is flagged as vGPU slicing so the console can split
+// its capacity strips.
+func TestFVTAccleratorVGPUSlicingProjection(t *testing.T) {
+	env := newAcceleratorEnv(t)
+	env.publishSnapshot(t, []map[string]any{
+		{
+			"node_id": "n1", "name": "node-a", "vendor": "nvidia",
+			"card_types":     []string{"NVIDIA-GeForce-RTX-4090"},
+			"gpus_allocated": 2, "gpus_free": 18,
+			"physical_cards": 2, "vgpu_slicing": true,
+			"vgpu_slots_total": 20, "vgpu_slots_allocated": 2,
+			"driver_version": "595.91.07", "device_plugin_state": "healthy",
+			"readiness": "ready",
+			"gpus": []map[string]any{
+				{"index": 0, "model": "NVIDIA GeForce RTX 4090", "free": true, "healthy": true, "memory_mib": 24564, "slots_total": 10, "mode": "hami-core"},
+				{"index": 1, "model": "NVIDIA GeForce RTX 4090", "free": true, "healthy": true, "memory_mib": 24564, "slots_total": 10, "mode": "hami-core"},
+			},
+			"node_labels": map[string]string{"gpu": "on"},
+			"labels":      map[string]string{"nvidia.com/gpu.product": "NVIDIA-GeForce-RTX-4090"},
+			"resources": []map[string]any{
+				{"card_type": "NVIDIA-GeForce-RTX-4090", "allocatable": 20, "allocated": 2},
+			},
+		},
+	},
+	)
+
+	// Card-type summary: one vGPU row, one node, slots as the capacity unit.
+	code, body := env.call(t, http.MethodGet, "/api/v1/admin/accelerators/card-types", nil)
+	require.Equal(t, http.StatusOK, code)
+	rows, _ := body["cardTypes"].([]any)
+	require.Len(t, rows, 1)
+	row := rows[0].(map[string]any)
+	assert.Equal(t, "NVIDIA-GeForce-RTX-4090", row["cardType"])
+	assert.Equal(t, true, row["vgpuSlicing"])
+	assert.Equal(t, "1", row["nodeCount"])
+	assert.Equal(t, "20", row["total"])
+	assert.Equal(t, "2", row["allocated"])
+	assert.Equal(t, "18", row["free"])
+	assert.Equal(t, "2", row["physicalCards"])
+	assert.Equal(t, "20", row["slotsTotal"])
+	assert.Equal(t, "2", row["slotsAllocated"])
+
+	// Node summary: one card type (no trio of duplicates), mode flags, and
+	// per-card memory/slots/mode in the detail projection.
+	code, body = env.call(t, http.MethodGet, "/api/v1/admin/accelerators/nodes", nil)
+	require.Equal(t, http.StatusOK, code)
+	nodes, _ := body["nodes"].([]any)
+	require.Len(t, nodes, 1)
+	summary := nodes[0].(map[string]any)
+	cardTypes, _ := summary["cardTypes"].([]any)
+	assert.Len(t, cardTypes, 1)
+	assert.Equal(t, true, summary["vgpuSlicing"])
+	assert.Equal(t, "2", summary["physicalCards"])
+	assert.Equal(t, "20", summary["vgpuSlotsTotal"])
+	assert.Equal(t, "2", summary["vgpuSlotsAllocated"])
+
+	code, body = env.call(t, http.MethodGet, "/api/v1/admin/accelerators/nodes/n1", nil)
+	require.Equal(t, http.StatusOK, code)
+	node := body["node"].(map[string]any)
+	gpus, _ := node["gpus"].([]any)
+	require.Len(t, gpus, 2)
+	card := gpus[0].(map[string]any)
+	assert.Equal(t, "24564", card["memoryMib"])
+	assert.Equal(t, "10", card["slotsTotal"])
+	assert.Equal(t, "hami-core", card["mode"])
+	assert.Equal(t, true, card["healthy"])
+
+	// A whole-card node stays in the whole-card group with its own unit.
+	env.publishSnapshot(t, []map[string]any{
+		{
+			"node_id": "n2", "name": "node-b", "vendor": "enflame",
+			"card_types": []string{"scorpio"}, "gpus_allocated": 1, "gpus_free": 7,
+			"driver_version": "1.7", "device_plugin_state": "healthy", "readiness": "ready",
+			"resources": []map[string]any{{"card_type": "scorpio", "allocatable": 8, "allocated": 1}},
+		},
+	})
+	code, body = env.call(t, http.MethodGet, "/api/v1/admin/accelerators/card-types", nil)
+	require.Equal(t, http.StatusOK, code)
+	rows, _ = body["cardTypes"].([]any)
+	require.Len(t, rows, 1)
+	assert.Equal(t, false, rows[0].(map[string]any)["vgpuSlicing"])
+	assert.Equal(t, "8", rows[0].(map[string]any)["total"])
+	assert.Equal(t, "1", rows[0].(map[string]any)["nodeCount"])
+}

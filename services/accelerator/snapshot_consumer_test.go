@@ -160,3 +160,51 @@ func TestSnapshotConsumerSharesCacheWithService(t *testing.T) {
 	require.Len(t, cardResp.CardTypes, 1)
 	assert.Equal(t, "A800", cardResp.CardTypes[0].CardType)
 }
+
+// TestSnapshotConsumerCarriesVGPUProjection proves the node projection the
+// new page reads survives the consumer: mode, physical cards, slot counts
+// and per-card memory/slots/mode.
+func TestSnapshotConsumerCarriesVGPUProjection(t *testing.T) {
+	cache := NewProjectionCache()
+	consumer := NewSnapshotConsumer(mq.NewFake(), cache, 1)
+
+	snap := inventorySnapshot{
+		ReportedAt: time.Now().UTC(),
+		Nodes: []snapshotNode{{
+			NodeID:             "n1",
+			Name:               "node-a",
+			Vendor:             VendorNvidia,
+			CardTypes:          []string{"NVIDIA-GeForce-RTX-4090"},
+			GPUsAllocated:      2,
+			GPUsFree:           18,
+			PhysicalCards:      2,
+			VGPUSlicing:        true,
+			VGPUSlotsTotal:     20,
+			VGPUSlotsAllocated: 2,
+			DriverVersion:      "595",
+			DevicePluginState:  DevicePluginHealthy,
+			Readiness:          ReadinessReady,
+			NodeLabels:         map[string]string{"gpu": "on"},
+			GPUs: []snapshotGPU{
+				{Index: 0, Model: "NVIDIA GeForce RTX 4090", Free: true, MemoryMib: 24564, SlotsTotal: 10, Mode: "hami-core", Healthy: true},
+			},
+			Resources: []snapshotResource{{CardType: "NVIDIA-GeForce-RTX-4090", Allocatable: 20, Allocated: 2}},
+		}},
+	}
+	body, err := json.Marshal(snap)
+	require.NoError(t, err)
+	require.NoError(t, consumer.handle(context.Background(), mq.Message{Subject: "accelerator.inventory", Body: body}))
+
+	node, ok := cache.Get("n1")
+	require.True(t, ok)
+	assert.True(t, node.VGPUSlicing)
+	assert.EqualValues(t, 2, node.PhysicalCards)
+	assert.EqualValues(t, 20, node.VGPUSlotsTotal)
+	assert.EqualValues(t, 2, node.VGPUSlotsAllocated)
+	assert.Equal(t, "on", node.NodeLabels["gpu"])
+	require.Len(t, node.GPUs, 1)
+	assert.EqualValues(t, 24564, node.GPUs[0].MemoryMib)
+	assert.EqualValues(t, 10, node.GPUs[0].SlotsTotal)
+	assert.Equal(t, "hami-core", node.GPUs[0].Mode)
+	assert.True(t, node.GPUs[0].Healthy)
+}

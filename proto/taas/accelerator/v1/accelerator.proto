@@ -62,6 +62,14 @@ message AcceleratorNodeSummary {
   string readiness = 9; // ready | not_ready | unknown
   string health = 10; // healthy | degraded | unknown
   int64 last_updated_at = 11;
+  // vgpu_slicing marks a node HAMi carves into vGPU slices. On such a node
+  // gpus_allocated/gpus_free count vGPU slots, not cards.
+  bool vgpu_slicing = 12;
+  // physical_cards is the card count from HAMi's registration annotation.
+  int64 physical_cards = 13;
+  // vgpu_slots_total / vgpu_slots_allocated are the node's slice capacity.
+  int64 vgpu_slots_total = 14;
+  int64 vgpu_slots_allocated = 15;
 }
 
 message GetAcceleratorNodeRequest {
@@ -88,6 +96,11 @@ message AcceleratorGPU {
   bool allocated = 3;
   bool free = 4;
   string note = 5;
+  // Per-card capacity from HAMi's registration annotation.
+  int64 memory_mib = 6;
+  int64 slots_total = 7;
+  string mode = 8; // e.g. hami-core
+  bool healthy = 9;
 }
 
 message AcceleratorResource {
@@ -114,8 +127,19 @@ message ListCardTypeSummaryResponse {
 message CardTypeSummary {
   string vendor = 1;
   string card_type = 2;
+  // total/allocated/free are in the row's schedulable unit: cards for a
+  // whole-card row, vGPU slots for a slicing row.
   int64 total = 3;
   int64 allocated = 4;
   int64 free = 5;
   int64 node_count = 6;
+  // vgpu_slicing separates a card type's slicing capacity from its
+  // whole-card capacity; a card type can have both rows.
+  bool vgpu_slicing = 7;
+  // physical_cards and the slots pair carry the card truth for a slicing
+  // row.
+  int64 physical_cards = 8;
+  int64 slots_total = 9;
+  int64 slots_allocated = 10;
+  int64 slots_free = 11;
 }

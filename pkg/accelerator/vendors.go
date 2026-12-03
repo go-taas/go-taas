@@ -335,6 +335,12 @@ func hasLabelPrefix(key string, prefixes []string) bool {
 // the vendor nor the resource encodes a concrete model.
 func ClassifyResource(name corev1.ResourceName) (vendor, family string, ok bool) {
 	key := string(name)
+	// HAMi's slice accounting shares the device-plugin prefix (nvidia.com/
+	// gpumem, nvidia.com/gpucores) but is not a card: a card cannot be
+	// 49128 MiB. Counting it as one produced three card rows for one card.
+	if SlicingResource(name) {
+		return "", "", false
+	}
 	type rule struct {
 		prefix string
 		vendor string
@@ -387,6 +393,23 @@ func ClassifyResource(name corev1.ResourceName) (vendor, family string, ok bool)
 		return r.vendor, family, true
 	}
 	return "", "", false
+}
+
+// SlicingResource reports whether a resource name is per-slice accounting
+// published by HAMi's device plugin rather than a schedulable card. HAMi
+// advertises the slice's memory (MiB) and compute (percent) next to the
+// card resource; the vendor prefix differs per accelerator, the accounting
+// names do not.
+func SlicingResource(name corev1.ResourceName) bool {
+	_, rest, ok := strings.Cut(string(name), "/")
+	if !ok || rest == "" {
+		return false
+	}
+	switch rest {
+	case "gpumem", "gpucores", "gpumem-percentage", "gpucores-percentage":
+		return true
+	}
+	return false
 }
 
 // IsAcceleratorResource reports whether a resource name is an accelerator

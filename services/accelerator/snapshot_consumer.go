@@ -22,28 +22,37 @@ type inventorySnapshot struct {
 
 // snapshotNode is one node's raw signals in a snapshot.
 type snapshotNode struct {
-	NodeID            string             `json:"node_id"`
-	Name              string             `json:"name"`
-	Vendor            string             `json:"vendor"`
-	CardTypes         []string           `json:"card_types"`
-	GPUsAllocated     int64              `json:"gpus_allocated"`
-	GPUsFree          int64              `json:"gpus_free"`
-	DriverVersion     string             `json:"driver_version"`
-	DevicePluginState string             `json:"device_plugin_state"`
-	Readiness         string             `json:"readiness"`
-	GPUs              []snapshotGPU      `json:"gpus"`
-	Labels            map[string]string  `json:"labels"`
-	Taints            []string           `json:"taints"`
-	Resources         []snapshotResource `json:"resources"`
+	NodeID             string             `json:"node_id"`
+	Name               string             `json:"name"`
+	Vendor             string             `json:"vendor"`
+	CardTypes          []string           `json:"card_types"`
+	GPUsAllocated      int64              `json:"gpus_allocated"`
+	GPUsFree           int64              `json:"gpus_free"`
+	DriverVersion      string             `json:"driver_version"`
+	DevicePluginState  string             `json:"device_plugin_state"`
+	Readiness          string             `json:"readiness"`
+	GPUs               []snapshotGPU      `json:"gpus"`
+	PhysicalCards      int64              `json:"physical_cards"`
+	VGPUSlicing        bool               `json:"vgpu_slicing"`
+	VGPUSlotsTotal     int64              `json:"vgpu_slots_total"`
+	VGPUSlotsAllocated int64              `json:"vgpu_slots_allocated"`
+	Labels             map[string]string  `json:"labels"`
+	NodeLabels         map[string]string  `json:"node_labels"`
+	Taints             []string           `json:"taints"`
+	Resources          []snapshotResource `json:"resources"`
 }
 
 // snapshotGPU is one GPU's raw signal.
 type snapshotGPU struct {
-	Index     int64  `json:"index"`
-	Model     string `json:"model"`
-	Allocated bool   `json:"allocated"`
-	Free      bool   `json:"free"`
-	Note      string `json:"note"`
+	Index      int64  `json:"index"`
+	Model      string `json:"model"`
+	Allocated  bool   `json:"allocated"`
+	Free       bool   `json:"free"`
+	Note       string `json:"note"`
+	MemoryMib  int64  `json:"memory_mib"`
+	SlotsTotal int64  `json:"slots_total"`
+	Mode       string `json:"mode"`
+	Healthy    bool   `json:"healthy"`
 }
 
 // snapshotResource is one card type's allocatable vs allocated.
@@ -126,18 +135,23 @@ func (c *SnapshotConsumer) handle(_ context.Context, msg mq.Message) error {
 			continue
 		}
 		node := &AcceleratorNode{
-			NodeID:            sn.NodeID,
-			Name:              sn.Name,
-			Vendor:            sn.Vendor,
-			CardTypes:         sn.CardTypes,
-			GPUsAllocated:     sn.GPUsAllocated,
-			GPUsFree:          sn.GPUsFree,
-			DriverVersion:     sn.DriverVersion,
-			DevicePluginState: sn.DevicePluginState,
-			Readiness:         sn.Readiness,
-			Labels:            sn.Labels,
-			Taints:            sn.Taints,
-			LastUpdatedAt:     snap.ReportedAt,
+			NodeID:             sn.NodeID,
+			Name:               sn.Name,
+			Vendor:             sn.Vendor,
+			CardTypes:          sn.CardTypes,
+			GPUsAllocated:      sn.GPUsAllocated,
+			GPUsFree:           sn.GPUsFree,
+			DriverVersion:      sn.DriverVersion,
+			DevicePluginState:  sn.DevicePluginState,
+			Readiness:          sn.Readiness,
+			PhysicalCards:      sn.PhysicalCards,
+			VGPUSlicing:        sn.VGPUSlicing,
+			VGPUSlotsTotal:     sn.VGPUSlotsTotal,
+			VGPUSlotsAllocated: sn.VGPUSlotsAllocated,
+			Labels:             sn.Labels,
+			NodeLabels:         sn.NodeLabels,
+			Taints:             sn.Taints,
+			LastUpdatedAt:      snap.ReportedAt,
 		}
 		for _, g := range sn.GPUs {
 			node.GPUs = append(node.GPUs, AcceleratorGPU(g))

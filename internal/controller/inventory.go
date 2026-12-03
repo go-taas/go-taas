@@ -43,6 +43,13 @@ type inventoryNode struct {
 	DevicePluginState string         `json:"device_plugin_state"`
 	Readiness         string         `json:"readiness"`
 	GPUs              []inventoryGPU `json:"gpus"`
+	// PhysicalCards and the VGPUSlots pair are the vGPU-slicing
+	// projection: the HAMi register annotation is the card truth, while
+	// nvidia.com/gpu on such a node counts vGPU slots, not cards.
+	PhysicalCards      int64 `json:"physical_cards,omitempty"`
+	VGPUSlicing        bool  `json:"vgpu_slicing,omitempty"`
+	VGPUSlotsTotal     int64 `json:"vgpu_slots_total,omitempty"`
+	VGPUSlotsAllocated int64 `json:"vgpu_slots_allocated,omitempty"`
 	// Labels carries the accelerator-relevant node labels the detail page
 	// shows; NodeLabels carries every node label, which is what a vGPU
 	// pool's selector may match (HAMi's own opt-in label is gpu=on).
@@ -59,6 +66,12 @@ type inventoryGPU struct {
 	Allocated bool   `json:"allocated"`
 	Free      bool   `json:"free"`
 	Note      string `json:"note"`
+	// MemoryMib and SlotsTotal come from the HAMi register; they are the
+	// per-card capacity a vGPU page can show in a structured way.
+	MemoryMib  int64  `json:"memory_mib,omitempty"`
+	SlotsTotal int64  `json:"slots_total,omitempty"`
+	Mode       string `json:"mode,omitempty"`
+	Healthy    bool   `json:"healthy,omitempty"`
 }
 
 // hamiRegisterAnnotation is the node annotation HAMi's device plugin
@@ -67,6 +80,23 @@ type inventoryGPU struct {
 // It is the only per-card source on a HAMi-managed node — after slicing
 // the node's nvidia.com/gpu allocatable counts vGPU units, not cards.
 const hamiRegisterAnnotation = "hami.io/node-nvidia-register"
+
+// hamiRegisterAnnotations lists the per-vendor registration annotations
+// HAMi's device plugin writes. NVIDIA comes first because its parser is the
+// documented one; a node carries exactly one of them.
+var hamiRegisterAnnotations = []string{
+	hamiRegisterAnnotation,
+	"hami.io/node-amd-register",
+	"hami.io/node-cambricon-register",
+	"hami.io/node-iluvatar-register",
+	"hami.io/node-metax-register",
+	"hami.io/node-huawei-register",
+	"hami.io/node-biren-register",
+	"hami.io/node-hygon-register",
+	"hami.io/node-mthreads-register",
+	"hami.io/node-kunlunxin-register",
+	"hami.io/node-enflame-register",
+}
 
 // hamiDevice is one card in the HAMi registration annotation.
 type hamiDevice struct {
@@ -83,25 +113,33 @@ type hamiDevice struct {
 // hamiGPUs parses the HAMi registration annotation into per-card
 // inventory entries. A node without the annotation yields none.
 func hamiGPUs(annotations map[string]string) []inventoryGPU {
-	raw, ok := annotations[hamiRegisterAnnotation]
-	if !ok || strings.TrimSpace(raw) == "" {
-		return nil
+	for _, key := range hamiRegisterAnnotations {
+		raw, ok := annotations[key]
+		if !ok || strings.TrimSpace(raw) == "" {
+			continue
+		}
+		var devices []hamiDevice
+		if err := json.Unmarshal([]byte(raw), &devices); err != nil {
+			continue
+		}
+		out := make([]inventoryGPU, 0, len(devices))
+		for _, d := range devices {
+			// Card health is not allocation: HAMi publishes the physical
+			// cards, and slice allocation is a node-level count.
+			out = append(out, inventoryGPU{
+				Index:      d.Index,
+				Model:      d.Type,
+				Free:       d.Health,
+				Healthy:    d.Health,
+				MemoryMib:  d.DevMem,
+				SlotsTotal: d.Count,
+				Mode:       d.Mode,
+				Note:       fmt.Sprintf("%d MiB, %d vGPU slots", d.DevMem, d.Count),
+			})
+		}
+		return out
 	}
-	var devices []hamiDevice
-	if err := json.Unmarshal([]byte(raw), &devices); err != nil {
-		return nil
-	}
-	out := make([]inventoryGPU, 0, len(devices))
-	for _, d := range devices {
-		out = append(out, inventoryGPU{
-			Index:     d.Index,
-			Model:     d.Type,
-			Allocated: !d.Health,
-			Free:      d.Health,
-			Note:      fmt.Sprintf("%d MiB, %d vGPU slots", d.DevMem, d.Count),
-		})
-	}
-	return out
+	return nil
 }
 
 // inventoryResource is one card type's allocatable vs allocated.
@@ -275,6 +313,7 @@ func nodeToInventory(n *corev1.Node, allocated map[corev1.ResourceName]int64) in
 	// card types, and Huawei/Kunlunxin encode the model in the resource name
 	// while AMD/Intel/NVIDIA publish it as a label.
 	cardTypes := []string{}
+	seenCardType := map[string]bool{}
 	resources := []inventoryResource{}
 	var gpusAllocated, gpusFree int64
 	for name, qty := range n.Status.Allocatable {
@@ -291,7 +330,13 @@ func nodeToInventory(n *corev1.Node, allocated map[corev1.ResourceName]int64) in
 		}
 		cardType := cardTypeForResource(resourceVendor, family, name, labels, n.Annotations)
 		used := allocated[name]
-		cardTypes = append(cardTypes, cardType)
+		// A node can carry the same card type in more than one resource
+		// family (and a snapshot can carry both a card and a MIG
+		// resource); the card type is reported once.
+		if !seenCardType[cardType] {
+			seenCardType[cardType] = true
+			cardTypes = append(cardTypes, cardType)
+		}
 		resources = append(resources, inventoryResource{
 			CardType: cardType, Allocatable: allocatable, Allocated: used,
 		})
@@ -323,7 +368,8 @@ func nodeToInventory(n *corev1.Node, allocated map[corev1.ResourceName]int64) in
 		taints = append(taints, t.Key+"="+t.Value+":"+string(t.Effect))
 	}
 
-	return inventoryNode{
+	cards := hamiGPUs(n.Annotations)
+	node := inventoryNode{
 		NodeID:            string(n.UID),
 		Name:              n.Name,
 		Vendor:            vendor,
@@ -333,12 +379,28 @@ func nodeToInventory(n *corev1.Node, allocated map[corev1.ResourceName]int64) in
 		DriverVersion:     driverVersion,
 		DevicePluginState: devicePlugin,
 		Readiness:         readiness,
-		GPUs:              hamiGPUs(n.Annotations),
+		GPUs:              cards,
 		Labels:            acceleratorLabels(labels),
 		NodeLabels:        labels,
 		Taints:            taints,
 		Resources:         resources,
 	}
+	// A node HAMi registers cards for is a vGPU-slicing node: its card
+	// resource (nvidia.com/gpu here) counts slots, and the physical cards
+	// only exist in the registration annotation. The scheduler's slot
+	// usage is the accelerators requested on the node.
+	if len(cards) > 0 {
+		node.VGPUSlicing = true
+		node.PhysicalCards = int64(len(cards))
+		for _, card := range cards {
+			node.VGPUSlotsTotal += card.SlotsTotal
+		}
+		node.VGPUSlotsAllocated = gpusAllocated
+		if node.VGPUSlotsTotal > 0 && node.VGPUSlotsAllocated > node.VGPUSlotsTotal {
+			node.VGPUSlotsAllocated = node.VGPUSlotsTotal
+		}
+	}
+	return node
 }
 
 // vendorFromNode derives the accelerator vendor (AD3). The explicit

@@ -68,18 +68,29 @@ type AcceleratorNode struct { //nolint:revive // accelerator.AcceleratorNode is 
 	Health            string // healthy | degraded | unknown
 	GPUs              []AcceleratorGPU
 	Labels            map[string]string // accelerator-relevant labels
+	NodeLabels        map[string]string // every node label (vGPU pool selectors)
 	Taints            []string
 	Resources         []AcceleratorResource // per card type
-	LastUpdatedAt     time.Time
+	// VGPUSlicing marks a node HAMi carves into vGPU slices. Its Resources
+	// count slots, and PhysicalCards / VGPUSlots* hold the card truth.
+	VGPUSlicing        bool
+	PhysicalCards      int64
+	VGPUSlotsTotal     int64
+	VGPUSlotsAllocated int64
+	LastUpdatedAt      time.Time
 }
 
 // AcceleratorGPU is one GPU on a node.
 type AcceleratorGPU struct { //nolint:revive // accelerator.AcceleratorGPU is the documented domain name
-	Index     int64
-	Model     string
-	Allocated bool
-	Free      bool
-	Note      string
+	Index      int64
+	Model      string
+	Allocated  bool
+	Free       bool
+	Note       string
+	MemoryMib  int64
+	SlotsTotal int64
+	Mode       string
+	Healthy    bool
 }
 
 // AcceleratorResource is one card type's allocatable vs allocated.
@@ -97,6 +108,13 @@ type CardTypeSummary struct {
 	Allocated int64
 	Free      int64
 	NodeCount int64
+	// VGPUSlicing separates a card type's slicable capacity from its
+	// whole-card capacity: the two rows never merge. For a slicing row
+	// Total/Allocated/Free are slots and the card truth is PhysicalCards.
+	VGPUSlicing    bool
+	PhysicalCards  int64
+	SlotsTotal     int64
+	SlotsAllocated int64
 }
 
 // ProjectionCache is the in-memory accelerator inventory (AD1, AD11). It
@@ -217,23 +235,37 @@ func (c *ProjectionCache) CardTypeSummary() []CardTypeSummary {
 
 	type key struct {
 		vendor, cardType string
+		vgpu             bool
 	}
 	agg := make(map[key]*CardTypeSummary)
 	for _, n := range c.nodes {
+		// A node counts once per row, even if a snapshot carries several
+		// resource entries that resolve to the same card type.
+		counted := map[key]bool{}
 		for _, r := range n.Resources {
 			if r.Allocatable <= 0 {
 				continue
 			}
-			k := key{n.Vendor, r.CardType}
+			k := key{n.Vendor, r.CardType, n.VGPUSlicing}
 			row, ok := agg[k]
 			if !ok {
-				row = &CardTypeSummary{Vendor: n.Vendor, CardType: r.CardType}
+				row = &CardTypeSummary{
+					Vendor: n.Vendor, CardType: r.CardType, VGPUSlicing: n.VGPUSlicing,
+				}
 				agg[k] = row
 			}
 			row.Total += r.Allocatable
 			row.Allocated += r.Allocated
 			row.Free += r.Allocatable - r.Allocated
-			row.NodeCount++
+			if n.VGPUSlicing {
+				row.PhysicalCards += n.PhysicalCards
+				row.SlotsTotal += n.VGPUSlotsTotal
+				row.SlotsAllocated += n.VGPUSlotsAllocated
+			}
+			if !counted[k] {
+				counted[k] = true
+				row.NodeCount++
+			}
 		}
 	}
 
@@ -244,9 +276,17 @@ func (c *ProjectionCache) CardTypeSummary() []CardTypeSummary {
 		}
 		out = append(out, *row)
 	}
+	// Whole-card rows before slicing rows of the same card type, then the
+	// most constrained first so the page's strips stay stable.
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Vendor != out[j].Vendor {
 			return out[i].Vendor < out[j].Vendor
+		}
+		if out[i].CardType != out[j].CardType {
+			return out[i].CardType < out[j].CardType
+		}
+		if out[i].VGPUSlicing != out[j].VGPUSlicing {
+			return !out[i].VGPUSlicing
 		}
 		if out[i].Free != out[j].Free {
 			return out[i].Free < out[j].Free

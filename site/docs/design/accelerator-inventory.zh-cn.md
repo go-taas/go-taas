@@ -10,6 +10,7 @@
 
 ---
 
+
 ## 1. 背景
 
 go-taas 在**异构加速器**上提供推理服务 —— NVIDIA GPU、Iluvatar CoreX 与 MetaX —— 架构把驱动、设备插件与节点标签管理委托给各厂商的 GPU Operator（架构第 2.3 节）。但今天运维人员对加速器集群**没有任何可见性**。部署表单（特性 #2）允许管理员选择加速器与自由文本卡型（`A800`、`H800`、`BI-V150`），镜像模块（特性 #3）按加速器过滤镜像并上报按节点的预热结果 —— 但没有任何东西告诉运维人员：*哪些节点实际承载哪些 GPU、驱动与设备插件是否健康、每种卡型还剩多少空闲*。镜像管理设计明确把「节点清单」延后，兼容矩阵设计把「卡型清单」延后；两者都是本特性要提供的前置条件。
@@ -78,20 +79,21 @@ go-taas 在**异构加速器**上提供推理服务 —— NVIDIA GPU、Iluvatar
 
 ### FR1 — 卡型汇总
 
-- **FR1.1** 页面按 `(vendor, card_type)` 分组展示卡型汇总：**厂商**（徽章：任意已注册厂商 / unspecified）、**卡型**（如 `A800`、`H800`、`BI-V150`）、**GPU 总数**、**已分配**、**空闲**、**节点数**（承载该卡型的节点数量），以及**利用率条**（已分配/总数）。
+- **FR1.1** 页面按 `(vendor, card_type, vgpu_slicing)` 分组展示卡型汇总：**厂商**（徽章：任意已注册厂商 / unspecified）、**卡型**（如 `A800`、`H800`、`BI-V150`）、**总数**、**已分配**、**空闲**、**节点数**（承载该卡型的**去重**节点数量），以及**利用率条**（已分配/总数）。总数/已分配/空闲的单位是该行的可调度单位：整卡行为物理**卡**，vGPU 行则为**切片**。vGPU 行同时报告**物理卡数**作为上下文并标记为切片行，两种容量永不混合。
+- **FR1.1a** 切片计量资源（`nvidia.com/gpumem`、`nvidia.com/gpucores` 及其百分比形式与厂商等价资源）永不被当作卡型，也不计入任何行的总数；在 HAMi 节点上 `nvidia.com/gpu` 是切片数，物理卡来自 HAMi 的注册注解。
 - **FR1.2** 空闲 GPU 为零的卡型以「无空闲容量」徽章与弱化行样式标记；总数为零的卡型不展示。
-- **FR1.3** 汇总按厂商排序，再按空闲容量升序（最紧缺的排最前），让运维一眼看到稀缺。
+- **FR1.3** 汇总按厂商、卡型、整卡行先于同卡型切片行、空闲容量升序（最紧缺的排最前）排序，让运维一眼看到稀缺。
 
 ### FR2 — 按节点表格
 
-- **FR2.1** 页面以表格列出计算节点：**节点**（名称）、**厂商**（徽章）、**卡型**（逗号分隔）、**GPU**（已分配/空闲）、**驱动版本**、**设备插件**（Healthy / Degraded / Unknown 徽章）、**就绪度**（Ready / NotReady / Unknown 徽章）、**健康**（复合徽章：Healthy / Degraded / Unknown）、**最后更新**（相对时间）。
+- **FR2.1** 页面以表格列出计算节点：**节点**（名称）、**厂商**（徽章）、**模式**（整卡 / vGPU 切分）、**卡型**（逗号分隔、去重）、**容量**（按节点单位显示已分配/空闲：整卡节点为卡，切片节点为 vGPU 切片并附物理卡数）、**驱动版本**、**设备插件**（Healthy / Degraded / Unknown 徽章）、**就绪度**（Ready / NotReady / Unknown 徽章）、**健康**（复合徽章：Healthy / Degraded / Unknown）、**最后更新**（相对时间）。
 - **FR2.2** 列表可按厂商（任意已注册厂商 id / unspecified）与健康（Healthy / Degraded / Unknown）过滤，可按节点名搜索，并分页（`offset`/`limit`，默认 20，最大 100）。
 - **FR2.3** 空态文案为「未找到加速器节点 —— 请安装 GPU Operator 并为计算节点打标签」，并附链接指向架构的异构计算章节。当任一受支持厂商（已注册厂商集合）节点数为零时，显示横幅。
 - **FR2.4** 节点行可展开（或链接到详情视图）展示逐 GPU 明细：每个 GPU 的索引、型号、已分配/空闲，以及任何逐 GPU 健康备注。
 
 ### FR3 — 节点详情
 
-- **FR3.1** 点击节点打开详情视图，展示：节点名、厂商、就绪度、设备插件状态、驱动版本、节点标签（加速器相关）、污点、完整逐 GPU 明细，以及节点每种卡型的可分配 vs 已分配扩展资源。
+- **FR3.1** 点击节点打开详情视图，展示：节点名、厂商、就绪度、设备插件状态、驱动版本、节点标签（加速器相关）、污点、完整逐 GPU 明细，以及节点每种卡型的可分配 vs 已分配扩展资源。vGPU 切分节点额外展示模式横幅、物理卡数与切片使用量；每张卡的行携带显存、切片数、切分模式与健康状态。
 - **FR3.2** 详情视图展示该节点的**预热任务上下文**（特性 #3）：任何定向到该节点的预热任务及其按节点结果，让运维能把「节点是冷的」与「预热在这里失败」关联起来。
 - **FR3.3** 缺失的节点 id 返回新的 **10208 `CodeAcceleratorNodeNotFound`**，页面显示「未找到节点 —— 可能已被移除」状态并附返回列表的链接。
 
@@ -100,11 +102,17 @@ go-taas 在**异构加速器**上提供推理服务 —— NVIDIA GPU、Iluvatar
 - **FR4.1** 健康是节点 `Ready`、设备插件 `Healthy` 与驱动版本存在三者的复合（D3）。页面展示复合徽章，详情视图分别展示三个底层信号。
 - **FR4.2** 无加速器标签的节点显示为厂商 `unspecified`，其健康仅基于节点就绪度；仍会列出，让运维能看到未打标签的节点。
 
-### FR5 — 面与 API 绑定
+### FR5 — 表面与 API 绑定
 
 - **FR5.1** 页面位于**管理面**：路由 `/admin/accelerators`，API 前缀 `/api/v1/admin/accelerators/*`。加入 `AdminShell` 导航（特性 #17），名为「Accelerators」。
 - **FR5.2** 页面只调用 `/api/v1/admin/accelerators/*` 路由；不含任何 `/api/v1/*`（用户前缀）字符串（特性 #17，D8）。
 - **FR5.3** 清单按间隔轮询（默认 30 秒）并显示最后更新时间戳（D9）；轮询失败时显示过期数据横幅，而不是清空表格。
+
+### FR6 — vGPU 切分投影
+
+- **FR6.1** HAMi 设备插件注册了物理卡的节点标记为 `vgpu_slicing`；其 `card_types` 去重（每种卡型一条），逐卡 `gpus` 行携带卡型号、显存、切片容量、切分模式与健康状态。
+- **FR6.2** 不推导卡级分配：HAMi 发布的是物理卡与节点级切片使用量，不告诉平台切片落在哪张卡。节点报告 `vgpu_slots_total`（注册切片数之和）与 `vgpu_slots_allocated`（节点的 vGPU 请求数，且不超过总数）。
+- **FR6.3** 卡健康不等于分配：健康卡为 `free`；仅当设备插件的卡数就是可调度单位（整卡资源）时才报告 `allocated`。
 
 ## 5. UI 设计
 
@@ -116,8 +124,8 @@ go-taas 在**异构加速器**上提供推理服务 —— NVIDIA GPU、Iluvatar
 
 **布局**：渲染在 `AdminShell`（特性 #17）内。页面头部（「Accelerators」，副标题「跨 NVIDIA、Iluvatar CoreX 与 MetaX 的 GPU 集群容量与健康」）带**刷新**操作（次要）与**最后更新**时间戳。头部下方是两个堆叠区域：
 
-1. **卡型汇总** —— 一排汇总卡片（每个 `(vendor, card_type)` 一张），各显示厂商徽章、卡型、`空闲 / 总数` GPU、利用率条，以及空闲为零时的「无空闲容量」标记。当某受支持厂商节点数为零时，区域上方显示「0 节点」横幅。
-2. **节点表格** —— 按节点表格（FR2.1），带厂商与健康过滤、节点名搜索与分页。每行的**节点**单元格链接到详情视图。
+1. **容量条** —— 两块带明确单位的汇总。**整卡容量**（一个调度单位就是一张卡）按 `(vendor, card_type, 整卡)` 渲染卡片，显示厂商徽章、卡型、`已分配 / 总数` 卡、利用率条与空闲为零时的「无空闲容量」标记。**vGPU 切分容量** 按 `(vendor, card_type, 切片)` 渲染卡片，显示去重节点数、物理卡数、`已分配 / 总数` 切片与「共享资源、尽力隔离」提示；集群没有切片节点时整块隐藏。当某受支持厂商节点数为零时，区域上方显示「0 节点」横幅。
+2. **节点表格** —— 按节点表格（FR2.1），带模式列、厂商与健康过滤、节点名搜索与分页。每行的**节点**单元格链接到详情视图。
 
 **交互状态**：
 
@@ -132,7 +140,7 @@ go-taas 在**异构加速器**上提供推理服务 —— NVIDIA GPU、Iluvatar
 
 **过滤**：厂商（下拉：全部 / 已注册厂商 / unspecified）、健康（下拉：全部 / Healthy / Degraded / Unknown）、节点名（文本搜索）。通过 `ListAcceleratorNodes` 参数做服务端过滤；分页 `offset`/`limit`。
 
-**表格列**：节点（链接）、厂商（徽章）、卡型、GPU（已分配/空闲）、驱动版本、设备插件（徽章）、就绪度（徽章）、健康（复合徽章）、最后更新（相对时间）。可按节点、空闲 GPU、最后更新排序。
+**表格列**：节点（链接）、厂商（徽章）、模式（整卡 / vGPU 切分）、卡型（去重）、容量（按节点单位：卡，或 vGPU 切片并附物理卡数）、驱动版本、设备插件（徽章）、就绪度（徽章）、健康（复合徽章）、最后更新（相对时间）。可按节点、空闲容量、最后更新排序。
 
 ### 5.2 页面：`/admin/accelerators/:nodeId` — 节点详情
 
@@ -176,9 +184,9 @@ flowchart TD
 
 **给架构师智能体的契约说明**：
 
-1. `ListAcceleratorNodes` 支持 `vendor` 与 `health` 过滤、`search`（节点名）与 `offset`/`limit` 分页；`AcceleratorNodeSummary` 携带 `node_id`、`name`、`vendor`、`card_types[]`、`gpus_allocated`、`gpus_free`、`driver_version`、`device_plugin_state`（healthy / degraded / unknown）、`readiness`（ready / not_ready / unknown）、`health`（healthy / degraded / unknown）、`last_updated_at`。
-2. `GetAcceleratorNode` 返回汇总外加 `gpus[]`（index、model、allocated、free、note）、`labels`、`taints`、`resources[]`（card_type、allocatable、allocated）与 `warmup_tasks[]`（task_id、state、按节点结果）。
-3. `ListCardTypeSummary` 返回 `(vendor, card_type, total, allocated, free, node_count)` 行，按厂商再按空闲升序排序。
+1. `ListAcceleratorNodes` 支持 `vendor` 与 `health` 过滤、`search`（节点名）与 `offset`/`limit` 分页；`AcceleratorNodeSummary` 携带 `node_id`、`name`、`vendor`、`card_types[]`、`gpus_allocated`、`gpus_free`（以节点的可调度单位计）、`driver_version`、`device_plugin_state`（healthy / degraded / unknown）、`readiness`（ready / not_ready / unknown）、`health`（healthy / degraded / unknown）、`last_updated_at`、`vgpu_slicing`、`physical_cards`、`vgpu_slots_total`、`vgpu_slots_allocated`。
+2. `GetAcceleratorNode` 返回汇总外加 `gpus[]`（index、model、allocated、free、note、memory_mib、slots_total、mode、healthy）、`labels`、`taints`、`resources[]`（card_type、allocatable、allocated）与 `warmup_tasks[]`（task_id、state、按节点结果）。
+3. `ListCardTypeSummary` 返回 `(vendor, card_type, total, allocated, free, node_count, vgpu_slicing, physical_cards, slots_total, slots_allocated, slots_free)` 行，按厂商、卡型、整卡先于切片、再按空闲升序排序。
 4. 缺失的 `node_id` 返回 **10208 `CodeAcceleratorNodeNotFound`**（D8）。
 5. 健康由服务端计算为就绪度、设备插件状态与驱动存在的复合（D3）；客户端只渲染徽章，不计算。
 
@@ -198,6 +206,9 @@ flowchart TD
 | AC10 | 节点详情页展示逐 GPU 明细、健康信号、资源与预热上下文；缺失节点显示 10208 未找到状态 | E2E |
 | AC11 | 页面仅在管理面可达：位于 `AdminShell` 导航中，路由为 `/admin/accelerators`，其每次 API 调用都使用 `/api/v1/admin/accelerators/*` 前缀且不含 `/api/v1/*` 字符串 | E2E（面分离） |
 | AC12 | 无所需角色的会话收到 10036，页面显示标准权限拒绝状态 | E2E |
+| AC13 | vGPU 切分节点的汇总行报告一个去重节点、以切片计的容量（`total`/`allocated`/`free`）以及物理卡数；整卡行保持卡单位且不与切片行合并 | FVT |
+| AC14 | 切片计量资源（`nvidia.com/gpumem`、`nvidia.com/gpucores` 及其百分比形式）永不出现在卡型或总计中；两张卡的节点只报告一种卡型而非三种 | 单元测试 |
+| AC15 | 切片节点的详情页展示每张卡的显存、切片数与切分模式，以及节点的切片使用量 | FVT |
 
 ## 8. 范围外（另行跟踪）
 

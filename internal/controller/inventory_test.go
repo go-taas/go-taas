@@ -659,3 +659,66 @@ func TestNodeToInventorySkipsUncountedCardsWithoutAllocatable(t *testing.T) {
 	assert.Empty(t, inv.Resources)
 	assert.Empty(t, inv.CardTypes)
 }
+
+// TestNodeToInventoryHAMISlicingNode pins the vGPU projection: the HAMi
+// registration annotation is the physical-card truth (2 cards), the
+// node's nvidia.com/gpu allocatable is the vGPU slot count (20), the
+// slot accounting resources (gpumem / gpucores) are not cards, and the
+// card type is not duplicated.
+func TestNodeToInventoryHAMISlicingNode(t *testing.T) {
+	node := &corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "node01",
+			UID:  "uid-vgpu",
+			Labels: map[string]string{
+				"nvidia.com/gpu.product": "NVIDIA-GeForce-RTX-4090",
+				"gpu":                    "on",
+				"kubernetes.io/hostname": "node01",
+			},
+			Annotations: map[string]string{
+				hamiRegisterAnnotation: `[{"id":"GPU-1","index":0,"count":10,"devmem":24564,"devcore":100,"type":"NVIDIA GeForce RTX 4090","mode":"hami-core","health":true},` +
+					`{"id":"GPU-2","index":1,"count":10,"devmem":24564,"devcore":100,"type":"NVIDIA GeForce RTX 4090","mode":"hami-core","health":true}]`,
+			},
+		},
+		Status: corev1.NodeStatus{
+			Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}},
+			Allocatable: corev1.ResourceList{
+				"nvidia.com/gpu":      resource.MustParse("20"),
+				"nvidia.com/gpumem":   resource.MustParse("49128"),
+				"nvidia.com/gpucores": resource.MustParse("200"),
+			},
+		},
+	}
+	inv := nodeToInventory(node, map[corev1.ResourceName]int64{
+		"nvidia.com/gpu":      2,
+		"nvidia.com/gpumem":   64,
+		"nvidia.com/gpucores": 30,
+	})
+
+	// One card type, one resource row: the slice accounting resources are
+	// not cards (the card-type summary read 96 / 49348 before the fix).
+	assert.Equal(t, []string{"NVIDIA-GeForce-RTX-4090"}, inv.CardTypes)
+	require.Len(t, inv.Resources, 1)
+	assert.Equal(t, "NVIDIA-GeForce-RTX-4090", inv.Resources[0].CardType)
+	assert.EqualValues(t, 20, inv.Resources[0].Allocatable)
+	assert.EqualValues(t, 2, inv.Resources[0].Allocated)
+
+	// Physical cards come from the HAMi register, slots from the resource.
+	assert.True(t, inv.VGPUSlicing)
+	assert.EqualValues(t, 2, inv.PhysicalCards)
+	assert.EqualValues(t, 20, inv.VGPUSlotsTotal)
+	assert.EqualValues(t, 2, inv.VGPUSlotsAllocated)
+	assert.EqualValues(t, 2, inv.GPUsAllocated)
+	assert.EqualValues(t, 18, inv.GPUsFree)
+
+	require.Len(t, inv.GPUs, 2)
+	assert.EqualValues(t, 24564, inv.GPUs[0].MemoryMib)
+	assert.EqualValues(t, 10, inv.GPUs[0].SlotsTotal)
+	assert.Equal(t, "hami-core", inv.GPUs[0].Mode)
+	assert.True(t, inv.GPUs[0].Healthy)
+	assert.False(t, inv.GPUs[0].Allocated, "card health is not allocation")
+
+	// Every node label is available for pool selectors.
+	assert.Equal(t, "on", inv.NodeLabels["gpu"])
+	assert.Equal(t, "node01", inv.NodeLabels["kubernetes.io/hostname"])
+}

@@ -270,3 +270,60 @@ func TestNormalizeFilterVendors(t *testing.T) {
 	assert.Equal(t, "", normalizeFilter("bogus"))
 	assert.Equal(t, "", normalizeFilter("NVIDIA"), "vendor ids are lower-case")
 }
+
+// TestProjectionCacheCardTypeSummaryVGPUSlicing pins the accelerated-fleet
+// fix: a node with two physical cards reporting 20 vGPU slots is one
+// vGPU row (node count 1) whose capacity is in slots, with the physical
+// cards kept as context, and it never mixes with the whole-card rows.
+func TestProjectionCacheCardTypeSummaryVGPUSlicing(t *testing.T) {
+	cache := NewProjectionCache()
+	vgpuNode := testNode("n1", "node-a", VendorNvidia, ReadinessReady, DevicePluginHealthy, "595",
+		[]AcceleratorResource{{CardType: "NVIDIA-GeForce-RTX-4090", Allocatable: 20, Allocated: 2}})
+	vgpuNode.VGPUSlicing = true
+	vgpuNode.PhysicalCards = 2
+	vgpuNode.VGPUSlotsTotal = 20
+	vgpuNode.VGPUSlotsAllocated = 2
+	wholeCardNode := testNode("n2", "node-b", VendorEnflame, ReadinessReady, DevicePluginHealthy, "1.7",
+		[]AcceleratorResource{{CardType: "scorpio", Allocatable: 8, Allocated: 1}})
+
+	cache.Replace(map[string]*AcceleratorNode{"n1": vgpuNode, "n2": wholeCardNode})
+	rows := cache.CardTypeSummary()
+	require.Len(t, rows, 2)
+
+	// Whole-card rows keep their unit and are grouped first.
+	assert.Equal(t, VendorEnflame, rows[0].Vendor)
+	assert.Equal(t, "scorpio", rows[0].CardType)
+	assert.False(t, rows[0].VGPUSlicing)
+	assert.EqualValues(t, 8, rows[0].Total)
+	assert.EqualValues(t, 1, rows[0].Allocated)
+	assert.EqualValues(t, 1, rows[0].NodeCount)
+
+	assert.Equal(t, "NVIDIA-GeForce-RTX-4090", rows[1].CardType)
+	assert.True(t, rows[1].VGPUSlicing)
+	assert.EqualValues(t, 20, rows[1].Total)
+	assert.EqualValues(t, 2, rows[1].Allocated)
+	assert.EqualValues(t, 18, rows[1].Free)
+	assert.EqualValues(t, 1, rows[1].NodeCount)
+	assert.EqualValues(t, 2, rows[1].PhysicalCards)
+	assert.EqualValues(t, 20, rows[1].SlotsTotal)
+	assert.EqualValues(t, 2, rows[1].SlotsAllocated)
+}
+
+// TestProjectionCacheCardTypeSummaryDistinctNodeCount guards the reported
+// "node count 3 for one node": even a snapshot that carries three
+// resource rows for the same card type must count the node once.
+func TestProjectionCacheCardTypeSummaryDistinctNodeCount(t *testing.T) {
+	cache := NewProjectionCache()
+	node := testNode("n1", "node-a", VendorNvidia, ReadinessReady, DevicePluginHealthy, "595",
+		[]AcceleratorResource{
+			{CardType: "NVIDIA-GeForce-RTX-4090", Allocatable: 20, Allocated: 2},
+			{CardType: "NVIDIA-GeForce-RTX-4090", Allocatable: 49128, Allocated: 64},
+			{CardType: "NVIDIA-GeForce-RTX-4090", Allocatable: 200, Allocated: 30},
+		})
+	cache.Replace(map[string]*AcceleratorNode{"n1": node})
+
+	rows := cache.CardTypeSummary()
+	require.Len(t, rows, 1)
+	assert.EqualValues(t, 1, rows[0].NodeCount, "one node must count once")
+	assert.EqualValues(t, 49348, rows[0].Total)
+}

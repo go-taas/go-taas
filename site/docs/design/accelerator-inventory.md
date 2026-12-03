@@ -10,6 +10,7 @@
 
 ---
 
+
 ## 1. Background
 
 go-taas serves inference on **heterogeneous accelerators** — NVIDIA GPU, Iluvatar CoreX, and MetaX — and the architecture delegates driver, device-plugin, and node-label management to each vendor's GPU Operator (architecture §2.3). Today the operator has **no visibility into the accelerator fleet**. The deploy form (feature #2) lets an administrator pick an accelerator and a free-text card type (`A800`, `H800`, `BI-V150`), and the image module (feature #3) filters images by accelerator and reports per-node warmup results — but nothing tells the operator *which nodes actually carry which GPUs, whether the driver and device plugin are healthy, or how much of each card type is free*. The image-management design explicitly defers a "node inventory" and the compatibility matrix defers a "card-type inventory"; both are prerequisites this feature provides.
@@ -78,20 +79,21 @@ Pitfalls to avoid: exposing raw `kubectl`/`nvidia-smi` output as the product sur
 
 ### FR1 — Card-type summary
 
-- **FR1.1** The page shows a summary of card types grouped by `(vendor, card_type)`: **Vendor** (badge: any registered vendor / unspecified), **Card type** (e.g. `A800`, `H800`, `BI-V150`), **Total GPUs**, **Allocated**, **Free**, **Nodes** (count of nodes carrying that card type), and a **utilization bar** (allocated/total).
+- **FR1.1** The page shows a summary of card types grouped by `(vendor, card_type, vgpu_slicing)`: **Vendor** (badge: any registered vendor / unspecified), **Card type** (e.g. `A800`, `H800`, `BI-V150`), **Total**, **Allocated**, **Free**, **Nodes** (count of **distinct** nodes carrying that card type), and a **utilization bar** (allocated/total). The unit of Total/Allocated/Free is the row's schedulable unit: physical **cards** on a whole-card row, **vGPU slots** on a slicing row. A slicing row also reports its **physical cards** as context and is flagged as vGPU slicing, so the two capacities are never mixed.
+- **FR1.1a** Slice-accounting resources (`nvidia.com/gpumem`, `nvidia.com/gpucores`, their percentage forms, and the vendor equivalents) are never card types and never contribute to a row's total; on a HAMi node `nvidia.com/gpu` is the slot count, and the physical cards come from HAMi's registration annotation.
 - **FR1.2** A card type with zero free GPUs is flagged with a "No free capacity" badge and a muted row style; a card type with zero total GPUs is not shown.
-- **FR1.3** The summary is sorted by vendor, then by free capacity ascending (most constrained first), so the operator sees scarcity at the top.
+- **FR1.3** The summary is sorted by vendor, then card type, then whole-card rows before their slicing rows, then free capacity ascending (most constrained first), so the operator sees scarcity at the top.
 
 ### FR2 — Per-node table
 
-- **FR2.1** The page lists compute nodes in a table: **Node** (name), **Vendor** (badge), **Card type(s)** (comma-separated), **GPUs** (allocated/free), **Driver version**, **Device plugin** (Healthy / Degraded / Unknown badge), **Readiness** (Ready / NotReady / Unknown badge), **Health** (composite badge: Healthy / Degraded / Unknown), **Last updated** (relative time).
+- **FR2.1** The page lists compute nodes in a table: **Node** (name), **Vendor** (badge), **Mode** (whole card / vGPU slicing), **Card type(s)** (comma-separated, deduplicated), **Capacity** (allocated/free in the node's unit: cards for a whole-card node, vGPU slots plus the physical card count for a slicing node), **Driver version**, **Device plugin** (Healthy / Degraded / Unknown badge), **Readiness** (Ready / NotReady / Unknown badge), **Health** (composite badge: Healthy / Degraded / Unknown), **Last updated** (relative time).
 - **FR2.2** The list is filterable by vendor (any registered vendor id / unspecified) and by health (Healthy / Degraded / Unknown), searchable by node name, and paginated (`offset`/`limit`, default 20, max 100).
 - **FR2.3** The empty state reads "No accelerator nodes found — install a GPU Operator and label your compute nodes" with a hint linking to the architecture's heterogeneous-compute section. A banner lists any supported vendor (the registered vendor set) with zero nodes.
 - **FR2.4** A node row expands (or links to a detail view) to show per-GPU breakdown: each GPU's index, model, allocated/free, and any per-GPU health note.
 
 ### FR3 — Node detail
 
-- **FR3.1** Clicking a node opens a detail view showing: node name, vendor, readiness, device-plugin status, driver version, node labels (accelerator-relevant), taints, the full per-GPU breakdown, and the node's allocatable vs allocated extended resources per card type.
+- **FR3.1** Clicking a node opens a detail view showing: node name, vendor, readiness, device-plugin status, driver version, node labels (accelerator-relevant), taints, the full per-GPU breakdown, and the node's allocatable vs allocated extended resources per card type. On a vGPU-slicing node the view adds the mode banner, the physical cards, and the node's slice usage; each card row carries its memory, slice count, slicing mode and health.
 - **FR3.2** The detail view shows the node's **warmup-task context** (feature #3): any warmup tasks that targeted this node and their per-node outcome, so the operator can correlate "node is cold" with "warmup failed here".
 - **FR3.3** A missing node id returns the new **10208 `CodeAcceleratorNodeNotFound`** and the page shows a "Node not found — it may have been removed" state with a link back to the list.
 
@@ -106,6 +108,12 @@ Pitfalls to avoid: exposing raw `kubectl`/`nvidia-smi` output as the product sur
 - **FR5.2** The page calls only `/api/v1/admin/accelerators/*` routes; it contains no `/api/v1/*` (user-prefix) string (feature #17, D8).
 - **FR5.3** The inventory is polled on an interval (default 30 s) with a last-updated timestamp (D9); a failed poll shows a stale-data banner rather than clearing the table.
 
+### FR6 — vGPU slicing projection
+
+- **FR6.1** A node whose HAMi device plugin registers physical cards is flagged `vgpu_slicing`; its `card_types` is deduplicated (one entry per card type) and its per-card `gpus` rows carry the card model, memory, slot capacity, slicing mode and health.
+- **FR6.2** Card-level allocation is not derived: HAMi publishes cards and node-level slot usage, not which card a slice landed on. The node reports `vgpu_slots_total` (sum of the registered slot counts) and `vgpu_slots_allocated` (the node's vGPU requests), capped at the total.
+- **FR6.3** Card health is not allocation: a healthy card is `free`; `allocated` is reported only for whole-card resources where the device plugin's card count is the schedulable unit.
+
 ## 5. UI Design
 
 ### 5.1 Page: `/admin/accelerators` — Accelerator Inventory & Health
@@ -116,8 +124,8 @@ Pitfalls to avoid: exposing raw `kubectl`/`nvidia-smi` output as the product sur
 
 **Layout**: rendered inside `AdminShell` (feature #17). A page header ("Accelerators", subtitle "GPU fleet capacity and health across NVIDIA, Iluvatar CoreX, and MetaX") with a **Refresh** action (secondary) and a **Last updated** timestamp. Below the header, two stacked regions:
 
-1. **Card-type summary** — a horizontal strip of summary cards (one per `(vendor, card_type)`), each showing vendor badge, card type, `Free / Total` GPUs, a utilization bar, and a "No free capacity" flag when free = 0. A "0 nodes" vendor banner sits above the strip when a supported vendor has no nodes.
-2. **Node table** — the per-node table (FR2.1) with vendor and health filters, node-name search, and pagination. Each row's **Node** cell links to the detail view.
+1. **Capacity strips** — two summaries with explicit units. **Whole-card capacity** (one card per schedulable unit) renders a card per `(vendor, card_type, whole card)` with vendor badge, card type, `Allocated / Total` cards, a utilization bar and a "No free capacity" flag. **vGPU slicing capacity** renders a card per `(vendor, card_type, slicing)` with the distinct node count, physical cards, `Allocated / Total` slices and a "shared, best-effort isolation" note; the whole strip is hidden when the fleet has no slicing node. A "0 nodes" vendor banner sits above the strips when a supported vendor has no nodes.
+2. **Node table** — the per-node table (FR2.1) with its mode column, vendor and health filters, node-name search, and pagination. Each row's **Node** cell links to the detail view.
 
 **Interactive states**:
 
@@ -176,9 +184,9 @@ All routes are on the **admin prefix** `/api/v1/admin/accelerators/*` (D7). The 
 
 **Contract notes for the Architect agent**:
 
-1. `ListAcceleratorNodes` supports `vendor` and `health` filters, `search` (node name), and `offset`/`limit` pagination; `AcceleratorNodeSummary` carries `node_id`, `name`, `vendor`, `card_types[]`, `gpus_allocated`, `gpus_free`, `driver_version`, `device_plugin_state` (healthy / degraded / unknown), `readiness` (ready / not_ready / unknown), `health` (healthy / degraded / unknown), `last_updated_at`.
-2. `GetAcceleratorNode` returns the summary plus `gpus[]` (index, model, allocated, free, note), `labels`, `taints`, `resources[]` (card_type, allocatable, allocated), and `warmup_tasks[]` (task_id, state, per-node outcome).
-3. `ListCardTypeSummary` returns `(vendor, card_type, total, allocated, free, node_count)` rows, sorted by vendor then free ascending.
+1. `ListAcceleratorNodes` supports `vendor` and `health` filters, `search` (node name), and `offset`/`limit` pagination; `AcceleratorNodeSummary` carries `node_id`, `name`, `vendor`, `card_types[]`, `gpus_allocated`, `gpus_free` (in the node's schedulable unit), `driver_version`, `device_plugin_state` (healthy / degraded / unknown), `readiness` (ready / not_ready / unknown), `health` (healthy / degraded / unknown), `last_updated_at`, `vgpu_slicing`, `physical_cards`, `vgpu_slots_total`, `vgpu_slots_allocated`.
+2. `GetAcceleratorNode` returns the summary plus `gpus[]` (index, model, allocated, free, note, memory_mib, slots_total, mode, healthy), `labels`, `taints`, `resources[]` (card_type, allocatable, allocated), and `warmup_tasks[]` (task_id, state, per-node outcome).
+3. `ListCardTypeSummary` returns `(vendor, card_type, total, allocated, free, node_count, vgpu_slicing, physical_cards, slots_total, slots_allocated, slots_free)` rows, sorted by vendor, card type, whole-card before slicing, then free ascending.
 4. A missing `node_id` returns **10208 `CodeAcceleratorNodeNotFound`** (D8).
 5. Health is computed server-side as the composite of readiness, device-plugin state, and driver presence (D3); the client renders the badge, it does not compute it.
 
@@ -198,6 +206,9 @@ All routes are on the **admin prefix** `/api/v1/admin/accelerators/*` (D7). The 
 | AC10 | The node detail page shows the per-GPU breakdown, health signals, resources, and warmup context; a missing node shows the 10208 not-found state | E2E |
 | AC11 | The page is reachable only on the admin surface: it is in the `AdminShell` navigation, its route is `/admin/accelerators`, and every API call it makes uses the `/api/v1/admin/accelerators/*` prefix with no `/api/v1/*` string | E2E (surface separation) |
 | AC12 | A session without the required role receives 10036 and the page shows the standard permission-denied state | E2E |
+| AC13 | A vGPU-slicing node's summary row reports one distinct node, its capacity in slots (`total`/`allocated`/`free`), and its physical card count; whole-card rows keep card units and never merge with slicing rows | FVT |
+| AC14 | Slice-accounting resources (`nvidia.com/gpumem`, `nvidia.com/gpucores`, percentage forms) never appear as card types or in totals; a node with two cards reports one card type, not three | Unit test |
+| AC15 | The node detail of a slicing node shows each card's memory, slot count and slicing mode, plus the node's slice usage | FVT |
 
 ## 8. Out of Scope (tracked elsewhere)
 

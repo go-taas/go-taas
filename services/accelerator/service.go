@@ -128,12 +128,17 @@ func (s *Service) ListCardTypeSummary(_ context.Context, _ *acceleratorv1.ListCa
 	out := make([]*acceleratorv1.CardTypeSummary, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, &acceleratorv1.CardTypeSummary{
-			Vendor:    r.Vendor,
-			CardType:  r.CardType,
-			Total:     r.Total,
-			Allocated: r.Allocated,
-			Free:      r.Free,
-			NodeCount: r.NodeCount,
+			Vendor:         r.Vendor,
+			CardType:       r.CardType,
+			Total:          r.Total,
+			Allocated:      r.Allocated,
+			Free:           r.Free,
+			NodeCount:      r.NodeCount,
+			VgpuSlicing:    r.VGPUSlicing,
+			PhysicalCards:  r.PhysicalCards,
+			SlotsTotal:     r.SlotsTotal,
+			SlotsAllocated: r.SlotsAllocated,
+			SlotsFree:      r.SlotsTotal - r.SlotsAllocated,
 		})
 	}
 	return &acceleratorv1.ListCardTypeSummaryResponse{
@@ -145,17 +150,21 @@ func (s *Service) ListCardTypeSummary(_ context.Context, _ *acceleratorv1.ListCa
 // nodeToSummary maps a cache node to its wire summary.
 func nodeToSummary(n *AcceleratorNode) *acceleratorv1.AcceleratorNodeSummary {
 	return &acceleratorv1.AcceleratorNodeSummary{
-		NodeId:            n.NodeID,
-		Name:              n.Name,
-		Vendor:            n.Vendor,
-		CardTypes:         n.CardTypes,
-		GpusAllocated:     n.GPUsAllocated,
-		GpusFree:          n.GPUsFree,
-		DriverVersion:     n.DriverVersion,
-		DevicePluginState: n.DevicePluginState,
-		Readiness:         n.Readiness,
-		Health:            n.Health,
-		LastUpdatedAt:     n.LastUpdatedAt.Unix(),
+		NodeId:             n.NodeID,
+		Name:               n.Name,
+		Vendor:             n.Vendor,
+		CardTypes:          n.CardTypes,
+		GpusAllocated:      n.GPUsAllocated,
+		GpusFree:           n.GPUsFree,
+		DriverVersion:      n.DriverVersion,
+		DevicePluginState:  n.DevicePluginState,
+		Readiness:          n.Readiness,
+		Health:             n.Health,
+		LastUpdatedAt:      n.LastUpdatedAt.Unix(),
+		VgpuSlicing:        n.VGPUSlicing,
+		PhysicalCards:      n.PhysicalCards,
+		VgpuSlotsTotal:     n.VGPUSlotsTotal,
+		VgpuSlotsAllocated: n.VGPUSlotsAllocated,
 	}
 }
 
@@ -170,6 +179,7 @@ func nodeToDetail(n *AcceleratorNode) *acceleratorv1.AcceleratorNode {
 	for _, g := range n.GPUs {
 		detail.Gpus = append(detail.Gpus, &acceleratorv1.AcceleratorGPU{
 			Index: g.Index, Model: g.Model, Allocated: g.Allocated, Free: g.Free, Note: g.Note,
+			MemoryMib: g.MemoryMib, SlotsTotal: g.SlotsTotal, Mode: g.Mode, Healthy: g.Healthy,
 		})
 	}
 	for _, r := range n.Resources {

@@ -474,3 +474,24 @@ func TestPresenceLabel(t *testing.T) {
 		})
 	}
 }
+
+// TestSlicingResourcesAreNotCards pins the fix for a HAMi node whose
+// card-type summary read 96 / 49348: nvidia.com/gpumem (MiB) and
+// nvidia.com/gpucores (percent) share the nvidia.com/gpu prefix but are
+// slice accounting, not a second and third card.
+func TestSlicingResourcesAreNotCards(t *testing.T) {
+	for _, name := range []string{
+		"nvidia.com/gpumem",
+		"nvidia.com/gpucores",
+		"nvidia.com/gpumem-percentage",
+		"nvidia.com/gpucores-percentage",
+	} {
+		resource := corev1.ResourceName(name)
+		assert.True(t, SlicingResource(resource), "expected %s to be a slicing resource", name)
+		_, _, ok := ClassifyResource(resource)
+		assert.False(t, ok, "expected %s not to be a card resource", name)
+	}
+	for _, name := range []string{"nvidia.com/gpu", "amd.com/gpu", "enflame.com/gcu", "cpu"} {
+		assert.False(t, SlicingResource(corev1.ResourceName(name)), name)
+	}
+}
