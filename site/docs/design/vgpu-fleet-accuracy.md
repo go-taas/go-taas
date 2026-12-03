@@ -190,7 +190,7 @@ list actual card resources.
 | AC9 | The accelerator page renders two capacity strips: whole-card rows and vGPU slicing rows never mix in one card, and the hiding of the vGPU strip when the fleet has none is asserted. | Nightwatch E2E |
 | AC10 | The node table's capacity column uses the unit of the node's mode (`slices` for a vGPU node, `cards` for a whole-card node), and the mode column identifies the mode. | Nightwatch E2E |
 | AC11 | The node detail page shows per-card memory/slots/mode and the node's slot usage for a vGPU node. | Nightwatch E2E |
-| AC12 | Both locales carry every new key; no bare enum key is rendered (unknown values fall back through `tEnum`). | Unit test (locale parity) |
+| AC12 | Both locales carry every new key; no bare enum key is rendered (unknown values fall back through `tEnum`/`tOr`). | `npm run check:locales` + build |
 
 ## 7. Test Matrix
 

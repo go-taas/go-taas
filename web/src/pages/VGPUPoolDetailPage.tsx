@@ -25,7 +25,7 @@ const POLICIES = ['binpack', 'spread', 'mutex'];
 export default function VGPUPoolDetailPage() {
   const api = useApi();
   const { orgId } = useOrg();
-  const { t } = useI18n();
+  const { t, tOr } = useI18n();
   const id = window.location.pathname.split('/').pop() || '';
   const [data, setData] = useState<GetVGPUPoolResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -133,7 +133,9 @@ export default function VGPUPoolDetailPage() {
           </div>
           <div className="detail-item">
             <div className="label">{t('vgpu.policy')}</div>
-            <div className="value">{pool.placementPolicy}</div>
+            <div className="value">
+              {tOr(`vgpu.policy.${pool.placementPolicy}`, pool.placementPolicy)}
+            </div>
           </div>
           <div className="detail-item">
             <div className="label">{t('vgpu.nodes')}</div>
@@ -278,7 +280,7 @@ function EditPoolDialog({
 }) {
   const api = useApi();
   const { orgId } = useOrg();
-  const { t } = useI18n();
+  const { t, tOr } = useI18n();
   const [policy, setPolicy] = useState(pool.placementPolicy);
   const [labelKey, setLabelKey] = useState(pool.labelKey);
   const [labelValue, setLabelValue] = useState(pool.labelValue);
@@ -321,7 +323,7 @@ function EditPoolDialog({
           >
             {POLICIES.map((p) => (
               <option key={p} value={p}>
-                {p}
+                {tOr(`vgpu.policy.${p}`, p)}
               </option>
             ))}
           </select>

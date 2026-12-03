@@ -154,9 +154,11 @@ This feature adds a **vGPU slicing pool**: the operator designates a set of node
 
 **Pool table**: Name, Node label selector ("`go-taas.com/vgpu-pool=pool-a`"), Placement policy (binpack / spread / mutex), Templates ("small, medium, large"), Nodes (count), Allocation ("small 12/20 · medium 3/8"), Utilization (bar, amber ≥ 80%, red 100%). Row click opens the pool detail; a "New pool" button opens the create dialog.
 
-**Filter bar**: name search, placement-policy filter, pagination.
+**Policy guide**: above the filter bar, a three-card guide (`binpack` / `spread` / `mutex`) explains what each policy does to slice placement, reusing the storage-backend page's guide-card component; a note states that the policy is written into HAMi's scheduler annotation and that the choice is exclusive. The policy enum is localised everywhere it is shown (filter, table, dialog).
 
-**Create dialog**: Name (required, DNS-safe, 1–63, unique — inline validation), Node label selector (key + value, required), Placement policy (dropdown, default binpack), and a template editor (add rows: name, memory GiB, compute %, description; validation per FR2.2). Save (POST) shows a success toast and navigates to the new pool's detail.
+**Filter bar**: name search, placement-policy filter (localised options), pagination.
+
+**Create dialog**: Name (required, DNS-safe, 1–63, unique — inline validation), Node label selector (key + value, required; a hint states that **any** node label is accepted, e.g. HAMi's `gpu=on`), Placement policy (dropdown with the selected policy's explanation underneath), and a template editor (add rows: name, memory GiB, compute %, description; validation per FR2.2). Save (POST) shows a success toast and navigates to the new pool's detail.
 
 **States**: loading skeletons; empty ("No vGPU pools yet — create one to share GPUs across small inference jobs"); error (stale with retry); permission-denied (standard, link to `/admin`).
 

@@ -437,6 +437,12 @@ module.exports = {
       browser.waitForElementPresent('[data-testid="vgpu-pool-search"]', 10000, 'AC1: search');
       browser.waitForElementPresent('[data-testid="vgpu-pool-filter-policy"]', 10000, 'AC1: policy filter');
       browser.waitForElementPresent('[data-testid="vgpu-pool-create"]', 10000, 'AC1: create button');
+      // AC7: the three placement policies are explained above the table.
+      browser.waitForElementPresent('[data-testid="vgpu-policy-guide"]', 10000, 'AC7: policy guide');
+      browser.waitForElementPresent('[data-testid="vgpu-policy-guide-binpack"]', 10000, 'AC7: binpack card');
+      browser.waitForElementPresent('[data-testid="vgpu-policy-guide-spread"]', 10000, 'AC7: spread card');
+      browser.waitForElementPresent('[data-testid="vgpu-policy-guide-mutex"]', 10000, 'AC7: mutex card');
+      browser.waitForElementPresent('[data-testid="vgpu-policy-note"]', 10000, 'AC7: policy note');
       // Open the create dialog and verify the fields.
       browser.click('[data-testid="vgpu-pool-create"]');
       browser.waitForElementPresent('[data-testid="vgpu-pool-create-dialog"]', 10000, 'AC2: create dialog');
@@ -444,6 +450,9 @@ module.exports = {
       browser.waitForElementPresent('[data-testid="vgpu-pool-label-key-input"]', 10000, 'AC2: label key input');
       browser.waitForElementPresent('[data-testid="vgpu-pool-label-value-input"]', 10000, 'AC2: label value input');
       browser.waitForElementPresent('[data-testid="vgpu-pool-policy-select"]', 10000, 'AC2: policy select');
+      browser.waitForElementPresent('[data-testid="vgpu-pool-policy-hint"]', 10000, 'AC7: policy explanation in the dialog');
+      // AC8: the selector accepts any node label and says so.
+      browser.waitForElementPresent('[data-testid="vgpu-pool-label-value-hint"]', 10000, 'AC8: any-node-label hint');
       browser.waitForElementPresent('[data-testid="vgpu-pool-save"]', 10000, 'AC2: save button');
     });
   },

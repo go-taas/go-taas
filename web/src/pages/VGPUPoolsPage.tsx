@@ -26,7 +26,7 @@ const POLICIES = ['binpack', 'spread', 'mutex'];
 export default function VGPUPoolsPage() {
   const api = useApi();
   const { orgId } = useOrg();
-  const { t } = useI18n();
+  const { t, tOr } = useI18n();
   const [pools, setPools] = useState<VGPUPool[]>([]);
   const [total, setTotal] = useState(0);
   const [offset, setOffset] = useState(0);
@@ -95,6 +95,21 @@ export default function VGPUPoolsPage() {
 
       {error && <ErrorBanner message={error} />}
 
+      <div className="guide-grid" data-testid="vgpu-policy-guide">
+        {POLICIES.map((p) => (
+          <article className="guide-card" key={p} data-testid={`vgpu-policy-guide-${p}`}>
+            <div className="guide-body">
+              <strong>{tOr(`vgpu.policy.${p}`, p)}</strong>
+              <p>{tOr(`vgpu.policy.${p}Body`, '')}</p>
+            </div>
+          </article>
+        ))}
+      </div>
+      <div className="guide-note" data-testid="vgpu-policy-note">
+        <strong>{t('vgpu.policy')}</strong>
+        <span>{t('vgpu.policyNote')}</span>
+      </div>
+
       <div className="filter-bar">
         <input
           data-testid="vgpu-pool-search"
@@ -116,7 +131,7 @@ export default function VGPUPoolsPage() {
           <option value="">{t('vgpu.allPolicies')}</option>
           {POLICIES.map((p) => (
             <option key={p} value={p}>
-              {p}
+              {tOr(`vgpu.policy.${p}`, p)}
             </option>
           ))}
         </select>
@@ -153,7 +168,9 @@ export default function VGPUPoolsPage() {
                 <td className="mono" data-testid={`vgpu-pool-selector-${p.poolId}`}>
                   {p.labelKey}={p.labelValue}
                 </td>
-                <td data-testid={`vgpu-pool-policy-${p.poolId}`}>{p.placementPolicy}</td>
+                <td data-testid={`vgpu-pool-policy-${p.poolId}`}>
+                  {tOr(`vgpu.policy.${p.placementPolicy}`, p.placementPolicy)}
+                </td>
                 <td data-testid={`vgpu-pool-templates-${p.poolId}`}>
                   {(p.templates || []).map((tpl) => tpl.name).join(', ')}
                 </td>
@@ -198,7 +215,7 @@ function CreatePoolDialog({
 }) {
   const api = useApi();
   const { orgId } = useOrg();
-  const { t } = useI18n();
+  const { t, tOr } = useI18n();
   const [name, setName] = useState('');
   const [labelKey, setLabelKey] = useState('go-taas.com/vgpu-pool');
   const [labelValue, setLabelValue] = useState('');
@@ -288,10 +305,13 @@ function CreatePoolDialog({
           >
             {POLICIES.map((p) => (
               <option key={p} value={p}>
-                {p}
+                {tOr(`vgpu.policy.${p}`, p)}
               </option>
             ))}
           </select>
+          <div className="field-hint" data-testid="vgpu-pool-policy-hint">
+            {tOr(`vgpu.policy.${policy}Body`, '')}
+          </div>
         </div>
         <div className="form-field">
           <FieldLabel
@@ -319,6 +339,9 @@ function CreatePoolDialog({
             value={labelValue}
             onChange={(e) => setLabelValue(e.target.value)}
           />
+          <div className="field-hint" data-testid="vgpu-pool-label-value-hint">
+            {t('vgpu.anyNodeLabelHint')}
+          </div>
           {fieldErrors.label && <div className="field-error">{fieldErrors.label}</div>}
         </div>
       </div>
