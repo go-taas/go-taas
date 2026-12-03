@@ -181,3 +181,33 @@ func TestCreateInferenceServiceDefaultsToLatestVersion(t *testing.T) {
 	assert.Equal(t, "v2", stored.ModelVersion)
 	require.Len(t, client.published, 1)
 }
+
+// TestSharedGpuAutoscalingUpdateGuard keeps the invariant on the autoscaling
+// RPC: a shared service may carry a disabled policy but must not be turned
+// into an autoscaled multi-replica service.
+func TestSharedGpuAutoscalingUpdateGuard(t *testing.T) {
+	seedImageRegistry(t)
+	svc, _, db := newInferTestService(t)
+	modelID := seedModel(t, db, "qwen-3b", "v1")
+	svc.SetSliceValidator(fakeSliceValidator{info: SliceTemplateInfo{MemoryGiB: 8, ComputePct: 25}})
+
+	resp, err := svc.CreateInferenceService(orgContext("org-1"), sharedCreateRequest(modelID))
+	require.NoError(t, err)
+	serviceID := resp.GetServiceId()
+
+	_, err = svc.UpdateInferenceServiceAutoscaling(orgContext("org-1"), &inferv1.UpdateInferenceServiceAutoscalingRequest{
+		ServiceId: serviceID,
+		Policy: &inferv1.AutoscalingPolicy{
+			Enabled: true, MinReplicas: 1, MaxReplicas: 4, TargetConcurrency: 10,
+		},
+	})
+	assert.EqualValues(t, apierrors.CodeInferSharedGPUConstraint, apierrors.CodeOf(err))
+
+	_, err = svc.UpdateInferenceServiceAutoscaling(orgContext("org-1"), &inferv1.UpdateInferenceServiceAutoscalingRequest{
+		ServiceId: serviceID,
+		Policy: &inferv1.AutoscalingPolicy{
+			Enabled: false, MinReplicas: 1, MaxReplicas: 4, TargetConcurrency: 10,
+		},
+	})
+	require.NoError(t, err)
+}

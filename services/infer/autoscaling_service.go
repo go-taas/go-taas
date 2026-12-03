@@ -2,6 +2,7 @@ package infer
 
 import (
 	"context"
+	"strings"
 
 	inferv1 "github.com/go-taas/go-taas/proto/taas/infer/v1"
 
@@ -189,6 +190,12 @@ func (s *Service) UpdateInferenceServiceAutoscaling(ctx context.Context, req *in
 	if row.State == StateTerminated {
 		return nil, apierrors.Newf(apierrors.CodeInferServiceStateInvalid,
 			"cannot autoscale a terminated service")
+	}
+	// A shared-GPU service owns one slice: enabling autoscaling would ask for
+	// replicas the slice cannot provide. Explicitly disabling it stays legal.
+	if strings.TrimSpace(row.PoolID) != "" && req.GetPolicy().GetEnabled() {
+		return nil, apierrors.Newf(apierrors.CodeInferSharedGPUConstraint,
+			"infer: a shared-GPU service cannot enable autoscaling")
 	}
 
 	policy := policyFromProto(req.GetPolicy())
