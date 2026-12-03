@@ -1,3 +1,21 @@
+# [1.135.0](https://github.com/go-taas/go-taas/compare/v1.134.0...v1.135.0) (2026-12-03)
+
+
+### Bug Fixes
+
+* **accelerator:** report physical cards and vGPU slots, not mixed units ([0f2ea67](https://github.com/go-taas/go-taas/commit/0f2ea671067fc33d7e5b876995e90e0d64c5f93c))
+* **controller:** bound model warmup seed retries and report the failure ([77e1425](https://github.com/go-taas/go-taas/commit/77e14258abf1279d68da60b77b23a01387ba691a))
+* **controller:** preserve the lease takeover counter across graceful releases ([62ca0a8](https://github.com/go-taas/go-taas/commit/62ca0a8b47cb6b9f4604604e0ddf0f64bb86a860))
+* **controller:** quote the transfer error and drop the terminal seed job ([f2feb03](https://github.com/go-taas/go-taas/commit/f2feb037fb77012a294fbac3244165b80e89bf69))
+* **controller:** retry the graceful lease release on a lost race ([34031bb](https://github.com/go-taas/go-taas/commit/34031bb5069ce7893aef1d6a10ed08d306f22cc6))
+* **vgpu:** match pool membership on every node label ([7e42deb](https://github.com/go-taas/go-taas/commit/7e42debb00b55378f1b1bbd96cd1c5d2baa7fe29))
+
+
+### Features
+
+* **web:** explain the vGPU placement policies on the pool page ([614e580](https://github.com/go-taas/go-taas/commit/614e58022f2c804f5e5c17d592867afb3885d248))
+* **web:** split whole-card and vGPU capacity on the accelerator page ([1be035c](https://github.com/go-taas/go-taas/commit/1be035c35789accbe4fe9e35ea61ee8d3e6a07a2))
+
 # [1.134.0](https://github.com/go-taas/go-taas/compare/v1.133.0...v1.134.0) (2026-12-02)
 
 
