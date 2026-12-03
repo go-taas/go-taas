@@ -714,7 +714,7 @@ module.exports = {
         `create form: legend explains "${kind}"`,
       );
     });
-    ['deploy-model', 'deploy-version', 'deploy-image', 'deploy-name'].forEach((field) => {
+    ['deploy-model', 'deploy-image', 'deploy-name'].forEach((field) => {
       browser.assert.elementsCount(
         `label[for="${field}"] [data-testid="req-flag-required"]`,
         1,
@@ -733,12 +733,15 @@ module.exports = {
     );
 
     // FR3.5: the form is a short list of numbered, rule-separated blocks.
+    // The shared-GPU choice is the second block: with a slice selected it
+    // fixes the rest of the service shape, so it is decided before the scale
+    // and pod sections it constrains.
     const sections = [
       'basics',
+      'shared-gpu',
       'scale',
       'pod',
       'engine',
-      'shared-gpu',
       'autoscaling',
     ];
     sections.forEach((name, i) => {

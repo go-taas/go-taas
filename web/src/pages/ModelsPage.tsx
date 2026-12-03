@@ -312,8 +312,7 @@ export default function ModelsPage() {
                               label: t('models.deploy'),
                               onClick: () =>
                                 navigate(
-                                  `/admin/inference-services?create=1&modelId=${encodeURIComponent(m.modelId)}` +
-                                    `&version=${encodeURIComponent(m.latestVersion)}`,
+                                  `/admin/inference-services?create=1&modelId=${encodeURIComponent(m.modelId)}`,
                                 ),
                             },
                             {

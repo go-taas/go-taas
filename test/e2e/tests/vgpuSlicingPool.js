@@ -523,6 +523,25 @@ module.exports = {
         browser.waitForElementPresent('[data-testid="deploy-pool-select"]', 10000, 'AC5: pool dropdown');
         browser.waitForElementPresent('[data-testid="deploy-slice-template-select"]', 10000, 'AC5: slice template dropdown');
         browser.waitForElementPresent('[data-testid="deploy-shared-gpu-note"]', 10000, 'AC5: shared-GPU note');
+        browser.waitForElementPresent(
+          '[data-testid="deploy-shared-gpu-constraints"]',
+          10000,
+          'AC5: fixed-shape explanation',
+        );
+        // A slice is one device in one pod: the shape controls lock down.
+        const locked = [
+          ['deploy-replicas-input', 'replicas'],
+          ['deploy-topology-select', 'topology'],
+          ['deploy-gpu-per-pod', 'cards per pod'],
+          ['deploy-priority-select', 'priority'],
+          ['deploy-rdma-toggle', 'RDMA'],
+          ['deploy-as-enabled', 'autoscaling'],
+        ];
+        locked.forEach(([testId, label]) => {
+          browser.getAttribute(`[data-testid="${testId}"]`, 'disabled', (res2) => {
+            browser.assert.ok(res2.value !== null, `AC5: ${label} locked with shared GPU`);
+          });
+        });
       });
     });
   }

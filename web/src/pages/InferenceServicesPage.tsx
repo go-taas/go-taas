@@ -52,7 +52,7 @@ export default function InferenceServicesPage() {
   // The create form is an inline panel, not a dialog: it expands above the
   // list and collapses again once the service exists.
   const [createOpen, setCreateOpen] = useState(false);
-  const [createModel, setCreateModel] = useState({ id: '', version: '', name: '' });
+  const [createModel, setCreateModel] = useState({ id: '', name: '' });
 
   // A link from the model catalog asks for the form to be open with a model
   // preselected, so deploying starts where the operator clicked.
@@ -61,8 +61,7 @@ export default function InferenceServicesPage() {
     if (params.get('create') !== '1') return;
     setCreateModel({
       id: params.get('modelId') || '',
-      version: params.get('version') || '',
-      name: '',
+      name: params.get('name') || '',
     });
     setCreateOpen(true);
     // The query is consumed: a reload should not reopen the form.
@@ -105,7 +104,7 @@ export default function InferenceServicesPage() {
         <button
           data-testid="create-service"
           onClick={() => {
-            setCreateModel({ id: '', version: '', name: '' });
+            setCreateModel({ id: '', name: '' });
             setCreateOpen(true);
           }}
         >
@@ -117,21 +116,25 @@ export default function InferenceServicesPage() {
       <Toast message={notice} onDismiss={() => setNotice('')} testId="inference-services-toast" />
 
       {createOpen && (
-        <DeployForm
-          orgId={orgId}
-          modelId={createModel.id}
-          modelName={createModel.name}
-          initialVersion={createModel.version}
-          onCancel={() => setCreateOpen(false)}
-          onDeployed={(serviceId) => {
-            // Collapse the form: the list is the page once the service
-            // exists.
-            const name = createModel.name || createModel.id || serviceId;
-            setCreateOpen(false);
-            setNotice(t('services.deploySuccess', { name }));
-            void load();
-          }}
-        />
+        // The panel sits above the list with the same rhythm the models page
+        // gives its transient panels: a 24px gap and a divider, so the form
+        // and the list read as two blocks instead of one run-on table.
+        <div className="downloads-section">
+          <DeployForm
+            orgId={orgId}
+            modelId={createModel.id}
+            modelName={createModel.name}
+            onCancel={() => setCreateOpen(false)}
+            onDeployed={(serviceId) => {
+              // Collapse the form: the list is the page once the service
+              // exists.
+              const name = createModel.name || createModel.id || serviceId;
+              setCreateOpen(false);
+              setNotice(t('services.deploySuccess', { name }));
+              void load();
+            }}
+          />
+        </div>
       )}
 
       <div className="panel">

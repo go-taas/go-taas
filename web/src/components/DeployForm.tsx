@@ -34,6 +34,10 @@ import { CPU_ACCELERATOR, useFleetAccelerators } from '../hooks/useFleetAccelera
 // what a machine can hold.
 const MAX_GPUS_PER_POD = 8;
 
+// Engine flags that shard one model across devices. A shared-GPU service owns
+// a single slice, so the form hides them and drops them from the payload.
+const PARALLELISM_ARG_NAMES = ['tensor-parallel-size', 'pipeline-parallel-size'];
+
 interface ImageEntry {
   imageId: string;
   name: string;
@@ -149,21 +153,18 @@ export default function DeployForm({
   orgId,
   modelId,
   modelName,
-  initialVersion,
   onCancel,
   onDeployed,
 }: {
   orgId: string;
   modelId: string;
   modelName: string;
-  initialVersion: string;
   onCancel: () => void;
   onDeployed: (serviceId: string) => void;
 }) {  const { t } = useI18n();
 
   const [authorizedModels, setAuthorizedModels] = useState<ModelSummary[]>([]);
   const [selectedModelId, setSelectedModelId] = useState(modelId);
-  const [version, setVersion] = useState(initialVersion);
   const [accelerator, setAccelerator] = useState('nvidia');
   const [images, setImages] = useState<ImageEntry[]>([]);
   const [imageId, setImageId] = useState('');
@@ -173,8 +174,6 @@ export default function DeployForm({
   // Serving topology (single-node / distributed / PD). Every layout is one
   // serving object; the topology decides its roles.
   const [topology, setTopology] = useState<ServingTopology>('single');
-  const [tensorParallel, setTensorParallel] = useState('1');
-  const [pipelineParallel, setPipelineParallel] = useState('1');
   const [prefillReplicas, setPrefillReplicas] = useState('1');
   const [decodeReplicas, setDecodeReplicas] = useState('1');
   const [submitting, setSubmitting] = useState(false);
@@ -318,9 +317,7 @@ export default function DeployForm({
   useEffect(() => {
     if (authorizedModels.length === 0) return;
     if (authorizedModels.some((m) => m.modelId === selectedModelId)) return;
-    const first = authorizedModels[0];
-    setSelectedModelId(first.modelId);
-    setVersion(first.latestVersion);
+    setSelectedModelId(authorizedModels[0].modelId);
   }, [authorizedModels, selectedModelId]);
 
   const selected = useMemo(
@@ -334,6 +331,9 @@ export default function DeployForm({
   const selectedImage = images.find((i) => i.imageId === imageId);
   const engine = selectedImage?.engine || '';
   const params = engineParams(engine);
+  const visibleParams = sharedGpu
+    ? params.filter((p) => !PARALLELISM_ARG_NAMES.includes(p.name))
+    : params;
 
   useEffect(() => {
     // The match context is what the operator has chosen so far; the server
@@ -402,6 +402,30 @@ export default function DeployForm({
     }
   }, [compatible, imageId]);
 
+  // The engine parameters own the shard width. tensor-parallel-size and
+  // pipeline-parallel-size are engine flags, so the platform's TP/PP follow
+  // them: the pod is sized for the world the engine will actually start.
+  // Without them, the single-node card count is the shard width (one pod owns
+  // the whole replica) and a multi-pod worker shards one device.
+  const engineTP = parseInt(engineArgs['tensor-parallel-size'] || '', 10) || 0;
+  const enginePP = parseInt(engineArgs['pipeline-parallel-size'] || '', 10) || 0;
+  const engineWorld = engineTP * (enginePP || 1);
+  const podCardsInput = parseInt(gpuPerPod, 10) || 1;
+  // A shared-GPU service runs exactly one slice, so its world is one device.
+  const effectiveTP = sharedGpu
+    ? 1
+    : topology === 'single'
+      ? engineWorld > 0
+        ? engineWorld
+        : Math.min(MAX_GPUS_PER_POD, Math.max(1, podCardsInput))
+      : engineTP || podCardsInput;
+  const effectivePP = sharedGpu || topology === 'single' ? 1 : enginePP || 1;
+  const worldSize = effectiveTP * effectivePP;
+  const perPod = topology === 'single' ? worldSize : podCardsInput;
+  // A single-node pod whose shard width the engine parameters already fix
+  // cannot also take a card count.
+  const podCardsLocked = sharedGpu || (topology === 'single' && engineWorld > 0);
+
   const submit = async () => {
     if (!/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(name.trim())) {
       setError(
@@ -409,7 +433,7 @@ export default function DeployForm({
       );
       return;
     }
-    const r = parseInt(replicas, 10);
+    const r = sharedGpu ? 1 : parseInt(replicas, 10);
     if (!Number.isInteger(r) || r < 1 || r > 100) {
       setError(t('deploy.errorReplicas'));
       return;
@@ -417,7 +441,7 @@ export default function DeployForm({
     // Topology: a distributed deploy needs more than one pod per replica,
     // and PD needs an engine that speaks the prefill/decode split (the
     // server enforces the same rules).
-    if (topology === 'multinode' && tp * pp < 2) {
+    if (topology === 'multinode' && worldSize < 2) {
       setError(t('deploy.errorMultiNodeParallel'));
       return;
     }
@@ -437,19 +461,16 @@ export default function DeployForm({
       setError(t('deploy.errorImage'));
       return;
     }
-    // A single-node replica is one pod, so it owns every device the engine
-    // shards across: gpu_per_pod is derived, not chosen. More than one pod's
-    // worth of devices (8) does not fit on a machine.
-    const perPod = topology === 'single' ? tp * pp : parseInt(gpuPerPod, 10) || 1;
-    if (topology === 'single' && perPod > MAX_GPUS_PER_POD) {
-      setError(t('deploy.errorSingleDevices', { devices: perPod, max: MAX_GPUS_PER_POD }));
+    // More than one pod's worth of devices (8) does not fit on a machine.
+    if (topology === 'single' && worldSize > MAX_GPUS_PER_POD) {
+      setError(t('deploy.errorSingleDevices', { devices: worldSize, max: MAX_GPUS_PER_POD }));
       return;
     }
     // One pod owns gpu_per_pod devices, so a multi-pod replica's total
     // (tensor x pipeline) must divide evenly by it: an uneven split gives the
     // engine a world size its pods cannot see (the server rejects it too).
-    if (topology !== 'single' && (tp * pp) % perPod !== 0) {
-      setError(t('deploy.errorGpuPerPod', { devices: tp * pp, perPod }));
+    if (topology !== 'single' && worldSize % perPod !== 0) {
+      setError(t('deploy.errorGpuPerPod', { devices: worldSize, perPod }));
       return;
     }
     // Feature #52 (AD2): validate the Shared GPU selection.
@@ -459,48 +480,69 @@ export default function DeployForm({
         return;
       }
       setSliceError('');
+    } else {
+      // Feature #16 FR1.3: validate the autoscaling section inline. A shared
+      // service has autoscaling disabled by construction and carries no
+      // policy to validate.
+      const asErrs = validateAutoscaling(autoscaling, t);
+      setAutoscalingErrors(asErrs);
+      if (Object.keys(asErrs).length > 0) {
+        setError(t('deploy.errorAutoscaling'));
+        return;
+      }
     }
-    // Feature #16 FR1.3: validate the autoscaling section inline.
-    const asErrs = validateAutoscaling(autoscaling, t);
-    setAutoscalingErrors(asErrs);
-    if (Object.keys(asErrs).length > 0) {
-      setError(t('deploy.errorAutoscaling'));
-      return;
-    }
+    // Shared GPU: the engine parameters that act on a shard width do not
+    // apply to a single slice, so they are dropped rather than sent and
+    // silently ignored by the controller.
+    const sharedEngineArgs = Object.fromEntries(
+      Object.entries(engineArgs).filter(
+        ([name, v]) =>
+          v !== undefined && v !== '' && !(sharedGpu && PARALLELISM_ARG_NAMES.includes(name)),
+      ),
+    );
+    const roleEngineArgs = roleArgPayload(roleArgs).map((entry) => ({
+      ...entry,
+      engineArgs: sharedGpu
+        ? Object.fromEntries(
+            Object.entries(entry.engineArgs).filter(
+              ([name]) => !PARALLELISM_ARG_NAMES.includes(name),
+            ),
+          )
+        : entry.engineArgs,
+    }));
     setSubmitting(true);
     setError('');
     try {
       const res = await api.post<CreateResponse>('/api/v1/admin/inference-services', orgId, {
         name: name.trim(),
         modelId: selectedModelId,
-        modelVersion: version,
         imageId,
         accelerator,
         acceleratorType: acceleratorType.trim(),
         replicas: String(r),
-        autoscaling,
-        engineArgs: Object.fromEntries(
-          Object.entries(engineArgs).filter(([, v]) => v !== undefined && v !== ''),
-        ),
+        autoscaling: sharedGpu ? { ...autoscaling, enabled: false } : autoscaling,
+        engineArgs: sharedEngineArgs,
         extraArgs: extraArgs.map((a) => a.trim()).filter(Boolean),
         env: rowsToEnv(envRows),
-        topology,
-        tensorParallelSize: String(tp),
-        pipelineParallelSize: String(pp),
-        roleEngineArgs: roleArgPayload(roleArgs),
+        topology: sharedGpu ? 'single' : topology,
+        tensorParallelSize: String(effectiveTP),
+        pipelineParallelSize: String(effectivePP),
+        roleEngineArgs,
         prefillReplicas: String(parseInt(prefillReplicas, 10) || 1),
         decodeReplicas: String(parseInt(decodeReplicas, 10) || 1),
         scheduling: {
           gpuPerPod: perPod,
           cpuCores: Number(cpuCores) || 0,
           memoryMib: Math.round((Number(memoryGiB) || 0) * 1024),
-          priority,
+          priority: sharedGpu ? 'normal' : priority,
         },
-        rdma: {
-          enabled: rdmaEnabled,
-          devices: parseInt(rdmaDevices, 10) || 1,
-          deviceClass: rdmaDeviceClass.trim(),
-        },
+        rdma: sharedGpu
+          ? { enabled: false, devices: 1, deviceClass: '' }
+          : {
+              enabled: rdmaEnabled,
+              devices: parseInt(rdmaDevices, 10) || 1,
+              deviceClass: rdmaDeviceClass.trim(),
+            },
         ...(sharedGpu ? { poolId, sliceTemplateId } : {}),
       });
       onDeployed(res.serviceId);
@@ -510,10 +552,6 @@ export default function DeployForm({
       setSubmitting(false);
     }
   };
-
-  // The parallelism as the form currently shows it, for the summary line.
-  const tp = parseInt(tensorParallel, 10) || 1;
-  const pp = parseInt(pipelineParallel, 10) || 1;
 
   // The parameter tabs: "shared" plus one per role of the current layout. A
   // role that no longer exists (a PD service switched back to single) drops
@@ -547,7 +585,6 @@ export default function DeployForm({
   // check is deployable.
   const missingRequired = [
     !selectedModelId && t('deploy.modelAny'),
-    !version.trim() && t('deploy.version'),
     !imageId && t('deploy.image'),
     !name.trim() && t('deploy.serviceName'),
   ].filter((entry): entry is string => Boolean(entry));
@@ -577,11 +614,7 @@ export default function DeployForm({
             id="deploy-model"
             data-testid="deploy-model-select"
             value={selectedModelId}
-            onChange={(e) => {
-              setSelectedModelId(e.target.value);
-              const next = authorizedModels.find((m) => m.modelId === e.target.value);
-              setVersion(next?.latestVersion || version);
-            }}
+            onChange={(e) => setSelectedModelId(e.target.value)}
           >
             {authorizedModels.length === 0 && (
               <option value={modelId}>{modelName || modelId || '—'}</option>
@@ -592,15 +625,6 @@ export default function DeployForm({
               </option>
             ))}
           </select>
-        </div>
-        <div className="form-field">
-          <FieldLabel htmlFor="deploy-version" text={t('deploy.version')} requirement="required" />
-          <input
-            id="deploy-version"
-            data-testid="deploy-version-input"
-            value={version}
-            onChange={(e) => setVersion(e.target.value)}
-          />
         </div>
         <div className="form-field">
           <FieldLabel
@@ -682,6 +706,101 @@ export default function DeployForm({
 
       <FormSection
         step={2}
+        title={t('deploy.sectionSharedGpu')}
+        hint={t('deploy.sectionSharedGpuHint')}
+        requirement="optional"
+        testId="deploy-section-shared-gpu"
+      >
+      <div className="form-grid">
+        <div className="form-field full">
+          <FieldLabel
+            htmlFor="deploy-shared-gpu"
+            text={t('deploy.sharedGpuSlice')}
+            requirement="optional"
+          />
+          <input
+            id="deploy-shared-gpu"
+            data-testid="deploy-shared-gpu-toggle"
+            type="checkbox"
+            checked={sharedGpu}
+            disabled={pools.length === 0}
+            onChange={(e) => {
+              const enabled = e.target.checked;
+              setSharedGpu(enabled);
+              if (!enabled) return;
+              // A slice is one device in one pod on one node: fixing the
+              // shape here keeps the later sections consistent instead of
+              // letting the operator edit values that would be ignored.
+              setReplicas('1');
+              setTopology('single');
+              setGpuPerPod('1');
+              setRdmaEnabled(false);
+              setPriority('normal');
+              setAutoscaling((prev) => ({ ...prev, enabled: false }));
+              setAutoscalingErrors({});
+            }}
+          />
+          <div className="field-hint">{t('deploy.sharedGpuToggleHint')}</div>
+          {pools.length === 0 && (
+            <div className="muted" data-testid="deploy-pool-empty">
+              {t('deploy.noPools')}
+            </div>
+          )}
+        </div>
+        {sharedGpu && (
+          <>
+            <div className="guide-note" data-testid="deploy-shared-gpu-constraints">
+              <strong>{t('deploy.sharedGpuConstraintsTitle')}</strong>
+              <span>{t('deploy.sharedGpuConstraintsBody')}</span>
+            </div>
+            <div className="form-field">
+              <FieldLabel htmlFor="deploy-pool" text={t('deploy.vgpuPool')} requirement="required" />
+              <select
+                id="deploy-pool"
+                data-testid="deploy-pool-select"
+                value={poolId}
+                onChange={(e) => setPoolId(e.target.value)}
+              >
+                <option value="">{t('deploy.selectPool')}</option>
+                {pools.map((p) => (
+                  <option key={p.poolId} value={p.poolId}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="form-field">
+              <FieldLabel
+                htmlFor="deploy-slice-template"
+                text={t('deploy.sliceTemplate')}
+                requirement="required"
+              />
+              <select
+                id="deploy-slice-template"
+                data-testid="deploy-slice-template-select"
+                value={sliceTemplateId}
+                onChange={(e) => setSliceTemplateId(e.target.value)}
+              >
+                {(selectedPool?.templates || []).map((tpl) => (
+                  <option key={tpl.name} value={tpl.name}>
+                    {tpl.name} — {tpl.memoryGib} GiB / {tpl.computePct}% {t('deploy.compute')}
+                  </option>
+                ))}
+              </select>
+              {sliceError && <div className="field-error">{sliceError}</div>}
+            </div>
+            <div className="form-field full">
+              <div className="muted" data-testid="deploy-shared-gpu-note">
+                {t('deploy.sharedGpuNote')}
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+      </FormSection>
+
+      <FormSection
+        step={3}
         title={t('deploy.sectionScale')}
         hint={t('deploy.sectionScaleHint')}
         requirement="defaulted"
@@ -700,9 +819,15 @@ export default function DeployForm({
               type="number"
               min={1}
               max={100}
-              value={replicas}
+              disabled={sharedGpu}
+              value={sharedGpu ? '1' : replicas}
               onChange={(e) => setReplicas(e.target.value)}
             />
+            {sharedGpu && (
+              <div className="field-hint" data-testid="deploy-replicas-shared-hint">
+                {t('deploy.replicasSharedHint')}
+              </div>
+            )}
           </div>
         <div className="form-field">
           <FieldLabel
@@ -713,50 +838,17 @@ export default function DeployForm({
           <select
             id="deploy-topology"
             data-testid="deploy-topology-select"
-            value={topology}
+            value={sharedGpu ? 'single' : topology}
+            disabled={sharedGpu}
             onChange={(e) => setTopology(e.target.value as ServingTopology)}
           >
             <option value="single">{t('deploy.topologySingle')}</option>
             <option value="multinode">{t('deploy.topologyMultiNode')}</option>
             <option value="pd">{t('deploy.topologyPd')}</option>
           </select>
-          <div className="field-hint">{t('deploy.topologyHint')}</div>
-        </div>
-        <div className="form-field">
-          <FieldLabel
-            htmlFor="deploy-tp"
-            text={t('deploy.tensorParallel')}
-            requirement="defaulted"
-            flag={t('form.reqDefaultValue', { value: '1' })}
-          />
-          <input
-            id="deploy-tp"
-            data-testid="deploy-tp-input"
-            type="number"
-            min={1}
-            max={100}
-            value={tensorParallel}
-            onChange={(e) => setTensorParallel(e.target.value)}
-          />
-          <div className="field-hint">{t('engine.tensorParallelHint')}</div>
-        </div>
-        <div className="form-field">
-          <FieldLabel
-            htmlFor="deploy-pp"
-            text={t('deploy.pipelineParallel')}
-            requirement="defaulted"
-            flag={t('form.reqDefaultValue', { value: '1' })}
-          />
-          <input
-            id="deploy-pp"
-            data-testid="deploy-pp-input"
-            type="number"
-            min={1}
-            max={100}
-            value={pipelineParallel}
-            onChange={(e) => setPipelineParallel(e.target.value)}
-          />
-          <div className="field-hint">{t('engine.pipelineParallelHint')}</div>
+          <div className="field-hint">
+            {sharedGpu ? t('deploy.topologySharedHint') : t('deploy.topologyHint')}
+          </div>
         </div>
         {topology === 'pd' && (
           <>
@@ -804,10 +896,10 @@ export default function DeployForm({
           <div className="muted" data-testid="deploy-topology-summary">
             {topologySummary(
               t,
-              topology,
-              parseInt(replicas, 10) || 1,
-              tp,
-              pp,
+              sharedGpu ? 'single' : topology,
+              sharedGpu ? 1 : parseInt(replicas, 10) || 1,
+              effectiveTP,
+              effectivePP,
               parseInt(prefillReplicas, 10) || 1,
               parseInt(decodeReplicas, 10) || 1,
             )}
@@ -817,7 +909,7 @@ export default function DeployForm({
       </FormSection>
 
       <FormSection
-        step={3}
+        step={4}
         title={t('deploy.sectionPod')}
         hint={t('deploy.sectionPodHint')}
         requirement="defaulted"
@@ -841,12 +933,18 @@ export default function DeployForm({
             type="number"
             min={1}
             max={MAX_GPUS_PER_POD}
-            value={topology === 'single' ? String(tp * pp) : gpuPerPod}
-            disabled={topology === 'single'}
+            value={sharedGpu ? '1' : topology === 'single' ? String(worldSize) : gpuPerPod}
+            disabled={podCardsLocked}
             onChange={(e) => setGpuPerPod(e.target.value)}
           />
           <div className="field-hint">
-            {topology === 'single' ? t('deploy.gpuPerPodSingleHint') : t('deploy.gpuPerPodHint')}
+            {sharedGpu
+              ? t('deploy.gpuPerPodSharedHint')
+              : topology === 'single'
+                ? engineWorld > 0
+                  ? t('deploy.gpuPerPodEngineHint', { world: String(engineWorld) })
+                  : t('deploy.gpuPerPodSingleHint')
+                : t('deploy.gpuPerPodHint')}
           </div>
         </div>
         <div className="form-field">
@@ -895,14 +993,17 @@ export default function DeployForm({
           <select
             id="deploy-priority"
             data-testid="deploy-priority-select"
-            value={priority}
+            value={sharedGpu ? 'normal' : priority}
+            disabled={sharedGpu}
             onChange={(e) => setPriority(e.target.value)}
           >
             <option value="high">{t('deploy.priorityHigh')}</option>
             <option value="normal">{t('deploy.priorityNormal')}</option>
             <option value="low">{t('deploy.priorityLow')}</option>
           </select>
-          <div className="field-hint">{t('deploy.priorityHint')}</div>
+          <div className="field-hint">
+            {sharedGpu ? t('deploy.prioritySharedHint') : t('deploy.priorityHint')}
+          </div>
         </div>
         <div className="form-field">
           <FieldLabel htmlFor="deploy-rdma" text={t('deploy.rdma')} requirement="optional" />
@@ -910,10 +1011,13 @@ export default function DeployForm({
             id="deploy-rdma"
             data-testid="deploy-rdma-toggle"
             type="checkbox"
-            checked={rdmaEnabled}
+            checked={sharedGpu ? false : rdmaEnabled}
+            disabled={sharedGpu}
             onChange={(e) => setRdmaEnabled(e.target.checked)}
           />
-          <div className="field-hint">{t('deploy.rdmaHint')}</div>
+          <div className="field-hint">
+            {sharedGpu ? t('deploy.rdmaSharedHint') : t('deploy.rdmaHint')}
+          </div>
         </div>
         {rdmaEnabled && (
           <>
@@ -957,7 +1061,7 @@ export default function DeployForm({
       </FormSection>
 
       <FormSection
-        step={4}
+        step={5}
         title={t('deploy.sectionEngine')}
         hint={t('deploy.sectionEngineHint', { engine: engine || '—' })}
         requirement="optional"
@@ -1048,7 +1152,7 @@ export default function DeployForm({
       {activeTab === 'shared' ? (
         <EngineArgsSection
           engine={engine}
-          params={params}
+          params={visibleParams}
           values={engineArgs}
           extraArgs={extraArgs}
           title={t('deploy.engineParamsShared', { engine })}
@@ -1060,7 +1164,7 @@ export default function DeployForm({
       ) : (
         <EngineArgsSection
           engine={engine}
-          params={params}
+          params={visibleParams}
           values={roleArgs[activeTab]?.args ?? {}}
           extraArgs={roleArgs[activeTab]?.extra ?? []}
           title={t('deploy.engineParamsRole', {
@@ -1105,82 +1209,6 @@ export default function DeployForm({
       </FormSection>
 
       <FormSection
-        step={5}
-        title={t('deploy.sectionSharedGpu')}
-        hint={t('deploy.sectionSharedGpuHint')}
-        requirement="optional"
-        testId="deploy-section-shared-gpu"
-      >
-      <div className="form-grid">
-        <div className="form-field">
-          <FieldLabel
-            htmlFor="deploy-shared-gpu"
-            text={t('deploy.sharedGpuSlice')}
-            requirement="optional"
-          />
-          <input
-            id="deploy-shared-gpu"
-            data-testid="deploy-shared-gpu-toggle"
-            type="checkbox"
-            checked={sharedGpu}
-            disabled={pools.length === 0}
-            onChange={(e) => setSharedGpu(e.target.checked)}
-          />
-          {pools.length === 0 && (
-            <div className="muted" data-testid="deploy-pool-empty">
-              {t('deploy.noPools')}
-            </div>
-          )}
-        </div>
-        {sharedGpu && (
-          <>
-            <div className="form-field">
-              <FieldLabel htmlFor="deploy-pool" text={t('deploy.vgpuPool')} requirement="required" />
-              <select
-                id="deploy-pool"
-                data-testid="deploy-pool-select"
-                value={poolId}
-                onChange={(e) => setPoolId(e.target.value)}
-              >
-                <option value="">{t('deploy.selectPool')}</option>
-                {pools.map((p) => (
-                  <option key={p.poolId} value={p.poolId}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="form-field">
-              <FieldLabel
-                htmlFor="deploy-slice-template"
-                text={t('deploy.sliceTemplate')}
-                requirement="required"
-              />
-              <select
-                id="deploy-slice-template"
-                data-testid="deploy-slice-template-select"
-                value={sliceTemplateId}
-                onChange={(e) => setSliceTemplateId(e.target.value)}
-              >
-                {(selectedPool?.templates || []).map((tpl) => (
-                  <option key={tpl.name} value={tpl.name}>
-                    {tpl.name} — {tpl.memoryGib} GiB / {tpl.computePct}% {t('deploy.compute')}
-                  </option>
-                ))}
-              </select>
-              {sliceError && <div className="field-error">{sliceError}</div>}
-            </div>
-            <div className="form-field full">
-              <div className="muted" data-testid="deploy-shared-gpu-note">
-                {t('deploy.sharedGpuNote')}
-              </div>
-            </div>
-          </>
-        )}
-      </div>
-      </FormSection>
-
-      <FormSection
         step={6}
         title={t('deploy.sectionAutoscaling')}
         hint={t('deploy.sectionAutoscalingHint')}
@@ -1198,9 +1226,15 @@ export default function DeployForm({
             id="deploy-as-enabled"
             data-testid="deploy-as-enabled"
             type="checkbox"
-            checked={autoscaling.enabled}
+            checked={sharedGpu ? false : autoscaling.enabled}
+            disabled={sharedGpu}
             onChange={(e) => setAS({ enabled: e.target.checked })}
           />
+          {sharedGpu && (
+            <div className="field-hint" data-testid="deploy-as-shared-hint">
+              {t('deploy.autoscalingSharedHint')}
+            </div>
+          )}
         </div>
         <div className="form-field">
           <FieldLabel
