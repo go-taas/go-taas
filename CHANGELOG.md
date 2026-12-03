@@ -1,3 +1,16 @@
+# [1.136.0](https://github.com/go-taas/go-taas/compare/v1.135.0...v1.136.0) (2026-12-03)
+
+
+### Bug Fixes
+
+* **infer:** refuse to autoscale a shared-GPU service ([fd52569](https://github.com/go-taas/go-taas/commit/fd52569a1f86dd477f24b8123f040184273646bf))
+
+
+### Features
+
+* **infer:** resolve the model version on deploy and fix the shared-GPU shape ([fed7b8f](https://github.com/go-taas/go-taas/commit/fed7b8fa6926ce587509e26d0ece59eaa029cf42))
+* **web:** simplify the deploy form ([4183deb](https://github.com/go-taas/go-taas/commit/4183deb6bc332e849db2604d93af17685b62bd20))
+
 # [1.135.0](https://github.com/go-taas/go-taas/compare/v1.134.0...v1.135.0) (2026-12-03)
 
 
