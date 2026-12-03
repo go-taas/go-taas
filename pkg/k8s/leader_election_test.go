@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes/fake"
@@ -280,4 +281,88 @@ func TestLeaseNamespaceDefaultsToPodNamespace(t *testing.T) {
 	require.NoError(t, cfg.ApplyDefaults())
 	assert.Equal(t, "taas-system", cfg.Namespace)
 	assert.Equal(t, "pod-a", cfg.Identity)
+}
+
+// TestLeaderElectionGracefulReleasePreservesTakeoverCounter proves a graceful
+// handover does not reset the lease's takeover counter. The counter is what an
+// operator reads to spot a flapping leader; rewriting the record on release
+// must carry it forward (client-go's own release does), otherwise every
+// handover would look like the first takeover.
+func TestLeaderElectionGracefulReleasePreservesTakeoverCounter(t *testing.T) {
+	client := newVersionedClient()
+	recorder := newWorkRecorder()
+
+	// replica A becomes the leader (counter starts at 0).
+	leaderCtx, stopLeader := context.WithCancel(context.Background())
+	leaderErr := make(chan error, 1)
+	go func() {
+		leaderErr <- RunLeaderElected(leaderCtx, client, fastElection("pod-a"), func(ctx context.Context) error {
+			recorder.start("pod-a")
+			<-ctx.Done()
+			return nil
+		})
+	}()
+	select {
+	case <-recorder.started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the first replica never became the leader")
+	}
+
+	// replica B waits, then takes over when A is released: that takeover
+	// increments the counter to 1.
+	followerCtx, stopFollower := context.WithCancel(context.Background())
+	defer stopFollower()
+	go func() {
+		_ = RunLeaderElected(followerCtx, client, fastElection("pod-b"), func(ctx context.Context) error {
+			recorder.start("pod-b")
+			<-ctx.Done()
+			return nil
+		})
+	}()
+	stopLeader()
+	select {
+	case err := <-leaderErr:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the leader did not stop on context cancellation")
+	}
+	select {
+	case <-recorder.started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the follower never took over")
+	}
+
+	transitionsAfterTakeover := readTransitions(t, client)
+	require.Equal(t, int32(1), transitionsAfterTakeover,
+		"the second holder should have incremented the takeover counter")
+
+	// B's graceful release must keep the counter, not reset it.
+	stopFollower()
+	require.Eventually(t, func() bool {
+		return readHolder(t, client) == ""
+	}, 10*time.Second, 50*time.Millisecond, "the lease should be released")
+	assert.Equal(t, transitionsAfterTakeover, readTransitions(t, client),
+		"a graceful release must preserve the takeover counter")
+}
+
+// readTransitions reads the lease's current takeover counter.
+func readTransitions(t *testing.T, client *versionedClient) int32 {
+	t.Helper()
+	lease, err := client.CoordinationV1().Leases("taas").Get(context.Background(), "taas-controller", metav1.GetOptions{})
+	require.NoError(t, err)
+	if lease.Spec.LeaseTransitions == nil {
+		return 0
+	}
+	return *lease.Spec.LeaseTransitions
+}
+
+// readHolder reads the lease's current holder identity.
+func readHolder(t *testing.T, client *versionedClient) string {
+	t.Helper()
+	lease, err := client.CoordinationV1().Leases("taas").Get(context.Background(), "taas-controller", metav1.GetOptions{})
+	require.NoError(t, err)
+	if lease.Spec.HolderIdentity == nil {
+		return ""
+	}
+	return *lease.Spec.HolderIdentity
 }

@@ -177,6 +177,13 @@ func releaseLease(client kubernetes.Interface, cfg LeaderElectionConfig) {
 	}
 	now := metav1.NewTime(time.Now())
 	_ = lock.Update(ctx, resourcelock.LeaderElectionRecord{
+		// Carry the takeover counter forward: releasing is not a takeover, so
+		// the next acquisition must increment from where it was. Writing the
+		// zero value here (the record's default) would make every graceful
+		// handover look like the first one, and the counter would be useless
+		// for spotting a flapping leader. client-go's own release preserves
+		// it for the same reason.
+		LeaderTransitions:    record.LeaderTransitions,
 		HolderIdentity:       "",
 		LeaseDurationSeconds: 1,
 		AcquireTime:          now,

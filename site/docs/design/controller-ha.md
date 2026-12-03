@@ -68,7 +68,28 @@ On acquisition the elector runs the controller on a context that ends with leade
 | Leader cannot reach the API server | renewals fail | the leader stops working at `renewDeadline` (default 10s) and exits — the work context is cancelled the moment renewals give up, so it cannot overlap with the standby that acquires at `leaseDuration` (15s); it cannot re-acquire while the API server is unreachable |
 | Lease stolen / conflict (should not happen with the margins) | the renew update is rejected | the old leader stops at `renewDeadline` and exits non-zero |
 
-### 3.4 What a follower does not do
+### 3.4 The takeover counter (`leaseTransitions`)
+
+`kubectl get lease` shows a `spec.leaseTransitions` counter. It is client-go's
+**takeover counter**, not a heartbeat:
+
+- a normal renewal rewrites `renewTime` and leaves the counter alone;
+- a replica that acquires a lease whose last state belonged to someone else
+  increments it (that is the handover the operator wants to count);
+- a **graceful release rewrites the record** (holder cleared, so a standby can
+  take over at once) and must carry the counter forward. Releasing is not a
+  takeover, so writing the record's zero value would make every rolling
+  restart look like the first takeover. This implementation preserves it the
+  way client-go's own release does;
+- it therefore stays monotonic across graceful handovers and is a usable
+  runtime signal (alert on a rising rate to catch a flapping leader).
+
+It is still not an audit ledger: it counts takeovers rather than releases,
+deleting the Lease (a reinstall, a namespace recreation) resets it, and it
+records nothing about who released or why. The audit log is the ledger; the
+counter answers "is the leader stable right now?".
+
+### 3.5 What a follower does not do
 
 No subscription (no queue consumer, so the queue keeps messages for the leader), no reconcile loop, no collector, no resource sampling. Its only work is one lease read every `retryPeriod`, which is why two replicas cost a few requests per second rather than a second reconcile load.
 
@@ -98,7 +119,7 @@ Helm adds: `replicaCount: 2`, a PodDisruptionBudget (`minAvailable: 1`, only whe
 | Lease API unavailable (API server down) | the leader cannot renew | it stops reconciling at `renewDeadline`; no writes are issued against a stale lease |
 | Both replicas on one node | node loss takes both | the topology spread keeps them apart when the cluster has room; a single-node cluster accepts the shared fate |
 | Long reconcile outlives leadership | in-flight reconcile cancelled | the handler returns an error, the message is nacked and redelivered to the new leader |
-| Repeated failovers | leader flapping | the lease's `leaderTransitions` counter and the controller log lines (`started leading`, `leadership lost`) make it visible; the PVC/queue are unaffected |
+| Repeated failovers | leader flapping | the lease's `leaderTransitions` counter (preserved across graceful releases, see §3.4) and the controller log lines (`started leading`, `leadership lost`) make it visible; the PVC/queue are unaffected |
 
 ---
 

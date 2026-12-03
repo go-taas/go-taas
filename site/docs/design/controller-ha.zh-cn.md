@@ -68,7 +68,18 @@
 | leader 无法访问 API server | 续约失败 | leader 在 `renewDeadline`（默认 10s）停止工作并退出 —— 续约放弃即取消工作 context，因此不会与在 `leaseDuration`（15s）取得 lease 的热备重叠；API server 不可达期间它无法重新取得 |
 | lease 被抢 / 冲突（在余量下不应发生） | 续约更新被拒绝 | 旧 leader 在 `renewDeadline` 停止并以非零码退出 |
 
-### 3.4 热备不做什么
+### 3.4 交接计数器（`leaseTransitions`）
+
+`kubectl get lease` 中的 `spec.leaseTransitions` 是 client-go 维护的**接手计数器**，不是心跳：
+
+- 正常续约只重写 `renewTime`，计数器不变；
+- 某个副本接手一个"上一次状态属于别人"的 lease 时递增 —— 这正是运维想统计的交接次数；
+- **优雅释放会重写记录**（清空持有者，使热备立即接手），此时必须把计数器一起带过去。释放不是一次接手，写回零值会让每次滚动重启都像"第一次接手"。本实现按 client-go 自身 release 的做法保留该值；
+- 因此它在优雅交接之间保持单调，可作为运行期信号（对增长速率告警以发现 leader 抖动）。
+
+但它仍不是审计账本：它统计的是接手次数而非释放次数；删除 Lease（重装、重建命名空间）会将其清零；也不记录是谁、为什么释放。审计账本是审计日志，计数器只回答"当前 leader 是否稳定"。
+
+### 3.5 热备不做什么
 
 不订阅（没有队列消费者，队列把消息留给 leader）、不运行 reconcile 循环、不运行采集器、不采样资源。它唯一的工作是每隔 `retryPeriod` 读一次 lease，因此两个副本每秒只多几次请求，而不是多一份 reconcile 负载。
 
@@ -98,7 +109,7 @@ Helm 额外提供：`replicaCount: 2`、PodDisruptionBudget（`minAvailable: 1`�
 | Lease API 不可用（API server 故障） | leader 无法续约 | 在 `renewDeadline` 停止 reconcile；不会针对过期 lease 发起写入 |
 | 两个副本在同一节点 | 节点故障同时影响两者 | 集群有空间时拓扑打散会分开它们；单节点集群接受共同命运 |
 | reconcile 时长超过主备任期 | 进行中的 reconcile 被取消 | 处理函数返回错误，消息被 nack 并重投给新 leader |
-| 反复切换 | leader 抖动 | lease 的 `leaderTransitions` 计数与控制器日志（`started leading`、`leadership lost`）使其可见；PVC/队列不受影响 |
+| 反复切换 | leader 抖动 | lease 的 `leaderTransitions` 计数（优雅释放时保留，见 §3.4）与控制器日志（`started leading`、`leadership lost`）使其可见；PVC/队列不受影响 |
 
 ---
 
