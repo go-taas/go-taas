@@ -43,7 +43,7 @@ function seedInventory(browser) {
     `-v "${repoRoot}":/app`,
     '-w /app/test/e2e/seed/accelerator',
     'golang:1.26-alpine',
-    'sh -c "go run seed_accelerator.go"'
+    'sh -c "go run seed_accelerator.go -vgpu"'
   ].join(' ');
   try {
     execSync(cmd, {stdio: 'pipe', timeout: 120000});
@@ -223,6 +223,64 @@ module.exports = {
       '[data-testid="accelerator-node-node-nvidia-a800-01"]',
       'AC6: non-matching node filtered out'
     );
+  },
+
+  'AC13: vGPU slicing nodes are separated from whole-card capacity': function (browser) {
+    seedInventory(browser);
+    browser.execute(`localStorage.setItem('go-taas.org-id', '${browser.globals.orgA}')`);
+    browser.url(browser.globals.baseUrl + '/admin/accelerators');
+    browser.waitForElementPresent('[data-testid="accelerators-page"]', 15000, 'AC13: page renders');
+    // Whole-card and vGPU capacity never mix in one strip.
+    browser.waitForElementPresent('[data-testid="accelerators-summary-strip"]', 15000, 'AC13: whole-card strip');
+    browser.waitForElementPresent('[data-testid="accelerators-vgpu-strip"]', 15000, 'AC13: vGPU strip');
+    browser.waitForElementPresent('[data-testid="accelerators-vgpu-note"]', 10000, 'AC13: vGPU note');
+    browser.waitForElementPresent(
+      '[data-testid="accelerator-vgpu-card-nvidia-NVIDIA-GeForce-RTX-4090"]',
+      15000,
+      'AC13: 4090 vGPU card'
+    );
+    browser.assert.not.elementPresent(
+      '[data-testid="accelerator-card-nvidia-NVIDIA-GeForce-RTX-4090"]',
+      'AC13: the 4090 card type is not in the whole-card strip'
+    );
+    // The node table states the node's mode and capacity unit.
+    browser.waitForElementPresent(
+      '[data-testid="accelerator-node-mode-node-nvidia-4090-vgpu-01"]',
+      15000,
+      'AC13: 4090 mode cell'
+    );
+    browser.assert.containsText(
+      '[data-testid="accelerator-node-mode-node-nvidia-4090-vgpu-01"]',
+      'vGPU',
+      'AC13: 4090 node is vGPU slicing'
+    );
+    browser.assert.containsText(
+      '[data-testid="accelerator-node-capacity-node-nvidia-4090-vgpu-01"]',
+      '2 / 20',
+      'AC13: capacity is measured in slices'
+    );
+    browser.assert.containsText(
+      '[data-testid="accelerator-node-capacity-node-nvidia-a800-01"]',
+      'cards',
+      'AC13: whole-card capacity stays in cards'
+    );
+  },
+
+  'AC15: vGPU node detail shows per-card memory, slots and slicing mode': function (browser) {
+    seedInventory(browser);
+    browser.execute(`localStorage.setItem('go-taas.org-id', '${browser.globals.orgA}')`);
+    browser.url(browser.globals.baseUrl + '/admin/accelerators/node-nvidia-4090-vgpu-01');
+    browser.waitForElementPresent('[data-testid="accelerator-node-detail"]', 15000, 'AC15: detail page renders');
+    browser.waitForElementPresent('[data-testid="accelerator-node-vgpu-banner"]', 10000, 'AC15: vGPU banner');
+    browser.waitForElementPresent('[data-testid="accelerator-node-mode"]', 10000, 'AC15: mode');
+    browser.assert.containsText(
+      '[data-testid="accelerator-node-vgpu-usage"]',
+      '2 / 20',
+      'AC15: node slot usage'
+    );
+    browser.waitForElementPresent('[data-testid="accelerator-node-gpu-0"]', 10000, 'AC15: first card row');
+    browser.assert.containsText('[data-testid="accelerator-node-gpu-0"]', '24564 MiB', 'AC15: per-card memory');
+    browser.assert.containsText('[data-testid="accelerator-node-gpu-0"]', 'hami-core', 'AC15: slicing mode');
   },
 
   'AC10: node detail shows per-GPU breakdown and health signals': function (browser) {

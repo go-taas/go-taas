@@ -151,7 +151,7 @@ Pitfalls to avoid: exposing raw `kubectl`/`nvidia-smi` output as the product sur
 **Layout**: a detail page under `AdminShell` with a back link to the list. A header with the node name and the composite health badge. Below, stacked cards:
 
 1. **Overview** — vendor, readiness, device-plugin status, driver version, last updated.
-2. **GPU breakdown** — a table of per-GPU rows: index, model, allocated/free, health note.
+2. **GPU breakdown** — a table of per-card rows: index, model, memory (MiB), slice capacity, slicing mode, card health, allocated/free. On a vGPU-slicing node a banner above the panels states the physical card count and that capacity is measured in slices, and the overview adds the node's slice usage.
 3. **Resources** — allocatable vs allocated extended resources per card type, with utilization bars.
 4. **Labels & taints** — accelerator-relevant node labels and taints (read-only).
 5. **Warmup context** — warmup tasks that targeted this node and their per-node outcome (feature #3).

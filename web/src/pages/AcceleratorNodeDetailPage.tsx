@@ -15,6 +15,10 @@ interface AcceleratorGPU {
   allocated: boolean;
   free: boolean;
   note: string;
+  memoryMib?: string;
+  slotsTotal?: string;
+  mode?: string;
+  healthy?: boolean;
 }
 
 interface AcceleratorResource {
@@ -42,6 +46,10 @@ interface AcceleratorNode {
     readiness: string;
     health: string;
     lastUpdatedAt: string;
+    vgpuSlicing?: boolean;
+    physicalCards?: string;
+    vgpuSlotsTotal?: string;
+    vgpuSlotsAllocated?: string;
   };
   gpus: AcceleratorGPU[];
   labels: Record<string, string>;
@@ -155,6 +163,13 @@ export default function AcceleratorNodeDetailPage() {
         </div>
       </div>
 
+      {s.vgpuSlicing && (
+        <div className="info-banner" data-testid="accelerator-node-vgpu-banner">
+          <span className="info-banner-dot" aria-hidden="true" />
+          {t('accnode.vgpuBanner', { cards: s.physicalCards || '0' })}
+        </div>
+      )}
+
       <div className="panel" style={{ marginBottom: 16 }}>
         <h3>{t('accnode.overview')}</h3>
         <div className="detail-grid">
@@ -175,11 +190,28 @@ export default function AcceleratorNodeDetailPage() {
             <div className="value mono">{s.driverVersion || '—'}</div>
           </div>
           <div className="detail-item">
+            <div className="label">{t('accnode.mode')}</div>
+            <div className="value" data-testid="accelerator-node-mode">
+              <span className={s.vgpuSlicing ? 'badge autoscaled' : 'badge'}>
+                {s.vgpuSlicing ? t('accnode.modeVGPU') : t('accnode.modeWholeCard')}
+              </span>
+            </div>
+          </div>
+          <div className="detail-item">
             <div className="label">{t('accnode.gpus')}</div>
             <div className="value">
               {gpuAllocatedTotal(s.gpusAllocated, s.gpusFree)}
             </div>
           </div>
+          {s.vgpuSlicing && (
+            <div className="detail-item" data-testid="accelerator-node-vgpu-usage">
+              <div className="label">{t('accnode.vgpuUsage')}</div>
+              <div className="value">
+                {parseInt(s.vgpuSlotsAllocated || '0', 10) || 0} /{' '}
+                {parseInt(s.vgpuSlotsTotal || '0', 10) || 0}
+              </div>
+            </div>
+          )}
           <div className="detail-item">
             <div className="label">{t('accnode.lastUpdated')}</div>
             <div className="value">{formatTime(s.lastUpdatedAt)}</div>
@@ -197,19 +229,33 @@ export default function AcceleratorNodeDetailPage() {
               <tr>
                 <th>{t('accnode.colIndex')}</th>
                 <th>{t('accnode.colModel')}</th>
+                <th>{t('accnode.colMemory')}</th>
+                <th>{t('accnode.colSlots')}</th>
+                <th>{t('accnode.colSlicingMode')}</th>
+                <th>{t('accnode.colCardHealth')}</th>
                 <th>{t('accnode.colAllocated')}</th>
                 <th>{t('accnode.colFree')}</th>
-                <th>{t('accnode.colNote')}</th>
               </tr>
             </thead>
             <tbody>
               {node.gpus.map((g) => (
-                <tr key={g.index}>
+                <tr key={g.index} data-testid={`accelerator-node-gpu-${g.index}`}>
                   <td>{g.index}</td>
                   <td>{g.model}</td>
+                  <td>{g.memoryMib ? `${parseInt(g.memoryMib, 10)} MiB` : '—'}</td>
+                  <td>{g.slotsTotal ? parseInt(g.slotsTotal, 10) : '—'}</td>
+                  <td className="mono">{g.mode || '—'}</td>
+                  <td>
+                    {g.healthy === undefined ? (
+                      '—'
+                    ) : (
+                      <span className={g.healthy ? 'badge running' : 'badge failed'}>
+                        {g.healthy ? t('accnode.cardHealthy') : t('accnode.cardUnhealthy')}
+                      </span>
+                    )}
+                  </td>
                   <td>{g.allocated ? t('common.yes') : t('common.no')}</td>
                   <td>{g.free ? t('common.yes') : t('common.no')}</td>
-                  <td className="muted">{g.note || '—'}</td>
                 </tr>
               ))}
             </tbody>

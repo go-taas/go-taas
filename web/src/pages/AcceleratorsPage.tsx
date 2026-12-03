@@ -11,6 +11,8 @@ import { formatTime, type PageMeta } from '../api';
 import { ErrorBanner, Pagination, Toast, usePolling } from '../components';
 import { useI18n } from '../i18n';
 
+// vgpuSlicing marks a HAMi-sliced node: its capacity is measured in vGPU
+// slices and the physical cards come from HAMi's card register.
 interface AcceleratorNodeSummary {
   nodeId: string;
   name: string;
@@ -23,6 +25,10 @@ interface AcceleratorNodeSummary {
   readiness: string;
   health: string;
   lastUpdatedAt: string;
+  vgpuSlicing?: boolean;
+  physicalCards?: string;
+  vgpuSlotsTotal?: string;
+  vgpuSlotsAllocated?: string;
 }
 
 interface CardTypeSummary {
@@ -32,6 +38,11 @@ interface CardTypeSummary {
   allocated: string;
   free: string;
   nodeCount: string;
+  vgpuSlicing?: boolean;
+  physicalCards?: string;
+  slotsTotal?: string;
+  slotsAllocated?: string;
+  slotsFree?: string;
 }
 
 interface NodesResponse {
@@ -174,6 +185,21 @@ export default function AcceleratorsPage() {
     .filter(Boolean)
     .sort();
 
+  // Whole-card and vGPU-slicing capacity are different units, so they are
+  // rendered in separate strips and never summed together.
+  const wholeCardRows = cardTypes.filter((c) => !c.vgpuSlicing);
+  const vgpuRows = cardTypes.filter((c) => c.vgpuSlicing);
+
+  // nodeCapacity renders a node's schedulable capacity in its own unit.
+  const nodeCapacity = (n: AcceleratorNodeSummary): string => {
+    if (n.vgpuSlicing) {
+      const used = parseInt(n.vgpuSlotsAllocated || '0', 10) || 0;
+      const total = parseInt(n.vgpuSlotsTotal || '0', 10) || 0;
+      return `${used} / ${total} ${t('accelerators.slicesUnit')}`;
+    }
+    return `${gpuAllocatedTotal(n.gpusAllocated, n.gpusFree)} ${t('accelerators.cardsUnit')}`;
+  };
+
   return (
     <div data-testid="accelerators-page">
       <div className="page-header">
@@ -221,8 +247,9 @@ export default function AcceleratorsPage() {
         </div>
       )}
 
+      <h2>{t('accelerators.wholeCardTitle')}</h2>
       <div className="dashboard-cards" data-testid="accelerators-summary-strip">
-        {cardTypes.map((c) => {
+        {wholeCardRows.map((c) => {
           const free = parseInt(c.free || '0', 10);
           const totalGpus = parseInt(c.total || '0', 10);
           const allocated = totalGpus > free ? totalGpus - free : 0;
@@ -244,7 +271,7 @@ export default function AcceleratorsPage() {
               <div className="detail-item">
                 <div className="label">{t('accelerators.allocatedTotal')}</div>
                 <div className="value">
-                  {allocated} / {c.total}
+                  {allocated} / {totalGpus} {t('accelerators.cardsUnit')}
                 </div>
               </div>
               <div className="detail-item">
@@ -266,12 +293,76 @@ export default function AcceleratorsPage() {
             </div>
           );
         })}
-        {cardTypes.length === 0 && !loading && (
+        {wholeCardRows.length === 0 && !loading && (
           <div className="empty-state" data-testid="accelerators-summary-empty">
             {t('accelerators.emptyCards')}
           </div>
         )}
       </div>
+
+      {vgpuRows.length > 0 && (
+        <>
+          <h2>{t('accelerators.vgpuTitle')}</h2>
+          <div className="guide-note" data-testid="accelerators-vgpu-note">
+            <strong>{t('accelerators.vgpuTitle')}</strong>
+            <span>{t('accelerators.vgpuNote')}</span>
+          </div>
+          <div className="dashboard-cards" data-testid="accelerators-vgpu-strip">
+            {vgpuRows.map((c) => {
+              const slotsTotal = parseInt(c.slotsTotal || '0', 10) || 0;
+              const slotsAllocated = parseInt(c.slotsAllocated || '0', 10) || 0;
+              const pct = slotsTotal > 0 ? Math.round((slotsAllocated / slotsTotal) * 100) : 0;
+              const noFree = slotsTotal > 0 && slotsAllocated >= slotsTotal;
+              return (
+                <div
+                  key={`${c.vendor}-${c.cardType}-vgpu`}
+                  className={`dashboard-card${noFree ? ' muted' : ''}`}
+                  data-testid={`accelerator-vgpu-card-${c.vendor}-${c.cardType}`}
+                >
+                  <div className="detail-item">
+                    <span className={vendorBadgeClass(c.vendor)}>{tEnum('state', c.vendor)}</span>
+                    <span className="badge autoscaled" style={{ marginLeft: 8 }}>
+                      {t('accelerators.modeVGPU')}
+                    </span>
+                  </div>
+                  <div className="detail-item">
+                    <div className="label">{t('accelerators.cardType')}</div>
+                    <div className="value">{c.cardType}</div>
+                  </div>
+                  <div className="detail-item">
+                    <div className="label">{t('accelerators.nodes')}</div>
+                    <div className="value">{c.nodeCount}</div>
+                  </div>
+                  <div className="detail-item">
+                    <div className="label">{t('accelerators.physicalCards')}</div>
+                    <div className="value">
+                      {parseInt(c.physicalCards || '0', 10) || 0} {t('accelerators.cardsUnit')}
+                    </div>
+                  </div>
+                  <div className="detail-item">
+                    <div className="label">{t('accelerators.slicesAllocated')}</div>
+                    <div className="value">
+                      {slotsAllocated} / {slotsTotal}
+                    </div>
+                  </div>
+                  <div className="detail-item">
+                    <div className="label">{t('accelerators.utilization')}</div>
+                    <div className="value">{t('accelerators.percentUsed', { pct })}</div>
+                  </div>
+                  {noFree && (
+                    <div
+                      className="badge failed"
+                      data-testid={`accelerator-vgpu-card-no-free-${c.vendor}-${c.cardType}`}
+                    >
+                      {t('accelerators.noFreeCapacity')}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
 
       <div className="toolbar" style={{ marginBottom: 14 }} data-testid="accelerators-filters">
         <select
@@ -328,8 +419,9 @@ export default function AcceleratorsPage() {
               <tr>
                 <th>{t('accelerators.colNode')}</th>
                 <th>{t('accelerators.colVendor')}</th>
+                <th>{t('accelerators.colMode')}</th>
                 <th>{t('accelerators.colCardTypes')}</th>
-                <th>{t('accelerators.colGpus')}</th>
+                <th>{t('accelerators.colCapacity')}</th>
                 <th>{t('accelerators.colDriver')}</th>
                 <th>{t('accelerators.colDevicePlugin')}</th>
                 <th>{t('accelerators.colReadiness')}</th>
@@ -354,9 +446,26 @@ export default function AcceleratorsPage() {
                   <td>
                     <span className={vendorBadgeClass(n.vendor)}>{tEnum('state', n.vendor)}</span>
                   </td>
-                  <td>{(n.cardTypes || []).join(', ')}</td>
                   <td>
-                    {gpuAllocatedTotal(n.gpusAllocated, n.gpusFree)}
+                    <span
+                      className={n.vgpuSlicing ? 'badge autoscaled' : 'badge'}
+                      data-testid={`accelerator-node-mode-${n.nodeId}`}
+                    >
+                      {n.vgpuSlicing
+                        ? t('accelerators.modeVGPU')
+                        : t('accelerators.modeWholeCard')}
+                    </span>
+                  </td>
+                  <td>{(n.cardTypes || []).join(', ')}</td>
+                  <td data-testid={`accelerator-node-capacity-${n.nodeId}`}>
+                    {nodeCapacity(n)}
+                    {n.vgpuSlicing && (
+                      <span className="muted">
+                        {' '}
+                        · {parseInt(n.physicalCards || '0', 10) || 0}{' '}
+                        {t('accelerators.cardsUnit')}
+                      </span>
+                    )}
                   </td>
                   <td className="mono">{n.driverVersion || '—'}</td>
                   <td>

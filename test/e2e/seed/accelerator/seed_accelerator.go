@@ -48,27 +48,36 @@ import (
 
 // snapshotNode mirrors the accelerator service's snapshotNode wire format.
 type snapshotNode struct {
-	NodeID            string             `json:"node_id"`
-	Name              string             `json:"name"`
-	Vendor            string             `json:"vendor"`
-	CardTypes         []string           `json:"card_types"`
-	GPUsAllocated     int64              `json:"gpus_allocated"`
-	GPUsFree          int64              `json:"gpus_free"`
-	DriverVersion     string             `json:"driver_version"`
-	DevicePluginState string             `json:"device_plugin_state"`
-	Readiness         string             `json:"readiness"`
-	GPUs              []snapshotGPU      `json:"gpus"`
-	Labels            map[string]string  `json:"labels"`
-	Taints            []string           `json:"taints"`
-	Resources         []snapshotResource `json:"resources"`
+	NodeID             string             `json:"node_id"`
+	Name               string             `json:"name"`
+	Vendor             string             `json:"vendor"`
+	CardTypes          []string           `json:"card_types"`
+	GPUsAllocated      int64              `json:"gpus_allocated"`
+	GPUsFree           int64              `json:"gpus_free"`
+	DriverVersion      string             `json:"driver_version"`
+	DevicePluginState  string             `json:"device_plugin_state"`
+	Readiness          string             `json:"readiness"`
+	GPUs               []snapshotGPU      `json:"gpus"`
+	PhysicalCards      int64              `json:"physical_cards,omitempty"`
+	VGPUSlicing        bool               `json:"vgpu_slicing,omitempty"`
+	VGPUSlotsTotal     int64              `json:"vgpu_slots_total,omitempty"`
+	VGPUSlotsAllocated int64              `json:"vgpu_slots_allocated,omitempty"`
+	Labels             map[string]string  `json:"labels"`
+	NodeLabels         map[string]string  `json:"node_labels,omitempty"`
+	Taints             []string           `json:"taints"`
+	Resources          []snapshotResource `json:"resources"`
 }
 
 type snapshotGPU struct {
-	Index     int64  `json:"index"`
-	Model     string `json:"model"`
-	Allocated bool   `json:"allocated"`
-	Free      bool   `json:"free"`
-	Note      string `json:"note"`
+	Index      int64  `json:"index"`
+	Model      string `json:"model"`
+	Allocated  bool   `json:"allocated"`
+	Free       bool   `json:"free"`
+	Note       string `json:"note"`
+	MemoryMib  int64  `json:"memory_mib,omitempty"`
+	SlotsTotal int64  `json:"slots_total,omitempty"`
+	Mode       string `json:"mode,omitempty"`
+	Healthy    bool   `json:"healthy,omitempty"`
 }
 
 type snapshotResource struct {
@@ -96,6 +105,10 @@ func main() {
 	// snapshot that no longer carries a card type the matrix already has
 	// cells for.
 	omitCard := flag.String("omitCard", "", "card type to omit from the snapshot")
+	// vgpu appends one HAMi-sliced node so the accelerator suite can
+	// exercise the vGPU capacity strip and the per-card detail view. It is
+	// off by default so the compatibility-matrix suite keeps its fleet set.
+	vgpu := flag.Bool("vgpu", false, "append a HAMi vGPU-slicing node")
 	flag.Parse()
 
 	nodes := []snapshotNode{
@@ -274,6 +287,42 @@ func main() {
 			Resources:         []snapshotResource{},
 			GPUs:              []snapshotGPU{},
 		},
+	}
+
+	if *vgpu {
+		// One HAMi-sliced node: two physical RTX-4090 cards carrying ten
+		// vGPU slots each, two slots allocated. gpu=on is HAMi's own
+		// opt-in label, so a vGPU pool may select on it.
+		nodes = append(nodes, snapshotNode{
+			NodeID:             "node-nvidia-4090-vgpu-01",
+			Name:               "gpu-node-4090-vgpu-01",
+			Vendor:             "nvidia",
+			CardTypes:          []string{"NVIDIA-GeForce-RTX-4090"},
+			GPUsAllocated:      2,
+			GPUsFree:           18,
+			PhysicalCards:      2,
+			VGPUSlicing:        true,
+			VGPUSlotsTotal:     20,
+			VGPUSlotsAllocated: 2,
+			DriverVersion:      "595.91.07",
+			DevicePluginState:  "healthy",
+			Readiness:          "ready",
+			Labels: map[string]string{
+				"nvidia.com/gpu.product": "NVIDIA-GeForce-RTX-4090",
+			},
+			NodeLabels: map[string]string{
+				"gpu":                    "on",
+				"kubernetes.io/hostname": "gpu-node-4090-vgpu-01",
+			},
+			Taints: []string{},
+			Resources: []snapshotResource{
+				{CardType: "NVIDIA-GeForce-RTX-4090", Allocatable: 20, Allocated: 2},
+			},
+			GPUs: []snapshotGPU{
+				{Index: 0, Model: "NVIDIA GeForce RTX 4090", Free: true, Healthy: true, MemoryMib: 24564, SlotsTotal: 10, Mode: "hami-core"},
+				{Index: 1, Model: "NVIDIA GeForce RTX 4090", Free: true, Healthy: true, MemoryMib: 24564, SlotsTotal: 10, Mode: "hami-core"},
+			},
+		})
 	}
 
 	snap := snapshot{Nodes: nodes, ReportedAt: time.Now().UTC()}
