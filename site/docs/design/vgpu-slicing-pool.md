@@ -57,6 +57,7 @@ This feature adds a **vGPU slicing pool**: the operator designates a set of node
 | D6 | **No performance-isolation guarantee.** The pool page and the deploy form state that a shared GPU is a shared resource; memory isolation (and compute isolation where the backend enforces it) is best-effort. | Honest about the shared-resource trade-off; avoids over-promising to tenants. |
 | D7 | **Slice allocation is capacity telemetry, not metering.** The pool's allocation view shows how many slices of each template are allocated/free; billing stays per-request token-based (#4). | Keeps the metering chain untouched; the pool view is an operations surface. |
 | D8 | **Slice count as a quota dimension is deferred.** The service-quota feature (#51) ships three dimensions; a per-org slice-count quota is future work. | Keeps this feature focused on the sharing mechanism; quota integration is a clean follow-up. |
+| D9 | **Pool membership matches any node label.** The label key/value is free text; the Controller publishes the node's complete label set (`node_labels`) in the accelerator snapshot and the membership projection matches against it, falling back to the accelerator-label subset for a snapshot from an older Controller. | The selector is the operator's, not the platform's: HAMi's own opt-in label (`gpu=on`) and hardware labels must work exactly like the platform's `go-taas.com/vgpu-pool` label. A filtered projection silently turned a correct pool into "0 nodes" (see [vGPU Fleet Accuracy](./vgpu-fleet-accuracy.md) D1). |
 
 ---
 
@@ -97,6 +98,7 @@ This feature adds a **vGPU slicing pool**: the operator designates a set of node
 - **FR1.4** `UpdateVGPUPool` (`PATCH /api/v1/admin/vgpu-pools/{pool_id}`) updates the placement policy and slice templates. Changing the node-label selector is allowed but warns that membership will change; changing templates does not evict running services (D6 — non-destructive).
 - **FR1.5** `DeleteVGPUPool` (`DELETE /api/v1/admin/vgpu-pools/{pool_id}`) deletes a pool. If services are actively using slices, the delete is blocked with a **13405** error naming the count; the operator must first move or delete those services.
 - **FR1.6** All pool mutations are audited (pool.created / pool.updated / pool.deleted with operator and old → new); list/read calls are not audited, consistent with the platform's read-path convention.
+- **FR1.7** Membership matches the configured label key/value against **every** node label, not only the accelerator-relevant ones: a pool selecting HAMi's opt-in `gpu=on` (or any hardware/pool label) reports the nodes carrying it on the next inventory snapshot.
 
 ### FR2 — Slice templates (admin)
 
@@ -285,6 +287,7 @@ Error codes (`pkg/errors/codes.go`):
 | AC11 | **Negative realm separation**: a valid user-realm session token sent to `GET /api/v1/admin/vgpu-pools` is rejected with **10038**; the admin pages contain no `/api/v1/*` call and the user pages no `/api/v1/admin/*` call | FVT + Nightwatch E2E |
 | AC12 | A session without the required role receives **10036** and the admin page shows the standard permission-denied state with a link back to `/admin` | Nightwatch E2E |
 | AC13 | **States**: both admin pages provide loading, empty, error and permission-denied states as specified; the deploy form provides loading, empty (no usable pool) and error states | Nightwatch E2E |
+| AC14 | **Any node label**: a pool whose selector is a non-platform label (e.g. HAMi's `gpu=on`) reports the matching nodes; the create dialog hints that any node label is accepted | vGPU FVT + Nightwatch E2E |
 
 ---
 

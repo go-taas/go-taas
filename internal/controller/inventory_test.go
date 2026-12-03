@@ -29,6 +29,7 @@ func TestNodeToInventory(t *testing.T) {
 				labelDriverVersion:       "535.104.05",
 				labelDevicePlugin:        "healthy",
 				"kubernetes.io/hostname": "gpu-node-1",
+				"gpu":                    "on",
 			},
 		},
 		Status: corev1.NodeStatus{
@@ -57,9 +58,15 @@ func TestNodeToInventory(t *testing.T) {
 	assert.EqualValues(t, 8, inv.GPUsFree)
 	require.Len(t, inv.Taints, 1)
 	assert.Equal(t, "dedicated=gpu:NoSchedule", inv.Taints[0])
-	// Only accelerator-relevant labels are kept.
+	// Only accelerator-relevant labels are kept in the display projection.
 	assert.Equal(t, "nvidia", inv.Labels[labelAcceleratorVendor])
 	assert.NotContains(t, inv.Labels, "kubernetes.io/hostname")
+	assert.NotContains(t, inv.Labels, "gpu")
+
+	// Every node label is published separately so a vGPU pool may select
+	// on any of them (HAMi's own opt-in label is gpu=on).
+	assert.Equal(t, "on", inv.NodeLabels["gpu"])
+	assert.Equal(t, "gpu-node-1", inv.NodeLabels["kubernetes.io/hostname"])
 }
 
 func TestNodeToInventoryUnspecifiedVendor(t *testing.T) {

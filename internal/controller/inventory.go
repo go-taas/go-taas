@@ -33,19 +33,23 @@ const (
 // (feature #18, Section 4.1). The accelerator service computes the
 // composite health from these raw signals (AD2).
 type inventoryNode struct {
-	NodeID            string              `json:"node_id"`
-	Name              string              `json:"name"`
-	Vendor            string              `json:"vendor"`
-	CardTypes         []string            `json:"card_types"`
-	GPUsAllocated     int64               `json:"gpus_allocated"`
-	GPUsFree          int64               `json:"gpus_free"`
-	DriverVersion     string              `json:"driver_version"`
-	DevicePluginState string              `json:"device_plugin_state"`
-	Readiness         string              `json:"readiness"`
-	GPUs              []inventoryGPU      `json:"gpus"`
-	Labels            map[string]string   `json:"labels"`
-	Taints            []string            `json:"taints"`
-	Resources         []inventoryResource `json:"resources"`
+	NodeID            string         `json:"node_id"`
+	Name              string         `json:"name"`
+	Vendor            string         `json:"vendor"`
+	CardTypes         []string       `json:"card_types"`
+	GPUsAllocated     int64          `json:"gpus_allocated"`
+	GPUsFree          int64          `json:"gpus_free"`
+	DriverVersion     string         `json:"driver_version"`
+	DevicePluginState string         `json:"device_plugin_state"`
+	Readiness         string         `json:"readiness"`
+	GPUs              []inventoryGPU `json:"gpus"`
+	// Labels carries the accelerator-relevant node labels the detail page
+	// shows; NodeLabels carries every node label, which is what a vGPU
+	// pool's selector may match (HAMi's own opt-in label is gpu=on).
+	Labels     map[string]string   `json:"labels"`
+	NodeLabels map[string]string   `json:"node_labels"`
+	Taints     []string            `json:"taints"`
+	Resources  []inventoryResource `json:"resources"`
 }
 
 // inventoryGPU is one GPU's raw signal.
@@ -331,6 +335,7 @@ func nodeToInventory(n *corev1.Node, allocated map[corev1.ResourceName]int64) in
 		Readiness:         readiness,
 		GPUs:              hamiGPUs(n.Annotations),
 		Labels:            acceleratorLabels(labels),
+		NodeLabels:        labels,
 		Taints:            taints,
 		Resources:         resources,
 	}

@@ -19,8 +19,24 @@ type acceleratorNode struct {
 	NodeID string            `json:"node_id"`
 	Name   string            `json:"name"`
 	Labels map[string]string `json:"labels"`
-	GPUs   []acceleratorGPU  `json:"gpus"`
-	Health string            `json:"health"`
+	// NodeLabels carries every node label. Pool membership matches this
+	// set so an operator's selector works on any label (HAMi's own
+	// opt-in label is gpu=on), not only the accelerator subset in Labels.
+	NodeLabels map[string]string `json:"node_labels,omitempty"`
+	GPUs       []acceleratorGPU  `json:"gpus"`
+	Health     string            `json:"health"`
+}
+
+// hasLabel reports whether the node carries the pool selector. A snapshot
+// from an older Controller has no NodeLabels; it falls back to the
+// accelerator-label subset, which still covers the platform-owned pool
+// labels.
+func (n *acceleratorNode) hasLabel(key, value string) bool {
+	labels := n.NodeLabels
+	if len(labels) == 0 {
+		labels = n.Labels
+	}
+	return labels[key] == value
 }
 
 // acceleratorGPU is one physical GPU's slice allocation (feature #52,
@@ -78,7 +94,7 @@ func (p *MembershipProjection) NodeCount(_ string, labelKey, labelValue string) 
 	defer p.mu.RUnlock()
 	var count int64
 	for _, n := range p.nodes {
-		if n.Labels[labelKey] == labelValue {
+		if n.hasLabel(labelKey, labelValue) {
 			count++
 		}
 	}
@@ -92,7 +108,7 @@ func (p *MembershipProjection) Nodes(_ string, labelKey, labelValue string) []*a
 	defer p.mu.RUnlock()
 	var out []*acceleratorNode
 	for _, n := range p.nodes {
-		if n.Labels[labelKey] == labelValue {
+		if n.hasLabel(labelKey, labelValue) {
 			out = append(out, n)
 		}
 	}
@@ -106,7 +122,7 @@ func (p *MembershipProjection) TemplateAllocation(_ string, labelKey, labelValue
 	defer p.mu.RUnlock()
 	agg := make(map[string]TemplateAllocation)
 	for _, n := range p.nodes {
-		if n.Labels[labelKey] != labelValue {
+		if !n.hasLabel(labelKey, labelValue) {
 			continue
 		}
 		for _, g := range n.GPUs {
@@ -131,7 +147,7 @@ func (p *MembershipProjection) Utilization(_ string, labelKey, labelValue string
 	defer p.mu.RUnlock()
 	var totalMem, allocatedMem int64
 	for _, n := range p.nodes {
-		if n.Labels[labelKey] != labelValue {
+		if !n.hasLabel(labelKey, labelValue) {
 			continue
 		}
 		for _, g := range n.GPUs {

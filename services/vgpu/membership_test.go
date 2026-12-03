@@ -81,3 +81,34 @@ func TestRepositoryCreateUniqueViolation(t *testing.T) {
 	err := repo.CreateVGPUPool(ctx, &VGPUPool{ID: "p2", Name: "pool-a", LabelKey: "k", LabelValue: "v"})
 	assert.EqualValues(t, apierrors.CodeVGPUPoolInvalid, apierrors.CodeOf(err))
 }
+
+// TestMembershipMatchesAnyNodeLabel pins the fix for a pool created with
+// HAMi's own opt-in label (gpu=on) reporting zero nodes: membership must
+// match the full node-label set the Controller publishes, and must fall
+// back to the legacy accelerator-label subset for a snapshot from an
+// older Controller.
+func TestMembershipMatchesAnyNodeLabel(t *testing.T) {
+	proj := NewMembershipProjection()
+	proj.Replace(map[string]*acceleratorNode{
+		"n1": {
+			NodeID: "n1", Name: "node-a",
+			NodeLabels: map[string]string{"gpu": "on", "kubernetes.io/hostname": "node-a"},
+		},
+		"n2": {
+			NodeID: "n2", Name: "node-b",
+			NodeLabels: map[string]string{"gpu": "off"},
+		},
+		"n3": {
+			NodeID: "n3", Name: "node-c",
+			// Legacy snapshot: no node_labels, only the accelerator subset.
+			Labels: map[string]string{"go-taas.com/vgpu-pool": "pool-legacy"},
+		},
+	})
+
+	assert.Equal(t, int64(1), proj.NodeCount("pool", "gpu", "on"))
+	assert.Equal(t, int64(1), proj.NodeCount("pool", "kubernetes.io/hostname", "node-a"))
+	assert.Equal(t, int64(0), proj.NodeCount("pool", "gpu", "missing"))
+	assert.Len(t, proj.Nodes("pool", "gpu", "on"), 1)
+	// A snapshot from an older Controller still resolves through labels.
+	assert.Equal(t, int64(1), proj.NodeCount("pool-legacy", "go-taas.com/vgpu-pool", "pool-legacy"))
+}

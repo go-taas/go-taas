@@ -34,6 +34,7 @@ import (
 
 	"github.com/go-taas/go-taas/pkg/config"
 	"github.com/go-taas/go-taas/pkg/grpcmiddleware"
+	"github.com/go-taas/go-taas/pkg/mq"
 	"github.com/go-taas/go-taas/pkg/server"
 	"github.com/go-taas/go-taas/services/audit"
 	"github.com/go-taas/go-taas/services/image"
@@ -53,6 +54,7 @@ type vgpuFvtEnv struct {
 	ten     *tenancy.Service
 	realm   *runtimeFvtRealmResolver
 	modelID string
+	bus     *recordingBus
 }
 
 // newVgpuFvtEnv builds the vgpu FVT stack. The admin session resolves
@@ -109,10 +111,16 @@ func newVgpuFvtEnv(t *testing.T) *vgpuFvtEnv {
 	vgpuSvc.SetRoleGuard(tenancy.NewRoleGuard(db))
 	vgpuSvc.SetAuditRecorder(audit.NewRecorder(audit.NewRepository(db)))
 
-	inferSvc := infer.NewForFVT(db, newRecordingBus())
+	bus := newRecordingBus()
+	inferSvc := infer.NewForFVT(db, bus)
 	inferSvc.SetSliceValidator(vgpuSvc)
 
-	env := &vgpuFvtEnv{db: db, grpcLn: ln, vgpu: vgpuSvc, infer: inferSvc, ten: tenSvc, modelID: modelID}
+	membership := vgpu.NewMembershipProjection()
+	vgpuSvc.SetMembership(membership)
+	consumer := vgpu.NewMembershipConsumer(bus, membership)
+	require.NoError(t, consumer.Run(context.Background()))
+
+	env := &vgpuFvtEnv{db: db, grpcLn: ln, vgpu: vgpuSvc, infer: inferSvc, ten: tenSvc, modelID: modelID, bus: bus}
 
 	vgpuv1.RegisterVGPUServiceServer(grpcSrv, vgpuSvc)
 	inferv1.RegisterInferServiceServiceServer(grpcSrv, inferSvc)
@@ -174,6 +182,82 @@ func (e *vgpuFvtEnv) callRaw(t *testing.T, method, path string, body any) (int, 
 	out := map[string]any{}
 	_ = json.NewDecoder(resp.Body).Decode(&out)
 	return resp.StatusCode, out
+}
+
+// publishMembershipSnapshot publishes a full accelerator.inventory
+// snapshot, exactly as the Controller's collection loop does.
+func (e *vgpuFvtEnv) publishMembershipSnapshot(t *testing.T, nodes []map[string]any) {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{
+		"nodes":       nodes,
+		"reported_at": time.Now().UTC().Format(time.RFC3339),
+	})
+	require.NoError(t, err)
+	require.NoError(t, e.bus.Publish(context.Background(), mq.DefaultSubjects().AcceleratorInventory, body, nil))
+}
+
+// TestFVTvgpuPoolMembershipMatchesAnyNodeLabel pins the fix for a pool
+// created with HAMi's opt-in label (gpu=on) reporting zero nodes: the
+// membership projection matches any node label the Controller publishes,
+// while a snapshot from an older Controller still matches its
+// accelerator-label subset.
+func TestFVTvgpuPoolMembershipMatchesAnyNodeLabel(t *testing.T) {
+	env := newVgpuFvtEnv(t)
+
+	env.publishMembershipSnapshot(t, []map[string]any{
+		{
+			"node_id": "n1", "name": "node01", "health": "healthy",
+			"node_labels": map[string]string{"gpu": "on", "kubernetes.io/hostname": "node01"},
+			"labels":      map[string]string{"nvidia.com/gpu.product": "NVIDIA-GeForce-RTX-4090"},
+		},
+		{
+			"node_id": "n2", "name": "node02", "health": "healthy",
+			"node_labels": map[string]string{"gpu": "off"},
+		},
+	})
+
+	code, body := env.call(t, http.MethodPost, "/api/v1/admin/vgpu-pools", map[string]any{
+		"name":            "gpu-pool",
+		"labelKey":        "gpu",
+		"labelValue":      "on",
+		"placementPolicy": "binpack",
+		"templates":       []map[string]any{{"name": "small", "memoryGib": 8, "computePct": 25}},
+	}, true)
+	require.Equal(t, http.StatusOK, code, "create: %v", body)
+	poolID := body["pool"].(map[string]any)["poolId"].(string)
+	assert.Equal(t, "1", body["pool"].(map[string]any)["nodeCount"])
+
+	code, body = env.call(t, http.MethodGet, "/api/v1/admin/vgpu-pools?limit=50", nil, true)
+	require.Equal(t, http.StatusOK, code, "list: %v", body)
+	pools, _ := body["pools"].([]any)
+	require.Len(t, pools, 1)
+	assert.Equal(t, "1", pools[0].(map[string]any)["nodeCount"])
+	assert.Equal(t, poolID, pools[0].(map[string]any)["poolId"])
+
+	code, body = env.call(t, http.MethodGet, "/api/v1/admin/vgpu-pools/"+poolID, nil, true)
+	require.Equal(t, http.StatusOK, code, "get: %v", body)
+	assert.Equal(t, "1", body["pool"].(map[string]any)["nodeCount"])
+	nodes, _ := body["nodes"].([]any)
+	require.Len(t, nodes, 1)
+	assert.Equal(t, "node01", nodes[0].(map[string]any)["name"])
+
+	// A snapshot from an older Controller carries only the accelerator
+	// label subset; membership still resolves through it.
+	env.publishMembershipSnapshot(t, []map[string]any{
+		{
+			"node_id": "n3", "name": "node03", "health": "healthy",
+			"labels": map[string]string{"go-taas.com/vgpu-pool": "legacy"},
+		},
+	})
+	code, body = env.call(t, http.MethodPost, "/api/v1/admin/vgpu-pools", map[string]any{
+		"name":            "legacy-pool",
+		"labelKey":        "go-taas.com/vgpu-pool",
+		"labelValue":      "legacy",
+		"placementPolicy": "spread",
+		"templates":       []map[string]any{{"name": "small", "memoryGib": 8, "computePct": 25}},
+	}, true)
+	require.Equal(t, http.StatusOK, code, "create legacy: %v", body)
+	assert.Equal(t, "1", body["pool"].(map[string]any)["nodeCount"])
 }
 
 // TestFVTvgpuAdminLifecycle covers AC1/AC2/AC10: the admin pool CRUD,
