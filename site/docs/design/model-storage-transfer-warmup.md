@@ -147,9 +147,9 @@ attempts, so the Job itself cannot hold the count). The last failure is
 reported as the cache entry's `failed` state with the transfer's own error
 line, read from the seed pod's log — a missing bucket, a denied credential —
 because the Job's condition only says "backoff limit exceeded". After the
-last attempt the failed Job is kept for inspection and no further pod is
-created; re-warming (or cancelling) the model starts a new cache with a clean
-budget. Without the bound, a permanently failing source would recreate one
+last attempt the failed Job and its pod are removed — the cache entry keeps
+the reason — and no further pod is created; re-warming (or cancelling) the
+model starts a new cache with a clean budget. Without the bound, a permanently failing source would recreate one
 pod per scan forever.
 
 ## 4. Stateless transfer jobs

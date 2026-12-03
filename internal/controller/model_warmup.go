@@ -865,7 +865,7 @@ func (r *ModelWarmupReconciler) seedFailureMessage(ctx context.Context, job *uns
 					continue
 				}
 				if line := lastLogLine(text); line != "" {
-					return line
+					return transferErrorFromLine(line)
 				}
 			}
 		}
@@ -890,6 +890,27 @@ func (r *ModelWarmupReconciler) seedFailureMessage(ctx context.Context, job *uns
 		}
 	}
 	return "seed job failed"
+}
+
+// transferErrorFromLine extracts the transfer's own error from one logrus
+// line ("... transfer failed {\"transfer\": ..., \"err\": \"<reason>\"}"). The
+// raw line is mostly a timestamp and a file:line prefix; the reason is what an
+// operator needs on the cache entry.
+func transferErrorFromLine(line string) string {
+	if idx := strings.Index(line, "{"); idx >= 0 {
+		var entry struct {
+			Err string `json:"err"`
+		}
+		if err := json.Unmarshal([]byte(line[idx:]), &entry); err == nil {
+			if reason := strings.TrimSpace(entry.Err); reason != "" {
+				if len(reason) > seedFailureMessageMaxLen {
+					reason = reason[:seedFailureMessageMaxLen] + "…"
+				}
+				return reason
+			}
+		}
+	}
+	return line
 }
 
 // seedFailureMessageMaxLen bounds the reason quoted on the cache entry.
@@ -1053,6 +1074,10 @@ func (r *ModelWarmupReconciler) recordSeedFailure(ctx context.Context, cache *un
 		}
 		logger.S().Errorw("controller: model warmup seed failed permanently, giving up",
 			"cache", cache.GetName(), "node", nodeName, "attempts", failure.Attempts, "err", failure.LastError)
+		// The failure now lives on the cache entry (state failed, with the
+		// transfer's reason), so the failed Job and its pod are removed:
+		// leaving them would keep a permanently Error pod in the namespace.
+		_ = r.dynamic.Resource(jobGVR).Namespace(r.seed.Namespace).Delete(ctx, job.GetName(), metav1.DeleteOptions{})
 		return nil
 	}
 	failure.NextRetry = time.Now().UTC().Add(seedRetryDelay(failure.Attempts))

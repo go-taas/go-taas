@@ -153,7 +153,7 @@ KServe storage-initializer 不支持 `pvc://`，local-model agent 也未必携�
 `LocalModelCache` 的 `go-taas.com/seed-failures` 注解上（失败 Job 在两次尝试之间会被删除，
 因此计数不能放在 Job 上）。最后一次失败以缓存条目的 `failed` 状态呈现，并附带 transfer
 自己的错误行（从种子 Pod 日志读取 —— 例如缺少 bucket、凭据被拒），因为 Job 的 condition
-只会说 “backoff limit exceeded”。最后一次尝试后保留失败的 Job 供排查，不再创建新的 Pod；
+只会说 “backoff limit exceeded”。最后一次尝试后删除失败的 Job 及其 Pod（原因保留在缓存条目上），不再创建新的 Pod；
 取消或重新预热会生成新的缓存，重试预算重新计算。若无此上限，永久失败的源会每轮扫描重建
 一个 Pod，永不停歇。
 

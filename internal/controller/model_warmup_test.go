@@ -707,14 +707,15 @@ func TestSeedCachesGivesUpAfterMaxAttempts(t *testing.T) {
 	assert.Equal(t, seedMaxAttempts, failure.Attempts)
 	assert.Contains(t, failure.LastError, "seed job failed")
 
-	// The terminal Job is kept for inspection and no further pod is created.
+	// The terminal Job is removed (the reason lives on the cache entry) and
+	// no further pod is created.
 	jobs, err := dyn.Resource(jobGVR).Namespace("taas").List(ctx, metav1.ListOptions{})
 	require.NoError(t, err)
-	require.Len(t, jobs.Items, 1)
+	require.Empty(t, jobs.Items)
 	require.NoError(t, reconciler.seedCaches(ctx))
 	again, err := dyn.Resource(jobGVR).Namespace("taas").List(ctx, metav1.ListOptions{})
 	require.NoError(t, err)
-	assert.Len(t, again.Items, 1, "a terminal seed must not create another job")
+	assert.Empty(t, again.Items, "a terminal seed must not create another job")
 }
 
 // TestSeedFailureMessageQuotesTheTransferError proves the reported reason is
