@@ -66,6 +66,9 @@ message RdmaConfig {
 
 A disabled request stores zeros rather than a stale count, so a later enable with no explicit count starts from the documented default instead of resurrecting an old value.
 
+
+A **shared-GPU (vGPU slice) service** cannot request RDMA: a slice is one device in one pod on one node, so the fabric is not part of its shape. The create request is rejected with **10325** (`INFER_SHARED_GPU_CONSTRAINT`) and the console disables the RDMA control when the slice mode is on.
+
 ## 5. Validation
 
 `NormalizeRdma` rejects, with **10324 `INFER_RDMA_INVALID`**, before any row or event exists:

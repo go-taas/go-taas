@@ -148,7 +148,7 @@ flowchart TD
 | `organization_id` | `varchar(64)` | NOT NULL, 索引 | 创建组织（溯源信息；不是访问边界） |
 | `name` | `varchar(63)` | NOT NULL | DNS 安全的服务名，1–63 字符（FR3.1） |
 | `model_id` | `uuid` | NOT NULL, FK → `models.id` | 部署的模型 |
-| `model_version` | `varchar(64)` | NOT NULL | 钉住的版本（决策：绝不「latest」） |
+| `model_version` | `varchar(64)` | NOT NULL | 钉住的版本行。部署请求可以省略：服务端解析模型的**最新**版本并钉住它，因此该列永远不会是「latest」，版本保持为内部存储细节（见 [部署表单简化](../design/deploy-form-simplification.zh-cn.md) D1）。 |
 | `image_id` | `uuid` | NOT NULL, FK → `images.id` | 引擎镜像 |
 | `replicas` | `int` | NOT NULL | 期望副本数，1–100 |
 | `accelerator` | `varchar(32)` | NOT NULL | 集群上报的任意加速器厂商，外加 `cpu` |
@@ -218,7 +218,7 @@ flowchart TD
 | 1 | `name` 匹配 `^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`（DNS 安全，1–63） | 10303 `CodeInferServiceStateInvalid` | inference service state invalid |
 | 2 | `replicas` 在 1–100 | 10305 `CodeInferReplicasInvalid` | inference replicas invalid |
 | 3 | `accelerator` 是平台有效加速器（`nvidia`、`iluvatar`、`metax`、`cpu` 标记，或集群上报的其他厂商） | 10306 `CodeInferEngineUnsupported` | inference engine unsupported |
-| 4 | `model_id` 存在且 `model_version` 是其已注册版本 | 10101 `CodeModelNotFound` / 10103 `CodeModelVersionNotFound` | model not found / model version not found |
+| 4 | `model_id` 存在，且 `model_version`（若提供）是其已注册版本；省略时解析为模型最新版本 | 10101 `CodeModelNotFound` / 10103 `CodeModelVersionNotFound` | model not found / model version not found |
 | 5 | 模型不是外部 Provider 模型 | 10106 `CodeModelExternal` | external model cannot be deployed |
 | 6 | 创建组织已获授权（受限模型） | 10105 `CodeModelUnauthorized` | model unauthorized |
 | 7 | `image_id` 存在（镜像仓储查询） | 10201 `CodeImageNotFound` | image not found |

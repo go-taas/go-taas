@@ -42,6 +42,8 @@ It is accepted on `CreateInferenceService`, on `UpdateInferenceServiceTopology` 
 
 **AD4 — `gpu_per_pod` divides the replica's devices.** A replica shards across `tensor_parallel_size × pipeline_parallel_size` devices, and a multi-pod replica splits them into pods of `gpu_per_pod` devices: 8 devices with 4 per pod is two pods. The split must be exact — an uneven one would give the engine a world size its pods cannot see, which vLLM refuses at startup — so the control plane refuses the combination (10319) and the console refuses it before sending. A single-node replica is one pod and takes whatever it is given.
 
+The console no longer asks for the shard width directly: tensor/pipeline parallelism are engine parameters, and the deploy form derives the platform's TP/PP from them (falling back to the cards-per-pod input when they are unset) before the same checks run. A shared-GPU service is fixed at one slice, so its shape is one replica, single-node, one accelerator per pod and no parallelism at all (10325).
+
 ## 3. What the controller writes
 
 `podResources` turns the event into the container's resource requirements: the accelerator's extended resource (`nvidia.com/gpu`, `iluvatar.ai/vgpu`, `metax-tech.com/gpu`) with the requested count, plus `cpu` and `memory` requests when non-zero. `workerPods` divides a multi-pod role by `gpu_per_pod`, so `podGroupSize` stays "one pod per machine" as the rendezvous command expects (`--nnodes`).

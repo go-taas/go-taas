@@ -42,6 +42,8 @@ message PodScheduling {
 
 **AD4 —— `gpu_per_pod` 切分副本的总卡数。** 一个副本的张量×流水线并行度就是它跨的卡数，多 Pod 副本按每 Pod `gpu_per_pod` 张切分：8 张卡、每 Pod 4 张 → 2 个 Pod。切分必须整除 —— 不整除会给引擎一个它看不见的 world size，vLLM 启动时直接拒绝 —— 因此控制面返回 10319 拒绝，控制台也会在提交前拦下。单机副本永远是一个 Pod，申请多少就给它多少。
 
+控制台不再直接询问切分宽度：张量/流水并行度是引擎参数，部署表单由此推导平台 TP/PP（未设置时回退到"每 Pod 卡数"输入），再运行同样的校验。共享 GPU 服务固定为一个切片，因此形态是单副本、单机、每 Pod 一张卡且完全无并行（10325）。
+
 ## 3. 控制器写出的内容
 
 `podResources` 把事件转换成容器资源：按请求数量申请加速卡的扩展资源（`nvidia.com/gpu`、`iluvatar.ai/vgpu`、`metax-tech.com/gpu`），CPU 与内存非 0 时追加 request。`workerPods` 用 `gpu_per_pod` 切分多 Pod 角色，使 `podGroupSize` 仍然是「每台机器一个 Pod」，与会合命令的 `--nnodes` 一致。

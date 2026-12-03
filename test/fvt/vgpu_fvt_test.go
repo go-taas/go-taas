@@ -428,3 +428,71 @@ func TestFVTvgpuDeploySliceValidation(t *testing.T) {
 	assert.NotEqual(t, http.StatusOK, code, "malformed pool: %v", body)
 	assert.EqualValues(t, 13403, body["code"])
 }
+
+// TestFVTvgpuSharedGpuShapeConstraints pins the server-side half of the
+// shared-GPU deploy rule: the console disables replicas/topology/priority/
+// RDMA/autoscaling when the slice mode is on, and a direct API call that asks
+// for any of them is rejected with 10325 instead of creating a shape the
+// slice cannot satisfy. A create without a model version resolves the
+// model's latest version.
+func TestFVTvgpuSharedGpuShapeConstraints(t *testing.T) {
+	env := newVgpuFvtEnv(t)
+
+	code, body := env.call(t, http.MethodPost, "/api/v1/admin/vgpu-pools", map[string]any{
+		"name":            "shared-pool",
+		"labelKey":        "gpu",
+		"labelValue":      "on",
+		"placementPolicy": "binpack",
+		"templates":       []map[string]any{{"name": "small", "memoryGib": 8, "computePct": 25}},
+	}, true)
+	require.Equal(t, http.StatusOK, code, "create pool: %v", body)
+	poolID := body["pool"].(map[string]any)["poolId"].(string)
+
+	base := func(name string) map[string]any {
+		return map[string]any{
+			"name": name, "modelId": env.modelID, "modelVersion": "v1",
+			"imageId": "img-vllm-nvidia", "replicas": 1, "accelerator": "nvidia",
+			"poolId": poolID, "sliceTemplateId": "small",
+			// The console sends the explicit off policy; an absent one would
+			// inherit the global default and is rejected.
+			"autoscaling": map[string]any{
+				"enabled": false, "minReplicas": 1, "maxReplicas": 4, "targetConcurrency": 10,
+			},
+		}
+	}
+
+	// The fixed shape is accepted.
+	code, body = env.call(t, http.MethodPost, "/api/v1/admin/inference-services", base("shared-ok"), true)
+	require.Equal(t, http.StatusOK, code, "valid shared shape: %v", body)
+
+	// A create without a model version deploys the latest one.
+	noVersion := base("shared-no-version")
+	delete(noVersion, "modelVersion")
+	code, body = env.call(t, http.MethodPost, "/api/v1/admin/inference-services", noVersion, true)
+	require.Equal(t, http.StatusOK, code, "no version: %v", body)
+
+	cases := []struct {
+		name  string
+		patch map[string]any
+	}{
+		{name: "replicas-2", patch: map[string]any{"replicas": 2}},
+		{name: "topology-multinode", patch: map[string]any{"topology": "multinode"}},
+		{name: "topology-pd", patch: map[string]any{"topology": "pd"}},
+		{name: "gpu-per-pod-2", patch: map[string]any{"scheduling": map[string]any{"gpuPerPod": 2}}},
+		{name: "priority-high", patch: map[string]any{"scheduling": map[string]any{"priority": "high"}}},
+		{name: "rdma", patch: map[string]any{"rdma": map[string]any{"enabled": true, "devices": 1}}},
+		{name: "autoscaling", patch: map[string]any{"autoscaling": map[string]any{
+			"enabled": true, "minReplicas": 1, "maxReplicas": 4, "targetConcurrency": 10,
+		}}},
+		{name: "autoscaling-inherited", patch: map[string]any{"autoscaling": nil}},
+	}
+	for _, tc := range cases {
+		req := base("shared-" + tc.name)
+		for k, v := range tc.patch {
+			req[k] = v
+		}
+		code, body = env.call(t, http.MethodPost, "/api/v1/admin/inference-services", req, true)
+		assert.NotEqual(t, http.StatusOK, code, "%s: %v", tc.name, body)
+		assert.EqualValues(t, 10325, body["code"], "%s: %v", tc.name, body)
+	}
+}

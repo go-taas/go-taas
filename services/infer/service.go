@@ -911,9 +911,25 @@ func (s *Service) CreateInferenceService(ctx context.Context, req *inferv1.Creat
 			"model %s is an external model served by its provider; it cannot be deployed as an inference service",
 			modelRow.Name)
 	}
-	modelVersion, err := modelRepo.FindVersion(ctx, req.GetModelId(), req.GetModelVersion())
-	if err != nil {
-		return nil, err
+	// The catalog manages one item per model: a model's version is an
+	// internal storage detail, not something the deployer chooses any more.
+	// An explicit version keeps working for scripts and for the version
+	// update RPC; an empty one resolves to the model's latest version.
+	var modelVersion *model.Version
+	if requested := strings.TrimSpace(req.GetModelVersion()); requested != "" {
+		modelVersion, err = modelRepo.FindVersion(ctx, req.GetModelId(), requested)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		modelVersion, err = modelRepo.LatestVersion(ctx, req.GetModelId())
+		if err != nil {
+			return nil, err
+		}
+		if modelVersion == nil {
+			return nil, apierrors.Newf(apierrors.CodeModelVersionNotFound,
+				"model %s has no version to deploy", req.GetModelId())
+		}
 	}
 	// Feature-13 control-plane gate (AC5): a restricted model may only be
 	// deployed by a granted organization. The check runs before any
@@ -1015,6 +1031,9 @@ func (s *Service) CreateInferenceService(ctx context.Context, req *inferv1.Creat
 			return nil, err
 		}
 		sliceInfo = info
+	}
+	if err := validateSharedGpuCreate(req); err != nil {
+		return nil, err
 	}
 
 	// Serving topology: validate the layout (and the parallelism it implies)
@@ -1380,6 +1399,9 @@ func (s *Service) ScaleInferenceService(ctx context.Context, req *inferv1.ScaleI
 	}
 	if row.State == StateTerminated {
 		return nil, apierrors.New(apierrors.CodeInferServiceStateInvalid)
+	}
+	if err := validateSharedGpuScale(row.PoolID, replicas); err != nil {
+		return nil, err
 	}
 
 	// Spec-only update: the state is untouched (AC8).
@@ -1814,6 +1836,9 @@ func (s *Service) UpdateInferenceServiceTopology(ctx context.Context, req *infer
 		img.Engine,
 	)
 	if err != nil {
+		return nil, err
+	}
+	if err := validateSharedGpuTopology(row.PoolID, topology); err != nil {
 		return nil, err
 	}
 

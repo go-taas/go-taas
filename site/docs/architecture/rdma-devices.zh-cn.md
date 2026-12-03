@@ -66,6 +66,9 @@ message RdmaConfig {
 
 关闭时存 0 而不是保留旧数量，这样之后重新开启且不显式指定数量时，拿到的是文档化默认值，而不是复活一个旧值。
 
+
+**共享 GPU（vGPU 切片）服务不能申请 RDMA**：切片是单节点单 Pod 单设备，网络结构不属于其形态。创建请求返回 **10325**（`INFER_SHARED_GPU_CONSTRAINT`），控制台在切片模式下禁用 RDMA 控件。
+
 ## 5. 校验
 
 `NormalizeRdma` 在任何行或事件产生之前，以 **10324 `INFER_RDMA_INVALID`** 拒绝：

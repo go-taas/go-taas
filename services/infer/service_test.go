@@ -143,11 +143,16 @@ func TestCreateInferenceServiceSliceValidation(t *testing.T) {
 	assert.EqualValues(t, apierrors.CodeVGPUSliceUnavailable, apierrors.CodeOf(err))
 
 	// A valid slice request persists the slice fields and publishes them.
+	// A shared-GPU service must state autoscaling off explicitly (an absent
+	// policy would inherit the global default).
 	svc.SetSliceValidator(fakeSliceValidator{info: SliceTemplateInfo{MemoryGiB: 8, ComputePct: 25}})
 	_, err = svc.CreateInferenceService(orgContext("org-1"), &inferv1.CreateInferenceServiceRequest{
 		Name: "slice-svc", ModelId: modelID, ModelVersion: "v1",
 		ImageId: "img-vllm-nvidia", Replicas: 1, Accelerator: "nvidia",
 		PoolId: "pool-a", SliceTemplateId: "small",
+		Autoscaling: &inferv1.AutoscalingPolicy{
+			Enabled: false, MinReplicas: 1, MaxReplicas: 4, TargetConcurrency: 10,
+		},
 	})
 	require.NoError(t, err)
 	require.Len(t, client.published, 1)

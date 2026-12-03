@@ -148,7 +148,7 @@ Weight-path syntax rules (FR1.3): non-empty, ≤ 512 chars, no `..` path segment
 | `organization_id` | `varchar(64)` | NOT NULL, indexed | Creating organization (provenance; not an access boundary) |
 | `name` | `varchar(63)` | NOT NULL | DNS-safe service name, 1–63 chars (FR3.1) |
 | `model_id` | `uuid` | NOT NULL, FK → `models.id` | Deployed model |
-| `model_version` | `varchar(64)` | NOT NULL | Pinned version (D-decision: never "latest") |
+| `model_version` | `varchar(64)` | NOT NULL | Pinned version row. The deploy request may omit it: the server resolves the model's **latest** version and pins that, so the row is never "latest" and the version stays an internal storage detail (see [Deploy Form Simplification](../design/deploy-form-simplification.md) D1). |
 | `image_id` | `uuid` | NOT NULL, FK → `images.id` | Engine image |
 | `replicas` | `int` | NOT NULL | Desired replicas, 1–100 |
 | `accelerator` | `varchar(32)` | NOT NULL | Any accelerator vendor the fleet reports, plus `cpu` |
@@ -218,7 +218,7 @@ The table below is the lifecycle subset this feature implements; `InferServiceSe
 | 1 | `name` matches `^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$` (DNS-safe, 1–63) | 10303 `CodeInferServiceStateInvalid` | inference service state invalid |
 | 2 | `replicas` in 1–100 | 10305 `CodeInferReplicasInvalid` | inference replicas invalid |
 | 3 | `accelerator` is a valid platform accelerator (`nvidia`, `iluvatar`, `metax`, the `cpu` marker, or another vendor the fleet reports) | 10306 `CodeInferEngineUnsupported` | inference engine unsupported |
-| 4 | `model_id` exists and `model_version` is a registered version of it | 10101 `CodeModelNotFound` / 10103 `CodeModelVersionNotFound` | model not found / model version not found |
+| 4 | `model_id` exists and `model_version` — when supplied — is a registered version of it; an omitted version resolves to the model's latest | 10101 `CodeModelNotFound` / 10103 `CodeModelVersionNotFound` | model not found / model version not found |
 | 5 | the model is not an external provider model | 10106 `CodeModelExternal` | external model cannot be deployed |
 | 6 | the creating organization is authorized for a restricted model | 10105 `CodeModelUnauthorized` | model unauthorized |
 | 7 | `image_id` exists (image repository lookup) | 10201 `CodeImageNotFound` | image not found |

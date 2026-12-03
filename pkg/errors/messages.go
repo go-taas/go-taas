@@ -107,6 +107,7 @@ var messages = map[Code]string{
 	CodeInferAccessInvalid:       "inference service access policy invalid",
 	CodeInferSchedulingInvalid:   "invalid pod resource shape",
 	CodeInferRdmaInvalid:         "invalid RDMA device request",
+	CodeInferSharedGPUConstraint: "shared-GPU services must run one single-slice pod",
 
 	// metering
 	CodeMeteringEventInvalid:    "metering event invalid",

@@ -190,6 +190,12 @@ const (
 	// malformed DeviceClass name, or a class the platform has no chart
 	// default for.
 	CodeInferRdmaInvalid Code = 10324 // INFER_RDMA_INVALID
+
+	// CodeInferSharedGPUConstraint is returned when a shared-GPU service
+	// requests a shape a single slice cannot provide: more than one replica,
+	// a multi-pod topology, tensor/pipeline parallelism, autoscaling, a
+	// non-normal priority or an RDMA device.
+	CodeInferSharedGPUConstraint Code = 10325 // INFER_SHARED_GPU_CONSTRAINT
 )
 
 // metering module error codes.
