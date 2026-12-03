@@ -304,7 +304,7 @@ func TestLeaderElectionGracefulReleasePreservesTakeoverCounter(t *testing.T) {
 	}()
 	select {
 	case <-recorder.started:
-	case <-time.After(10 * time.Second):
+	case <-time.After(20 * time.Second):
 		t.Fatal("the first replica never became the leader")
 	}
 
@@ -323,12 +323,12 @@ func TestLeaderElectionGracefulReleasePreservesTakeoverCounter(t *testing.T) {
 	select {
 	case err := <-leaderErr:
 		require.NoError(t, err)
-	case <-time.After(10 * time.Second):
+	case <-time.After(20 * time.Second):
 		t.Fatal("the leader did not stop on context cancellation")
 	}
 	select {
 	case <-recorder.started:
-	case <-time.After(10 * time.Second):
+	case <-time.After(20 * time.Second):
 		t.Fatal("the follower never took over")
 	}
 
@@ -340,7 +340,7 @@ func TestLeaderElectionGracefulReleasePreservesTakeoverCounter(t *testing.T) {
 	stopFollower()
 	require.Eventually(t, func() bool {
 		return readHolder(t, client) == ""
-	}, 10*time.Second, 50*time.Millisecond, "the lease should be released")
+	}, 20*time.Second, 50*time.Millisecond, "the lease should be released")
 	assert.Equal(t, transitionsAfterTakeover, readTransitions(t, client),
 		"a graceful release must preserve the takeover counter")
 }

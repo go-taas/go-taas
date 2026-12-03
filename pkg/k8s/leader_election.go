@@ -168,27 +168,50 @@ var newLeaderElector = func(client kubernetes.Interface, cfg LeaderElectionConfi
 // poll instead of waiting for the lease to expire. It only clears a lease this
 // replica still holds, so a stale replica cannot knock out the current leader.
 func releaseLease(client kubernetes.Interface, cfg LeaderElectionConfig) {
-	ctx, cancel := context.WithTimeout(context.Background(), cfg.RetryPeriod*2)
+	// Give the release more room than one retry period: a renewal may still
+	// be in flight when leadership ends, so the first update can lose a
+	// resourceVersion race even though the lease is already ours.
+	timeout := cfg.RetryPeriod * 2
+	if timeout < 2*time.Second {
+		timeout = 2 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	lock := newLeaseLock(client, cfg)
-	record, _, err := lock.Get(ctx)
-	if err != nil || record.HolderIdentity != cfg.Identity {
-		return
+	for {
+		record, _, err := lock.Get(ctx)
+		if err != nil {
+			logger.S().Warnw("leader election: release could not read the lease", "lease", cfg.LockName, "err", err)
+			return
+		}
+		if record.HolderIdentity != cfg.Identity {
+			return
+		}
+		now := metav1.NewTime(time.Now())
+		err = lock.Update(ctx, resourcelock.LeaderElectionRecord{
+			// Carry the takeover counter forward: releasing is not a takeover, so
+			// the next acquisition must increment from where it was. Writing the
+			// zero value here (the record's default) would make every graceful
+			// handover look like the first one, and the counter would be useless
+			// for spotting a flapping leader. client-go's own release preserves
+			// it for the same reason.
+			LeaderTransitions:    record.LeaderTransitions,
+			HolderIdentity:       "",
+			LeaseDurationSeconds: 1,
+			AcquireTime:          now,
+			RenewTime:            now,
+		})
+		if err == nil {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			logger.S().Warnw("leader election: graceful lease release failed, waiting for the lease to expire",
+				"lease", cfg.LockName, "err", err)
+			return
+		case <-time.After(cfg.RetryPeriod / 2):
+		}
 	}
-	now := metav1.NewTime(time.Now())
-	_ = lock.Update(ctx, resourcelock.LeaderElectionRecord{
-		// Carry the takeover counter forward: releasing is not a takeover, so
-		// the next acquisition must increment from where it was. Writing the
-		// zero value here (the record's default) would make every graceful
-		// handover look like the first one, and the counter would be useless
-		// for spotting a flapping leader. client-go's own release preserves
-		// it for the same reason.
-		LeaderTransitions:    record.LeaderTransitions,
-		HolderIdentity:       "",
-		LeaseDurationSeconds: 1,
-		AcquireTime:          now,
-		RenewTime:            now,
-	})
 }
 
 // RunLeaderElected runs work while this replica holds the Lease and returns
