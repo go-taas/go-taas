@@ -124,7 +124,7 @@ func main() {
 	// Model warmup creates the KServe LocalModel resources the node agent
 	// consumes.
 	if cfg.Warmup.Enabled {
-		ctrl.SetModelWarmupReconciler(controller.NewModelWarmupReconciler(
+		warmupReconciler := controller.NewModelWarmupReconciler(
 			k8sClient.Dynamic(), mqClient, cfg.Warmup, cfg.Storage, cfg.Controller.Namespace,
 			controller.WarmupSeedConfig{
 				Image:          cfg.Transfer.Image,
@@ -133,7 +133,12 @@ func main() {
 				NodeSelector:   cfg.Transfer.NodeSelector,
 				Tolerations:    cfg.Transfer.Tolerations,
 			},
-		))
+		)
+		// A failed seed Job's reason is in the transfer pod's log, not in the
+		// Job's generic backoff-limit condition; read it so the cache entry
+		// tells the operator why warming stopped.
+		warmupReconciler.SetSeedLogReader(controller.NewPodTailReader(k8sClient.Clientset()))
+		ctrl.SetModelWarmupReconciler(warmupReconciler)
 	}
 	// The periodic pod-failure scanner publishes a failed status for any
 	// running service whose pod has a terminal failure, keeping the k8s

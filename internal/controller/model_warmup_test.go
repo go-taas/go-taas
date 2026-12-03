@@ -5,13 +5,16 @@ import (
 	"encoding/json"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	k8stesting "k8s.io/client-go/testing"
 
@@ -29,6 +32,7 @@ func testWarmupReconciler(objects ...runtime.Object) (*ModelWarmupReconciler, *d
 		localModelCacheGVR:     "LocalModelCacheList",
 		localModelNodeGVR:      "LocalModelNodeList",
 		jobGVR:                 "JobList",
+		podGVR:                 "PodList",
 	}, objects...)
 	return NewModelWarmupReconciler(dyn, mq.NewFake(), config.WarmupConfig{
 		Enabled: true,
@@ -561,4 +565,216 @@ func TestDeleteNodeGroupReturnsLookupError(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Error(t, reconciler.ApplyNodeGroup(context.Background(), mq.Message{Body: body}))
+}
+
+// seedTestCache builds a LocalModelCache that seeds from a PVC.
+func seedTestCache(name, id, sourceURI string) *unstructured.Unstructured {
+	return &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "serving.kserve.io/v1alpha1",
+		"kind":       "LocalModelCache",
+		"metadata": map[string]any{
+			"name":   name,
+			"labels": map[string]any{"go-taas.com/model-cache-id": id},
+		},
+		"spec": map[string]any{
+			"sourceModelUri": sourceURI,
+			"nodeGroups":     []any{"worker"},
+		},
+	}}
+}
+
+// seedTestNode builds a LocalModelNode with the cache pending.
+func seedTestNode(nodeName, cacheName, sourceURI string) *unstructured.Unstructured {
+	return &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "serving.kserve.io/v1alpha1",
+		"kind":       "LocalModelNode",
+		"metadata":   map[string]any{"name": nodeName},
+		"spec": map[string]any{
+			"localModels": []any{map[string]any{
+				"modelName":      cacheName,
+				"nodeGroup":      "worker",
+				"sourceModelUri": sourceURI,
+			}},
+		},
+	}}
+}
+
+// failSeedJob overwrites the seed Job with a failed status and the given UID,
+// the way the Kubernetes Job controller reports a pod that exited non-zero.
+func failSeedJob(t *testing.T, dyn *dynamicfake.FakeDynamicClient, jobName, uid string) {
+	t.Helper()
+	job, err := dyn.Resource(jobGVR).Namespace("taas").Get(context.Background(), jobName, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		job = &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "batch/v1",
+			"kind":       "Job",
+			"metadata":   map[string]any{"name": jobName, "namespace": "taas"},
+			"spec":       map[string]any{"template": map[string]any{"spec": map[string]any{}}},
+		}}
+		job.SetUID(types.UID(uid))
+		job.Object["status"] = map[string]any{"failed": int64(1)}
+		_, err = dyn.Resource(jobGVR).Namespace("taas").Create(context.Background(), job, metav1.CreateOptions{})
+		require.NoError(t, err)
+		return
+	}
+	require.NoError(t, err)
+	job.SetUID(types.UID(uid))
+	job.Object["status"] = map[string]any{"failed": int64(1)}
+	_, err = dyn.Resource(jobGVR).Namespace("taas").Update(context.Background(), job, metav1.UpdateOptions{})
+	require.NoError(t, err)
+}
+
+// allowSeedRetry clears the recorded backoff so the next scan may retry now.
+func allowSeedRetry(t *testing.T, reconciler *ModelWarmupReconciler, dyn *dynamicfake.FakeDynamicClient, cacheName string) {
+	t.Helper()
+	cache, err := dyn.Resource(localModelCacheGVR).Get(context.Background(), cacheName, metav1.GetOptions{})
+	require.NoError(t, err)
+	failures := seedFailures(cache)
+	for node, failure := range failures {
+		failure.NextRetry = time.Time{}
+		failures[node] = failure
+	}
+	require.NoError(t, reconciler.writeSeedFailures(context.Background(), cache, failures))
+}
+
+// TestSeedCachesBacksOffAfterFailedSeedJob proves a failed seed is accounted
+// once (not once per scan), that the failed Job is removed for a retry, and
+// that the retry waits for the backoff instead of recreating the pod at once.
+func TestSeedCachesBacksOffAfterFailedSeedJob(t *testing.T) {
+	sourceURI := "pvc://taas-model-weights/qwen/v1"
+	cacheName := "taas-model-cache-backoff"
+	cache := seedTestCache(cacheName, "cache-backoff", sourceURI)
+	node := seedTestNode("sd4090", cacheName, sourceURI)
+	reconciler, dyn := testWarmupReconciler(cache, node)
+	reconciler.seed = WarmupSeedConfig{Image: "registry/taas-transfer:test", Namespace: "taas", ServiceAccount: "taas-transfer"}
+	ctx := context.Background()
+
+	require.NoError(t, reconciler.seedCaches(ctx))
+	jobName := seedJobName(cacheName, "sd4090")
+	_, err := dyn.Resource(jobGVR).Namespace("taas").Get(ctx, jobName, metav1.GetOptions{})
+	require.NoError(t, err)
+
+	failSeedJob(t, dyn, jobName, "job-uid-1")
+	require.NoError(t, reconciler.seedCaches(ctx))
+
+	// The failure is accounted on the cache and the Job is gone so the retry
+	// can start clean.
+	updated, err := dyn.Resource(localModelCacheGVR).Get(ctx, cacheName, metav1.GetOptions{})
+	require.NoError(t, err)
+	failure := seedFailures(updated)["sd4090"]
+	assert.Equal(t, 1, failure.Attempts)
+	assert.False(t, failure.Terminal)
+	assert.NotEmpty(t, failure.LastError)
+	assert.False(t, failure.NextRetry.IsZero())
+	_, err = dyn.Resource(jobGVR).Namespace("taas").Get(ctx, jobName, metav1.GetOptions{})
+	assert.True(t, apierrors.IsNotFound(err), "the failed job should be removed for a retry")
+
+	// A second scan inside the backoff window must not recreate the Job: that
+	// is the loop that kept spawning pods.
+	require.NoError(t, reconciler.seedCaches(ctx))
+	_, err = dyn.Resource(jobGVR).Namespace("taas").Get(ctx, jobName, metav1.GetOptions{})
+	assert.True(t, apierrors.IsNotFound(err), "no new job before the backoff elapses")
+}
+
+// TestSeedCachesGivesUpAfterMaxAttempts proves a permanently failing seed
+// stops: after the retry budget the cache reports failed, the last Job is kept
+// for inspection, and further scans create no pods.
+func TestSeedCachesGivesUpAfterMaxAttempts(t *testing.T) {
+	sourceURI := "pvc://taas-model-weights/qwen/v1"
+	cacheName := "taas-model-cache-terminal"
+	cache := seedTestCache(cacheName, "cache-terminal", sourceURI)
+	node := seedTestNode("sd4090", cacheName, sourceURI)
+	reconciler, dyn := testWarmupReconciler(cache, node)
+	reconciler.seed = WarmupSeedConfig{Image: "registry/taas-transfer:test", Namespace: "taas", ServiceAccount: "taas-transfer"}
+	ctx := context.Background()
+	jobName := seedJobName(cacheName, "sd4090")
+
+	for attempt := 1; attempt <= seedMaxAttempts; attempt++ {
+		if attempt == 1 {
+			require.NoError(t, reconciler.seedCaches(ctx))
+		} else {
+			allowSeedRetry(t, reconciler, dyn, cacheName)
+			require.NoError(t, reconciler.seedCaches(ctx))
+		}
+		failSeedJob(t, dyn, jobName, fmt.Sprintf("job-uid-%d", attempt))
+		require.NoError(t, reconciler.seedCaches(ctx))
+	}
+
+	updated, err := dyn.Resource(localModelCacheGVR).Get(ctx, cacheName, metav1.GetOptions{})
+	require.NoError(t, err)
+	failure := seedFailures(updated)["sd4090"]
+	assert.True(t, failure.Terminal, "the seed must give up after the retry budget")
+	assert.Equal(t, seedMaxAttempts, failure.Attempts)
+	assert.Contains(t, failure.LastError, "seed job failed")
+
+	// The terminal Job is kept for inspection and no further pod is created.
+	jobs, err := dyn.Resource(jobGVR).Namespace("taas").List(ctx, metav1.ListOptions{})
+	require.NoError(t, err)
+	require.Len(t, jobs.Items, 1)
+	require.NoError(t, reconciler.seedCaches(ctx))
+	again, err := dyn.Resource(jobGVR).Namespace("taas").List(ctx, metav1.ListOptions{})
+	require.NoError(t, err)
+	assert.Len(t, again.Items, 1, "a terminal seed must not create another job")
+}
+
+// TestSeedFailureMessageQuotesTheTransferError proves the reported reason is
+// the transfer's own line (the operator needs the missing-bucket message, not
+// the Job's generic backoff-limit condition).
+func TestSeedFailureMessageQuotesTheTransferError(t *testing.T) {
+	sourceURI := "s3://taas/Qwen__Qwen3.6-27B-FP8"
+	cacheName := "taas-model-cache-msg"
+	cache := seedTestCache(cacheName, "cache-msg", sourceURI)
+	node := seedTestNode("sd4090", cacheName, sourceURI)
+	reconciler, dyn := testWarmupReconciler(cache, node)
+	reconciler.seed = WarmupSeedConfig{Image: "registry/taas-transfer:test", Namespace: "taas", ServiceAccount: "taas-transfer"}
+	ctx := context.Background()
+	jobName := seedJobName(cacheName, "sd4090")
+	failSeedJob(t, dyn, jobName, "job-uid-msg")
+
+	// A failed pod whose log carries the transfer's error.
+	pod := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "v1",
+		"kind":       "Pod",
+		"metadata": map[string]any{
+			"name":      "seed-pod-1",
+			"namespace": "taas",
+			"labels":    map[string]any{"job-name": jobName},
+		},
+		"status": map[string]any{"phase": "Failed"},
+	}}
+	_, err := dyn.Resource(podGVR).Namespace("taas").Create(ctx, pod, metav1.CreateOptions{})
+	require.NoError(t, err)
+	reconciler.SetSeedLogReader(func(context.Context, string, string) (string, error) {
+		return "starting copy\nERROR transfer failed {\"err\": \"The specified bucket does not exist\"}\n", nil
+	})
+
+	job, err := dyn.Resource(jobGVR).Namespace("taas").Get(ctx, jobName, metav1.GetOptions{})
+	require.NoError(t, err)
+	message := reconciler.seedFailureMessage(ctx, job)
+	assert.Contains(t, message, "The specified bucket does not exist")
+}
+
+// TestReportCachesReportsTerminalSeedFailure proves the console sees the
+// failure state and reason instead of a cache that says "warming" forever.
+func TestReportCachesReportsTerminalSeedFailure(t *testing.T) {
+	sourceURI := "s3://taas/Qwen__Qwen3.6-27B-FP8"
+	cacheName := "taas-model-cache-report"
+	cache := seedTestCache(cacheName, "cache-report", sourceURI)
+	reconciler, _ := testWarmupReconciler(cache)
+	ctx := context.Background()
+	failures := map[string]seedFailure{
+		"sd4090": {Attempts: seedMaxAttempts, Terminal: true,
+			LastError: "The specified bucket does not exist"},
+	}
+	require.NoError(t, reconciler.writeSeedFailures(ctx, cache, failures))
+
+	var captured warmup.Status
+	require.NoError(t, reconciler.client.Subscribe(ctx, mq.DefaultSubjects().ModelWarmupStatus, func(msg mq.Message) error {
+		return json.Unmarshal(msg.Body, &captured)
+	}))
+	require.NoError(t, reconciler.reportCaches(ctx))
+
+	assert.Equal(t, warmup.StateFailed, captured.State)
+	assert.Contains(t, captured.Message, "seed failed on sd4090")
+	assert.Contains(t, captured.Message, "specified bucket does not exist")
 }

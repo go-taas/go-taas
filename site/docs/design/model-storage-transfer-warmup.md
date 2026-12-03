@@ -140,6 +140,18 @@ credentials: the controller's seed Job covers both `pvc://` sources and
 configured object-store URIs, projecting the backend Secret from the
 inference namespace.
 
+A seed that cannot succeed is retried a **bounded** number of times: three
+attempts with 30s/1m pauses, counted on the `LocalModelCache` under the
+`go-taas.com/seed-failures` annotation (the failed Job is deleted between
+attempts, so the Job itself cannot hold the count). The last failure is
+reported as the cache entry's `failed` state with the transfer's own error
+line, read from the seed pod's log — a missing bucket, a denied credential —
+because the Job's condition only says "backoff limit exceeded". After the
+last attempt the failed Job is kept for inspection and no further pod is
+created; re-warming (or cancelling) the model starts a new cache with a clean
+budget. Without the bound, a permanently failing source would recreate one
+pod per scan forever.
+
 ## 4. Stateless transfer jobs
 
 ### 4.1 Flow

@@ -6,10 +6,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"sort"
 	"strings"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -18,6 +20,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
 
 	"github.com/go-taas/go-taas/pkg/config"
 	"github.com/go-taas/go-taas/pkg/logger"
@@ -32,6 +35,7 @@ var (
 	localModelCacheGVR     = schema.GroupVersionResource{Group: "serving.kserve.io", Version: "v1alpha1", Resource: "localmodelcaches"}
 	localModelNodeGVR      = schema.GroupVersionResource{Group: "serving.kserve.io", Version: "v1alpha1", Resource: "localmodelnodes"}
 	jobGVR                 = schema.GroupVersionResource{Group: "batch", Version: "v1", Resource: "jobs"}
+	podGVR                 = schema.GroupVersionResource{Version: "v1", Resource: "pods"}
 )
 
 const (
@@ -74,6 +78,11 @@ type ModelWarmupReconciler struct {
 	interval  time.Duration
 	seed      WarmupSeedConfig
 	storage   storage.Config
+	// seedLogs reads the tail of a failed seed pod's log so the reported
+	// failure names the transfer's own reason (a missing bucket, a denied
+	// credential) instead of the Job's generic backoff-limit message. Nil
+	// falls back to the Job condition.
+	seedLogs SeedLogReader
 }
 
 // NewModelWarmupReconciler builds the warmup reconciler.
@@ -86,6 +95,33 @@ func NewModelWarmupReconciler(dynamicClient dynamic.Interface, client mq.Client,
 		interval:  15 * time.Second,
 		seed:      seed,
 		storage:   storageCfg,
+	}
+}
+
+// SeedLogReader returns the tail of one seed Job pod's log.
+type SeedLogReader func(ctx context.Context, namespace, podName string) (string, error)
+
+// SetSeedLogReader installs the log reader used to explain a failed seed.
+func (r *ModelWarmupReconciler) SetSeedLogReader(read SeedLogReader) { r.seedLogs = read }
+
+// NewPodTailReader returns a SeedLogReader backed by the Kubernetes logs API.
+// The controller already reads pod logs for the service-logs page, so the
+// warmup reconciler reuses the same permission.
+func NewPodTailReader(clientset kubernetes.Interface) SeedLogReader {
+	return func(ctx context.Context, namespace, podName string) (string, error) {
+		stream, err := clientset.CoreV1().Pods(namespace).GetLogs(podName, &corev1.PodLogOptions{
+			Container: "warm-seed",
+			TailLines: int64Ptr(20),
+		}).Stream(ctx)
+		if err != nil {
+			return "", err
+		}
+		defer func() { _ = stream.Close() }()
+		data, err := io.ReadAll(io.LimitReader(stream, 8<<10))
+		if err != nil {
+			return "", err
+		}
+		return string(data), nil
 	}
 }
 
@@ -557,16 +593,34 @@ func (r *ModelWarmupReconciler) seedCaches(ctx context.Context) error {
 				}
 			}
 		}
+		failures := seedFailures(cache)
 		for j := range nodes.Items {
 			node := &nodes.Items[j]
 			hostPath, modelName, ok := r.seedTarget(ctx, node, cacheName, allowed)
 			if !ok {
 				continue
 			}
+			nodeName := node.GetName()
 			if nodeHasModel(node, cacheName) {
+				if _, tracked := failures[nodeName]; tracked {
+					delete(failures, nodeName)
+					if err := r.writeSeedFailures(ctx, cache, failures); err != nil {
+						return err
+					}
+				}
 				continue
 			}
-			if err := r.ensureSeedJob(ctx, cacheName, modelName, node.GetName(), hostPath, source); err != nil {
+			failure := failures[nodeName]
+			if failure.Terminal {
+				// The retry budget is spent: the cache entry reports the
+				// failure and no new pod is created until the warmup is
+				// cancelled or re-triggered.
+				continue
+			}
+			if !failure.NextRetry.IsZero() && time.Now().UTC().Before(failure.NextRetry) {
+				continue
+			}
+			if err := r.ensureSeedJob(ctx, cache, modelName, nodeName, hostPath, source, failures); err != nil {
 				return err
 			}
 		}
@@ -707,10 +761,147 @@ func nodeHasModel(node *unstructured.Unstructured, cacheName string) bool {
 	return state == "ModelDownloaded"
 }
 
+// seedFailureAnnotation records per-node seed attempts on the LocalModelCache.
+// It keeps the retry budget across scans (a failed Job is deleted, so the Job
+// itself cannot hold the count) and is scoped to the cache: cancelling or
+// re-warming the model creates a new cache, which starts with a clean slate.
+const seedFailureAnnotation = "go-taas.com/seed-failures"
+
+// Seed retry budget. Three attempts with a growing pause turn a permanent
+// failure (a missing bucket, a wrong credential) into one failed cache entry
+// instead of a Job that recreates its pod every scan forever.
+const (
+	seedMaxAttempts = 3
+	seedRetryBase   = 30 * time.Second
+	seedRetryMax    = 5 * time.Minute
+)
+
+// seedFailure is one cache/node pair's seed state.
+type seedFailure struct {
+	Attempts   int       `json:"attempts"`
+	LastError  string    `json:"lastError,omitempty"`
+	NextRetry  time.Time `json:"nextRetry,omitempty"`
+	LastJobUID string    `json:"lastJobUID,omitempty"`
+	Terminal   bool      `json:"terminal,omitempty"`
+}
+
+// seedRetryDelay is the pause before attempt n: 30s, 1m, 2m, capped at 5m.
+func seedRetryDelay(attempt int) time.Duration {
+	if attempt < 1 {
+		attempt = 1
+	}
+	delay := seedRetryBase << (attempt - 1)
+	if delay > seedRetryMax {
+		delay = seedRetryMax
+	}
+	return delay
+}
+
+// seedFailures parses the per-node failure state off the cache annotation.
+func seedFailures(cache *unstructured.Unstructured) map[string]seedFailure {
+	failures := map[string]seedFailure{}
+	raw := strings.TrimSpace(cache.GetAnnotations()[seedFailureAnnotation])
+	if raw == "" {
+		return failures
+	}
+	if err := json.Unmarshal([]byte(raw), &failures); err != nil {
+		logger.S().Warnw("controller: unreadable seed failure annotation, resetting",
+			"cache", cache.GetName(), "err", err)
+		return map[string]seedFailure{}
+	}
+	return failures
+}
+
+// writeSeedFailures persists the failure state on the cache and reflects it on
+// the local copy so the caller keeps a consistent view.
+func (r *ModelWarmupReconciler) writeSeedFailures(ctx context.Context, cache *unstructured.Unstructured, failures map[string]seedFailure) error {
+	annotations := map[string]any{seedFailureAnnotation: nil}
+	if len(failures) > 0 {
+		body, err := json.Marshal(failures)
+		if err != nil {
+			return err
+		}
+		annotations[seedFailureAnnotation] = string(body)
+	}
+	patch, err := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": annotations}})
+	if err != nil {
+		return err
+	}
+	if _, err := r.dynamic.Resource(localModelCacheGVR).Patch(ctx, cache.GetName(), types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
+		return fmt.Errorf("controller: record seed failure on cache %s: %w", cache.GetName(), err)
+	}
+	current := cache.GetAnnotations()
+	if current == nil {
+		current = map[string]string{}
+	}
+	if len(failures) > 0 {
+		body, _ := json.Marshal(failures)
+		current[seedFailureAnnotation] = string(body)
+	} else {
+		delete(current, seedFailureAnnotation)
+	}
+	cache.SetAnnotations(current)
+	return nil
+}
+
+// seedFailureMessage builds the operator-facing reason for a failed seed Job:
+// the transfer's own log line when it can be read, the Job's condition
+// otherwise.
+func (r *ModelWarmupReconciler) seedFailureMessage(ctx context.Context, job *unstructured.Unstructured) string {
+	if r.seedLogs != nil {
+		pods, err := r.dynamic.Resource(podGVR).Namespace(r.seed.Namespace).List(ctx, metav1.ListOptions{
+			LabelSelector: "job-name=" + job.GetName(),
+		})
+		if err == nil {
+			for i := range pods.Items {
+				pod := &pods.Items[i]
+				status, _ := pod.Object["status"].(map[string]any)
+				phase, _ := status["phase"].(string)
+				if phase != "Failed" {
+					continue
+				}
+				text, logErr := r.seedLogs(ctx, r.seed.Namespace, pod.GetName())
+				if logErr != nil {
+					continue
+				}
+				if line := lastLogLine(text); line != "" {
+					return line
+				}
+			}
+		}
+	}
+	status, _ := job.Object["status"].(map[string]any)
+	if conditions, ok := status["conditions"].([]any); ok {
+		for _, entry := range conditions {
+			condition, ok := entry.(map[string]any)
+			if !ok {
+				continue
+			}
+			if value, _ := condition["type"].(string); value != "Failed" {
+				continue
+			}
+			if message, _ := condition["message"].(string); strings.TrimSpace(message) != "" {
+				message = strings.TrimSpace(message)
+				if len(message) > seedFailureMessageMaxLen {
+					message = message[:seedFailureMessageMaxLen] + "…"
+				}
+				return message
+			}
+		}
+	}
+	return "seed job failed"
+}
+
+// seedFailureMessageMaxLen bounds the reason quoted on the cache entry.
+const seedFailureMessageMaxLen = 300
+
 // ensureSeedJob creates the one-shot copy Job for a node, or completes it by
 // marking the node downloaded once the Job succeeded. A failed Job is
-// deleted so the next scan can retry from a clean pod.
-func (r *ModelWarmupReconciler) ensureSeedJob(ctx context.Context, cacheName, modelName, nodeName, hostPath string, source warmupSeedSource) error {
+// retried a bounded number of times (see seedMaxAttempts): the attempts are
+// recorded on the cache, the Job is only recreated after a backoff, and after
+// the last attempt it is kept for inspection instead of being recreated.
+func (r *ModelWarmupReconciler) ensureSeedJob(ctx context.Context, cache *unstructured.Unstructured, modelName, nodeName, hostPath string, source warmupSeedSource, failures map[string]seedFailure) error {
+	cacheName := cache.GetName()
 	name := seedJobName(cacheName, nodeName)
 	resourceAPI := r.dynamic.Resource(jobGVR)
 	existing, err := resourceAPI.Namespace(r.seed.Namespace).Get(ctx, name, metav1.GetOptions{})
@@ -719,11 +910,16 @@ func (r *ModelWarmupReconciler) ensureSeedJob(ctx context.Context, cacheName, mo
 		succeeded := nestedInt64(status, "succeeded")
 		failed := nestedInt64(status, "failed")
 		if succeeded > 0 {
+			if _, tracked := failures[nodeName]; tracked {
+				delete(failures, nodeName)
+				if err := r.writeSeedFailures(ctx, cache, failures); err != nil {
+					return err
+				}
+			}
 			return r.markNodeDownloaded(ctx, nodeName, cacheName)
 		}
 		if failed > 0 {
-			_ = resourceAPI.Namespace(r.seed.Namespace).Delete(ctx, name, metav1.DeleteOptions{})
-			return nil
+			return r.recordSeedFailure(ctx, cache, existing, nodeName, failures)
 		}
 		// A running Job keeps going; the next scan observes its outcome.
 		return nil
@@ -756,7 +952,7 @@ func (r *ModelWarmupReconciler) ensureSeedJob(ctx context.Context, cacheName, mo
 	if err != nil {
 		return err
 	}
-	backoff := int64(1)
+	backoff := int64(0)
 	ttl := int64(3600)
 	job := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "batch/v1",
@@ -831,6 +1027,65 @@ func (r *ModelWarmupReconciler) ensureSeedJob(ctx context.Context, cacheName, mo
 	}
 	logger.S().Infow("controller: model warmup seed job created", "cache", cacheName, "node", nodeName, "job", name)
 	return nil
+}
+
+// recordSeedFailure accounts one failed seed Job for a cache/node pair: it
+// increments the attempt count, stores the transfer's own error, and either
+// schedules a retry (deleting the Job so the next attempt starts clean) or
+// gives up and keeps the Job for inspection. Giving up is what stops a
+// permanently failing seed from recreating a pod every scan.
+func (r *ModelWarmupReconciler) recordSeedFailure(ctx context.Context, cache *unstructured.Unstructured, job *unstructured.Unstructured, nodeName string, failures map[string]seedFailure) error {
+	failure := failures[nodeName]
+	if failure.LastJobUID == string(job.GetUID()) {
+		// Already accounted for: either the retry Job is waiting for its
+		// pause, or this is the terminal Job kept for inspection.
+		return nil
+	}
+	failure.Attempts++
+	failure.LastJobUID = string(job.GetUID())
+	failure.LastError = r.seedFailureMessage(ctx, job)
+	if failure.Attempts >= seedMaxAttempts {
+		failure.Terminal = true
+		failure.NextRetry = time.Time{}
+		failures[nodeName] = failure
+		if err := r.writeSeedFailures(ctx, cache, failures); err != nil {
+			return err
+		}
+		logger.S().Errorw("controller: model warmup seed failed permanently, giving up",
+			"cache", cache.GetName(), "node", nodeName, "attempts", failure.Attempts, "err", failure.LastError)
+		return nil
+	}
+	failure.NextRetry = time.Now().UTC().Add(seedRetryDelay(failure.Attempts))
+	failures[nodeName] = failure
+	if err := r.writeSeedFailures(ctx, cache, failures); err != nil {
+		return err
+	}
+	logger.S().Warnw("controller: model warmup seed failed, retrying after backoff",
+		"cache", cache.GetName(), "node", nodeName, "attempts", failure.Attempts,
+		"next_retry", failure.NextRetry, "err", failure.LastError)
+	// Delete the failed Job so the next attempt creates a fresh one; the
+	// attempt counter lives on the cache, not on the Job.
+	_ = r.dynamic.Resource(jobGVR).Namespace(r.seed.Namespace).Delete(ctx, job.GetName(), metav1.DeleteOptions{})
+	return nil
+}
+
+// worstSeedFailure picks the failure to report: a terminal one wins, then the
+// most recent non-empty error.
+func worstSeedFailure(failures map[string]seedFailure) (string, seedFailure, bool) {
+	var (
+		chosenNode string
+		chosen     seedFailure
+		found      bool
+	)
+	for node, failure := range failures {
+		switch {
+		case failure.Terminal && !chosen.Terminal:
+			chosenNode, chosen, found = node, failure, true
+		case failure.Terminal == chosen.Terminal && failure.Attempts > chosen.Attempts:
+			chosenNode, chosen, found = node, failure, true
+		}
+	}
+	return chosenNode, chosen, found
 }
 
 // markNodeDownloaded records the cache as present on a node.
@@ -1051,6 +1306,15 @@ func (r *ModelWarmupReconciler) reportCaches(ctx context.Context) error {
 		}
 		if status.State == warmup.StateReady {
 			status.Message = ""
+		} else if nodeName, failure, found := worstSeedFailure(seedFailures(cache)); found {
+			// The seed Job's failure is the reason this cache is not warming
+			// any further: report it instead of a silent "warming" forever.
+			if failure.Terminal {
+				status.State = warmup.StateFailed
+				status.Message = fmt.Sprintf("seed failed on %s: %s", nodeName, failure.LastError)
+			} else if failure.LastError != "" {
+				status.Message = fmt.Sprintf("retrying seed on %s: %s", nodeName, failure.LastError)
+			}
 		}
 		body, err := json.Marshal(&status)
 		if err != nil {
