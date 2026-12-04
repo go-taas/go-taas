@@ -1,3 +1,15 @@
+# [1.139.0](https://github.com/go-taas/go-taas/compare/v1.138.0...v1.139.0) (2026-12-04)
+
+
+### Bug Fixes
+
+* **web:** keep long values inside their spec-grid column ([8a3e938](https://github.com/go-taas/go-taas/commit/8a3e93899bfc644c181477f4285aa228e487f6d0))
+
+
+### Features
+
+* **infer,web:** adjust spec without TP/PP and lock the vGPU shape ([e94c5b1](https://github.com/go-taas/go-taas/commit/e94c5b1ec7a8b36bd792e9dc61c20ab58af8697e))
+
 # [1.138.0](https://github.com/go-taas/go-taas/compare/v1.137.1...v1.138.0) (2026-12-04)
 
 
