@@ -106,10 +106,9 @@ server projects that snapshot into the accelerator cache and the vGPU membership
 ### 4.3 vGPU service (`services/vgpu`)
 
 - Membership matching reads `node_labels` (fallback `labels`), so any operator selector
-  matches. `TemplateAllocation` reports allocated slices and the free slice capacity
-  derived from the pool's slots (previously free was always zero), and `Utilization`
-  divides allocated slot-memory by the pool's total slot-memory (previously the total
-  was never accumulated and utilisation was always 0).
+  matches. `Utilization` divides the member nodes' allocated vGPU slots by their total
+  slot capacity (previously the total was never accumulated, so every pool read 0); the
+  detail page shows the same value, so list and detail agree.
 
 ### 4.4 Console (`web`)
 

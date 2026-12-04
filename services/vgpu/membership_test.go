@@ -52,8 +52,10 @@ func TestMembershipUtilization(t *testing.T) {
 			}},
 		},
 	})
-	// No total memory is tracked in the projection, so utilization is 0.
-	assert.Equal(t, int64(0), proj.Utilization("pool-a", "go-taas.com/vgpu-pool", "pool-a"))
+	// The snapshot carries neither slot counts nor card memory: the last
+	// fallback measures the cards that carry slices, so the only card in the
+	// pool is fully used.
+	assert.Equal(t, int64(100), proj.Utilization("pool-a", "go-taas.com/vgpu-pool", "pool-a"))
 }
 
 func TestMembershipConsumerRun(_ *testing.T) {
@@ -111,4 +113,49 @@ func TestMembershipMatchesAnyNodeLabel(t *testing.T) {
 	assert.Len(t, proj.Nodes("pool", "gpu", "on"), 1)
 	// A snapshot from an older Controller still resolves through labels.
 	assert.Equal(t, int64(1), proj.NodeCount("pool-legacy", "go-taas.com/vgpu-pool", "pool-legacy"))
+}
+
+// TestMembershipUtilizationUsesSliceCapacity pins the pool utilization: it is
+// the member nodes' allocated slice capacity over their total slice capacity,
+// so a pool with two of twenty slices used reads 10%, not the 0% the old
+// memory-only accumulator produced (it never accumulated a total).
+func TestMembershipUtilizationUsesSliceCapacity(t *testing.T) {
+	proj := NewMembershipProjection()
+	proj.Replace(map[string]*acceleratorNode{
+		"n1": {
+			NodeID: "n1", Name: "node-a", NodeLabels: map[string]string{"gpu": "on"},
+			VGPUSlicing: true, VGPUSlotsTotal: 20, VGPUSlotsAllocated: 2,
+		},
+		"n2": {
+			NodeID: "n2", Name: "node-b", NodeLabels: map[string]string{"gpu": "on"},
+			VGPUSlicing: true, VGPUSlotsTotal: 10, VGPUSlotsAllocated: 0,
+		},
+		"n3": {
+			// Not a pool member: its capacity must not dilute the pool.
+			NodeID: "n3", NodeLabels: map[string]string{"gpu": "off"},
+			VGPUSlicing: true, VGPUSlotsTotal: 100, VGPUSlotsAllocated: 100,
+		},
+	})
+	// 2 of 30 slices used.
+	assert.EqualValues(t, 6, proj.Utilization("pool", "gpu", "on"))
+
+	// A snapshot without slot counts falls back to allocated card memory.
+	legacy := NewMembershipProjection()
+	legacy.Replace(map[string]*acceleratorNode{
+		"n1": {
+			NodeID: "n1", NodeLabels: map[string]string{"gpu": "on"},
+			GPUs: []acceleratorGPU{
+				{MemoryMib: 24564, Slices: []sliceAllocation{{TemplateName: "small", MemoryGiB: 8}}},
+				{MemoryMib: 24564, Slices: []sliceAllocation{{TemplateName: "small", MemoryGiB: 8}}},
+			},
+		},
+	})
+	assert.EqualValues(t, 33, legacy.Utilization("pool", "gpu", "on"))
+
+	// No capacity at all reads 0 rather than dividing by zero.
+	empty := NewMembershipProjection()
+	empty.Replace(map[string]*acceleratorNode{
+		"n1": {NodeID: "n1", NodeLabels: map[string]string{"gpu": "on"}},
+	})
+	assert.EqualValues(t, 0, empty.Utilization("pool", "gpu", "on"))
 }

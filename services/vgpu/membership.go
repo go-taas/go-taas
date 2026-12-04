@@ -25,6 +25,13 @@ type acceleratorNode struct {
 	NodeLabels map[string]string `json:"node_labels,omitempty"`
 	GPUs       []acceleratorGPU  `json:"gpus"`
 	Health     string            `json:"health"`
+	// The vGPU projection from the same snapshot: a HAMi node's card
+	// resource counts slices, and these carry the slice capacity the pool
+	// utilization is measured against.
+	VGPUSlicing        bool  `json:"vgpu_slicing,omitempty"`
+	PhysicalCards      int64 `json:"physical_cards,omitempty"`
+	VGPUSlotsTotal     int64 `json:"vgpu_slots_total,omitempty"`
+	VGPUSlotsAllocated int64 `json:"vgpu_slots_allocated,omitempty"`
 }
 
 // hasLabel reports whether the node carries the pool selector. A snapshot
@@ -48,6 +55,10 @@ type acceleratorGPU struct {
 	Slices    []sliceAllocation `json:"slices"`
 	Allocated bool              `json:"allocated"`
 	Free      bool              `json:"free"`
+	// MemoryMib and SlotsTotal are the card's physical capacity, used by
+	// the memory fallback when a snapshot predates the vGPU projection.
+	MemoryMib  int64 `json:"memory_mib,omitempty"`
+	SlotsTotal int64 `json:"slots_total,omitempty"`
 }
 
 // sliceAllocation is one allocated slice on a physical GPU (feature
@@ -145,21 +156,50 @@ func (p *MembershipProjection) TemplateAllocation(_ string, labelKey, labelValue
 func (p *MembershipProjection) Utilization(_ string, labelKey, labelValue string) int64 {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	var totalMem, allocatedMem int64
+	var slotsTotal, slotsAllocated int64
+	var totalCards, usedCards int64
+	var totalMemMiB, allocatedMemMiB int64
 	for _, n := range p.nodes {
 		if !n.hasLabel(labelKey, labelValue) {
 			continue
 		}
+		// The schedulable unit of a vGPU node is the slice: the pool is as
+		// busy as its slice capacity says. Slice counts are the exact
+		// measure (a card's slices are not all carved to the same size);
+		// memory is the fallback for a snapshot that predates the vGPU
+		// projection.
+		slotsTotal += n.VGPUSlotsTotal
+		slotsAllocated += n.VGPUSlotsAllocated
 		for _, g := range n.GPUs {
+			totalCards++
+			if len(g.Slices) > 0 {
+				usedCards++
+			}
+			totalMemMiB += g.MemoryMib
 			for _, s := range g.Slices {
-				allocatedMem += s.MemoryGiB
+				allocatedMemMiB += s.MemoryGiB * 1024
 			}
 		}
 	}
-	if totalMem <= 0 {
-		return 0
+	pct := func(used, total int64) int64 {
+		if total <= 0 {
+			return 0
+		}
+		value := used * 100 / total
+		if value > 100 {
+			return 100
+		}
+		return value
 	}
-	return allocatedMem * 100 / totalMem
+	if slotsTotal > 0 {
+		return pct(slotsAllocated, slotsTotal)
+	}
+	if totalMemMiB > 0 && allocatedMemMiB > 0 {
+		return pct(allocatedMemMiB, totalMemMiB)
+	}
+	// Last fallback: a snapshot with neither slot counts nor card memory can
+	// still say which cards carry slices.
+	return pct(usedCards, totalCards)
 }
 
 // MembershipConsumer subscribes to the accelerator.inventory subject and

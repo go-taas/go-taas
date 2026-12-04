@@ -109,7 +109,7 @@ This feature adds a **vGPU slicing pool**: the operator designates a set of node
 ### FR3 — Capacity accounting (admin)
 
 - **FR3.1** The pool detail page shows, per physical GPU on each member node, the allocated slices (which template, which service) and the free capacity (remaining memory/compute). A physical GPU is `full` when no template fits in the remaining memory/compute.
-- **FR3.2** The pool list page shows aggregate allocation per template: "small: 12/20 allocated", "medium: 3/8", etc., plus a pool-level utilization bar (allocated memory / total pool memory).
+- **FR3.2** The pool list page shows aggregate allocation per template: "small: 12/20 allocated", "medium: 3/8", etc., plus a pool-level utilization bar. Utilization is measured in the pool's schedulable unit: the member nodes' **allocated vGPU slices over their total slice capacity** (a card's slices are not all carved to the same size, so slices — not card memory — are the exact measure); a snapshot that predates the vGPU projection falls back to allocated card memory over total card memory. The detail page shows the same value in its overview, so list and detail never disagree.
 - **FR3.3** Capacity is a projection of the accelerator-inventory snapshot (the Controller's own slice accounting), not a separate database table (D7 — capacity telemetry).
 
 ### FR4 — vGPU-aware deployment (admin)
@@ -291,6 +291,7 @@ Error codes (`pkg/errors/codes.go`):
 | AC12 | A session without the required role receives **10036** and the admin page shows the standard permission-denied state with a link back to `/admin` | Nightwatch E2E |
 | AC13 | **States**: both admin pages provide loading, empty, error and permission-denied states as specified; the deploy form provides loading, empty (no usable pool) and error states | Nightwatch E2E |
 | AC14 | **Any node label**: a pool whose selector is a non-platform label (e.g. HAMi's `gpu=on`) reports the matching nodes; the create dialog hints that any node label is accepted | vGPU FVT + Nightwatch E2E |
+| AC15 | **Utilization**: a pool whose member nodes report 2 of 20 vGPU slices used shows 10% in both the list and the detail overview; non-member nodes never contribute to the numerator or the denominator | Unit test + vGPU FVT + Nightwatch E2E |
 
 ---
 

@@ -209,10 +209,17 @@ func TestFVTvgpuPoolMembershipMatchesAnyNodeLabel(t *testing.T) {
 			"node_id": "n1", "name": "node01", "health": "healthy",
 			"node_labels": map[string]string{"gpu": "on", "kubernetes.io/hostname": "node01"},
 			"labels":      map[string]string{"nvidia.com/gpu.product": "NVIDIA-GeForce-RTX-4090"},
+			// The vGPU projection the Controller now publishes: two of this
+			// node's twenty slices are in use, so the pool utilises 10%.
+			"vgpu_slicing": true, "physical_cards": 2,
+			"vgpu_slots_total": 20, "vgpu_slots_allocated": 2,
 		},
 		{
 			"node_id": "n2", "name": "node02", "health": "healthy",
 			"node_labels": map[string]string{"gpu": "off"},
+			// A non-member that is fully used must not change the pool.
+			"vgpu_slicing": true, "physical_cards": 2,
+			"vgpu_slots_total": 20, "vgpu_slots_allocated": 20,
 		},
 	})
 
@@ -232,11 +239,13 @@ func TestFVTvgpuPoolMembershipMatchesAnyNodeLabel(t *testing.T) {
 	pools, _ := body["pools"].([]any)
 	require.Len(t, pools, 1)
 	assert.Equal(t, "1", pools[0].(map[string]any)["nodeCount"])
+	assert.Equal(t, "10", pools[0].(map[string]any)["utilizationPct"], "list utilization")
 	assert.Equal(t, poolID, pools[0].(map[string]any)["poolId"])
 
 	code, body = env.call(t, http.MethodGet, "/api/v1/admin/vgpu-pools/"+poolID, nil, true)
 	require.Equal(t, http.StatusOK, code, "get: %v", body)
 	assert.Equal(t, "1", body["pool"].(map[string]any)["nodeCount"])
+	assert.Equal(t, "10", body["pool"].(map[string]any)["utilizationPct"])
 	nodes, _ := body["nodes"].([]any)
 	require.Len(t, nodes, 1)
 	assert.Equal(t, "node01", nodes[0].(map[string]any)["name"])
