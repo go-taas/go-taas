@@ -247,7 +247,7 @@ export default function AutoscalingPage() {
             )}
           </div>
         </div>
-        <div className="dialog-actions">
+        <div className="deploy-actions">
           <button className="secondary" data-testid="as-reset" onClick={reset}>
             {t('autoscaling.reset')}
           </button>

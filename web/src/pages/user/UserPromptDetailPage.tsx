@@ -200,7 +200,7 @@ export default function UserPromptDetailPage() {
               <label>{t('prompts.colVariables')}</label>
               <input value={editVariables} data-testid="prompt-edit-variables" onChange={(e) => setEditVariables(e.target.value)} />
             </div>
-            <div className="dialog-actions">
+            <div className="deploy-actions">
               <button disabled={saving} data-testid="prompt-save" onClick={() => void save()}>
                 {t('common.save')}
               </button>
@@ -277,7 +277,7 @@ export default function UserPromptDetailPage() {
 
       <div className="panel">
         <h3>{t('common.actions')}</h3>
-        <div className="dialog-actions">
+        <div className="deploy-actions">
           <button
             className="secondary"
             data-testid="prompt-open-playground"

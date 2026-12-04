@@ -112,7 +112,7 @@ export default function OrgSettingsPage() {
             </div>
           </>
         )}
-        <div className="dialog-actions">
+        <div className="deploy-actions">
           <RequiredStatus missing={displayName.trim() ? [] : [t('orgSettings.displayName')]} />
           <button
             data-testid="org-settings-save"

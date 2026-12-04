@@ -168,7 +168,7 @@ export default function AdminBatchDetailPage() {
 
       <div className="panel">
         <h3>{t('common.actions')}</h3>
-        <div className="dialog-actions">
+        <div className="deploy-actions">
           <button
             className="danger"
             disabled={!canCancel(job.status) || busy}

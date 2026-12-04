@@ -286,7 +286,7 @@ export default function ProfilePage() {
             />
           </div>
         </div>
-        <div className="dialog-actions">
+        <div className="deploy-actions">
           <button data-testid="profile-save" disabled={saving} onClick={() => void save()}>
             {saving ? t('common.working') : t('profile.save')}
           </button>

@@ -921,6 +921,16 @@ module.exports = {
     browser.click('[data-testid="engine-template-create"]');
     browser.waitForElementPresent('[data-testid="engine-template-panel"]', 10000, 'templates: inline panel');
     browser.waitForElementPresent('[data-testid="tpl-name"]', 10000, 'templates: name field in the panel');
+    // The submit row is the storage page's action row (right-aligned with a
+    // rule), not the dialog-only one that would render unstyled in a panel.
+    browser.assert.elementPresent(
+      '[data-testid="engine-template-panel"] .deploy-actions [data-testid="tpl-save"]',
+      'templates: save button in the storage-style action row',
+    );
+    browser.assert.not.elementPresent(
+      '[data-testid="engine-template-panel"] .dialog-actions',
+      'templates: the dialog-only action row is not used inline',
+    );
     browser.assert.not.elementPresent(
       '[data-testid="engine-template-dialog"]',
       'templates: no modal dialog opened',

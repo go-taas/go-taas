@@ -208,7 +208,7 @@ export default function UserBatchDetailPage() {
 
       <div className="panel">
         <h3>{t('common.actions')}</h3>
-        <div className="dialog-actions">
+        <div className="deploy-actions">
           <button
             className="secondary"
             disabled={job.status !== 'completed'}

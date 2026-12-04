@@ -141,7 +141,7 @@ export default function FaultDetailPage() {
       {!resolved && (
         <div className="panel" style={{ marginBottom: 16 }}>
           <h3 style={{ marginTop: 0 }}>{t('fault.recoveryActions')}</h3>
-          <div className="dialog-actions">
+          <div className="deploy-actions">
             <button className="secondary" data-testid="fault-action-restart" onClick={() => trigger('restart')}>
               {t('fault.restart')}
             </button>

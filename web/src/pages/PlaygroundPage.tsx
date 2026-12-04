@@ -124,7 +124,7 @@ export default function PlaygroundPage() {
             placeholder={t('playground.placeholderPrompt')}
           />
         </div>
-        <div className="dialog-actions">
+        <div className="deploy-actions">
           <button
             data-testid="playground-send"
             disabled={!canSend}

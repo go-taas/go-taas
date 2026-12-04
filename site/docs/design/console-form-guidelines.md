@@ -128,6 +128,12 @@ or more actions stay compact and right-aligned next to each other; bare
 buttons as siblings of the title spread across the row because the header
 uses `space-between`. This applies to every page, list and detail alike.
 
+**Action rows.** A form's submit row uses `.deploy-actions`: right-aligned,
+with a rule above it and the "still empty" status on the left — the rhythm
+every storage/model upload panel uses. `.dialog-actions` is scoped to
+`.dialog` (its spacing and sticky footer only apply inside one), so an inline
+panel or card must not borrow it: the row would render unstyled.
+
 ### 3.3 Which form gets what
 
 | Form | Tiers | Sections | Status row |
@@ -173,6 +179,9 @@ numbered sections: numbering three fields would add ceremony, not clarity.
   dialog, and the two-column grid collapses as before.
 - **AC10** A page header renders its actions in one right-aligned `toolbar`
   group; no page puts two bare buttons next to the title.
+- **AC11** Every inline panel or card form renders its submit row with
+  `.deploy-actions`; `.dialog-actions` appears only inside a dialog. The
+  template create panel matches the storage page's button row exactly.
 
 ## 5. Implementation Notes
 

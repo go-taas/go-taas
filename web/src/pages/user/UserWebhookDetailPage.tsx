@@ -219,7 +219,7 @@ export default function UserWebhookDetailPage() {
                 <dt>{t('common.created')}</dt>
                 <dd>{formatTime(webhook.createdAt)}</dd>
               </dl>
-              <div className="dialog-actions">
+              <div className="deploy-actions">
                 <button className="secondary" disabled={busy} onClick={() => void toggleEnabled()}>
                   {webhook.enabled ? t('common.disable') : t('common.enable')}
                 </button>
@@ -238,7 +238,7 @@ export default function UserWebhookDetailPage() {
             <div className="panel" data-testid="webhook-secret-masked">
               <h3>{t('webhooks.secretTitle')}</h3>
               <code className="mono">whsec_••••••••</code>
-              <div className="dialog-actions">
+              <div className="deploy-actions">
                 <button className="secondary" disabled={busy} onClick={() => void rollSecret()}>
                   {t('webhooks.rollSecret')}
                 </button>

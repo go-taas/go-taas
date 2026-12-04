@@ -670,7 +670,7 @@ function TemplateFormPanel({
       </FormSection>
 
       {error && <ErrorBanner message={error} />}
-      <div className="dialog-actions">
+      <div className="deploy-actions">
         <RequiredStatus missing={name.trim() ? [] : [t('engineTemplates.fieldName')]} />
         <button className="secondary" onClick={onClose}>{t('common.cancel')}</button>
         <button data-testid="tpl-save" disabled={submitting} onClick={() => void submit()}>
