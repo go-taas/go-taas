@@ -606,6 +606,25 @@ func (s *Service) ValidateSlice(ctx context.Context, orgID, poolID, templateID s
 	return infer.SliceTemplateInfo{}, apierrors.New(apierrors.CodeVGPUSliceUnavailable)
 }
 
+// PoolName resolves a pool's display name for another module's projection
+// (the infer service shows the pool name next to a shared service). A pool
+// that no longer exists returns an empty name and no error: a read projection
+// must not fail because a pool was deleted.
+func (s *Service) PoolName(ctx context.Context, poolID string) (string, error) {
+	repo, err := s.repository()
+	if err != nil {
+		return "", err
+	}
+	row, err := repo.GetVGPUPool(ctx, strings.TrimSpace(poolID))
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return row.Name, nil
+}
+
 // resolveOrg returns the organization context for a user-realm read
 // (feature #52, AD10): the session's active org when a session is
 // present, otherwise the transitional X-Organization-Id header.

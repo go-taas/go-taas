@@ -114,6 +114,7 @@ func newVgpuFvtEnv(t *testing.T) *vgpuFvtEnv {
 	bus := newRecordingBus()
 	inferSvc := infer.NewForFVT(db, bus)
 	inferSvc.SetSliceValidator(vgpuSvc)
+	inferSvc.SetPoolNameResolver(vgpuSvc)
 
 	membership := vgpu.NewMembershipProjection()
 	vgpuSvc.SetMembership(membership)
@@ -473,6 +474,34 @@ func TestFVTvgpuSharedGpuShapeConstraints(t *testing.T) {
 	// The fixed shape is accepted.
 	code, body = env.call(t, http.MethodPost, "/api/v1/admin/inference-services", base("shared-ok"), true)
 	require.Equal(t, http.StatusOK, code, "valid shared shape: %v", body)
+	sharedServiceID := body["serviceId"].(string)
+
+	// The projection names the catalog image and the vGPU pool instead of
+	// leaking their ids, on both the detail and the list.
+	code, body = env.call(t, http.MethodGet, "/api/v1/admin/inference-services/"+sharedServiceID, nil, true)
+	require.Equal(t, http.StatusOK, code, "detail: %v", body)
+	service := body["service"].(map[string]any)
+	assert.Equal(t, "ghcr.io/go-taas/vllm:v0.6.3", service["imageReference"])
+	assert.Equal(t, true, service["sharedGpu"])
+	assert.Equal(t, "shared-pool", service["poolName"])
+	assert.Equal(t, poolID, service["poolId"])
+	assigned := body["assignedSlice"].(map[string]any)
+	assert.Equal(t, "shared-pool", assigned["poolName"])
+
+	code, body = env.call(t, http.MethodGet, "/api/v1/admin/inference-services?limit=50", nil, true)
+	require.Equal(t, http.StatusOK, code, "list: %v", body)
+	found := false
+	for _, raw := range body["services"].([]any) {
+		row := raw.(map[string]any)
+		if row["serviceId"] != sharedServiceID {
+			continue
+		}
+		found = true
+		assert.Equal(t, true, row["sharedGpu"])
+		assert.Equal(t, "shared-pool", row["poolName"])
+		assert.Equal(t, "ghcr.io/go-taas/vllm:v0.6.3", row["imageReference"])
+	}
+	assert.True(t, found, "shared service missing from the list")
 
 	// A create without a model version deploys the latest one.
 	noVersion := base("shared-no-version")

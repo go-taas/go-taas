@@ -758,6 +758,17 @@ message InferenceServiceSummary {
   PodScheduling scheduling = 23;
   // rdma is the RDMA device request of the service's pods.
   RdmaConfig rdma = 24;
+  // image_reference is the catalog image as "name:tag" (the form's
+  // "image" column); image_id stays the stable id for API clients.
+  string image_reference = 25;
+  // shared_gpu is true when the service runs on a vGPU slice (pool_id
+  // present): the console hides the whole-card actions for it.
+  bool shared_gpu = 26;
+  // pool_id / pool_name identify the vGPU pool a shared service runs in.
+  // pool_name is projected for display; empty when the pool no longer
+  // exists or no resolver is wired.
+  string pool_id = 27;
+  string pool_name = 28;
 }
 
 

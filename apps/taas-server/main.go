@@ -378,6 +378,9 @@ func main() {
 			vgpuSvc.SetSessionResolver(authSvc)
 			vgpuSvc.SetRoleGuard(roleGuard)
 			inferSvc.SetSliceValidator(vgpuSvc)
+			// The service projections name a shared service's pool; the
+			// inference module asks the vgpu module through this seam.
+			inferSvc.SetPoolNameResolver(vgpuSvc)
 			// Feature #53 (AD10/AD15/AD16): the fault-diagnosis seams.
 			// The fault service resolves the session's active org and
 			// caller, gates the admin RPCs by the caller's role, and

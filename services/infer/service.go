@@ -218,6 +218,9 @@ type Service struct {
 	// playground request fails closed.
 	routingResolver RoutingResolver
 
+	// poolNameResolver resolves a vGPU pool's display name for the service
+	// projection. Nil until the composing layer wires the vgpu service.
+	poolNameResolver PoolNameResolver
 	// sliceValidator validates a vGPU slice request at deploy time
 	// (feature #52, AD13). It is implemented by the vgpu module and
 	// injected at wiring time. Nil until wired: a slice request fails
@@ -1226,6 +1229,7 @@ func (s *Service) ListInferenceServices(ctx context.Context, req *inferv1.ListIn
 		effective := effectivePolicyForRow(row, globalDefault)
 		summary := summarizeService(row, effective)
 		summary.AccessRestricted = restricted[row.ID]
+		s.withSharedGpu(ctx, summary, row)
 		services = append(services, summary)
 	}
 	return &inferv1.ListInferenceServicesResponse{
@@ -1272,13 +1276,18 @@ func (s *Service) GetInferenceService(ctx context.Context, req *inferv1.GetInfer
 	}
 	summary := summarizeService(row, effective)
 	summary.AccessRestricted = s.restrictedServiceIDs(ctx, repo, []string{row.ID})[row.ID]
+	s.withSharedGpu(ctx, summary, row)
+	slice := assignedSliceFromRow(row)
+	if slice != nil {
+		slice.PoolName = s.resolvePoolName(ctx, row.PoolID)
+	}
 	return &inferv1.GetInferenceServiceResponse{
 		Response:          okResponse(),
 		Service:           summary,
 		Endpoints:         endpoints,
 		Autoscaling:       policyToProto(effective),
 		AutoscalingStatus: autoscalingStatusFromRow(row),
-		AssignedSlice:     assignedSliceFromRow(row),
+		AssignedSlice:     slice,
 		EngineArgs:        EngineArgsMap(row.EngineArgs),
 		ExtraArgs:         ExtraArgsList(row.ExtraArgs),
 		RoleEngineArgs:    roleEngineArgsToProto(row.RoleEngineArgs),
@@ -2524,6 +2533,55 @@ func resolveOrganizationID(ctx context.Context) (string, error) {
 		return "", apierrors.New(apierrors.CodeUnauthorized)
 	}
 	return values[0], nil
+}
+
+// PoolNameResolver resolves a vGPU pool's display name for a service
+// projection. It is a seam so the inference module does not depend on the
+// pool repository: the vgpu service implements it and the composing layer
+// wires it in.
+type PoolNameResolver interface {
+	PoolName(ctx context.Context, poolID string) (string, error)
+}
+
+// SetPoolNameResolver installs the vGPU pool name resolver.
+func (s *Service) SetPoolNameResolver(r PoolNameResolver) { s.poolNameResolver = r }
+
+// imageReferenceOf resolves a service's image as "name:tag". An image that is
+// no longer in the registry (deleted after the service was created) returns
+// "", so the caller keeps the id the row still carries.
+func imageReferenceOf(imageID string) string {
+	img, err := image.Lookup(imageID)
+	if err != nil || img == nil {
+		return ""
+	}
+	return img.Reference()
+}
+
+// withSharedGpu fills the projection the console needs but the row does not
+// carry: the catalog image reference and, for a vGPU service, the pool id and
+// its display name.
+func (s *Service) withSharedGpu(ctx context.Context, summary *inferv1.InferenceServiceSummary, row *InferenceService) {
+	summary.ImageReference = imageReferenceOf(row.ImageID)
+	if row.PoolID == "" {
+		return
+	}
+	summary.SharedGpu = true
+	summary.PoolId = row.PoolID
+	summary.PoolName = s.resolvePoolName(ctx, row.PoolID)
+}
+
+// resolvePoolName returns the pool's display name, or "" when the resolver is
+// absent or the pool cannot be read (the caller falls back to the id).
+func (s *Service) resolvePoolName(ctx context.Context, poolID string) string {
+	if s.poolNameResolver == nil || strings.TrimSpace(poolID) == "" {
+		return ""
+	}
+	name, err := s.poolNameResolver.PoolName(ctx, poolID)
+	if err != nil {
+		logger.S().Warnw("infer: resolve vGPU pool name failed", "pool_id", poolID, "err", err)
+		return ""
+	}
+	return name
 }
 
 // summarizeService maps a row to the API summary. effective is the

@@ -151,9 +151,9 @@ Pitfalls to avoid:
 | **Models page** (`/models`) | Catalog: registered models with search, pagination, register action, per-card deploy action |
 | **Register Model dialog** | Name, hub model ID, weight path, description |
 | **Model detail page** (`/models/{model_id}`) | Metadata and deploy action |
-| **Inference Services page** (`/inference-services`) | Service list with state badges, scale and delete actions |
+| **Inference Services page** (`/inference-services`) | Service list with state badges, a mode column (whole card / vGPU slice), and scale/autoscaling/start-stop/delete actions. A vGPU service's scale and autoscaling entries are disabled with a reason: a slice is a fixed single replica. |
 | **Deploy form** | The one-click deployment form (FR3): six numbered, rule-separated blocks whose fields are badged Required / Default / Optional (FR3.5) |
-| **Service detail page** (`/inference-services/{service_id}`) | State, spec, endpoints with copy + curl snippet, failure reason |
+| **Service detail page** (`/inference-services/{service_id}`) | State, spec (the catalog image by `name:tag`, the mode, and for a vGPU service the pool's display name), endpoints with copy + curl snippet, failure reason, and the same lifecycle actions the list offers (scale, autoscaling, start/stop, delete) in one compact header group |
 
 ### 5.2 Register Model Flow
 
