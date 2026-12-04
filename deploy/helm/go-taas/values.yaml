@@ -404,6 +404,13 @@ dataPlane:
       apiVersion: config.gateway.envoyproxy.io/v1alpha1
     envoyService:
       loadBalancerIP: ""
+  # Endpoint-picker routing. When enabled, KServe writes each model's route
+  # and InferencePool, and the model router forwards a self-hosted request to
+  # that route on the Gateway's internal listener instead of the workload
+  # Service. The Gateway must serve InferencePool backends (the AI Gateway
+  # extension provides that support).
+  epp:
+    enabled: false
   # -- Gateway API Gateway that terminates TLS for the hostname.
   parentRef:
     name: taas-inference

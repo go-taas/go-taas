@@ -176,6 +176,14 @@ type k8sReconciler struct {
 	// namespace is the namespace the controller manages resources in.
 	// Defaults to "taas-infer" when empty (backward compatible).
 	namespace string
+	// eppEnabled asks KServe for the per-model route and InferencePool. The
+	// data-plane Gateway must serve InferencePool backends for the route to be
+	// accepted (the AI Gateway extension provides that support).
+	eppEnabled bool
+	// gatewayName and gatewayNamespace identify the data-plane Gateway the
+	// KServe route attaches to.
+	gatewayName      string
+	gatewayNamespace string
 	// weights configures the shared model-weights filesystem mounted
 	// into inference pods (feature: JuiceFS-backed weights).
 	weights WeightsConfig
@@ -315,6 +323,15 @@ func newReconcilerWithClientset(clientset kubernetes.Interface, dyn dynamic.Inte
 		dynamic:         dyn,
 		scheme:          scheme,
 	}
+}
+
+// SetEPP enables the KServe InferencePool route for every model. The
+// data-plane Gateway must support InferencePool backends, otherwise KServe
+// reports the object not ready.
+func (r *k8sReconciler) SetEPP(enabled bool, gatewayName, gatewayNamespace string) {
+	r.eppEnabled = enabled
+	r.gatewayName = gatewayName
+	r.gatewayNamespace = gatewayNamespace
 }
 
 // SetVGPUConfig installs the vGPU slicing-pool HAMI contract (feature

@@ -592,7 +592,8 @@ route; these are its install-time parts.
       "routeNamespace" .Release.Namespace
       "parentRefName" ($parent.name | default "")
       "parentRefNamespace" ($parent.namespace | default .Release.Namespace)
-      "parentRefSection" ($parent.sectionName | default "https") -}}
+      "parentRefSection" ($parent.sectionName | default "https")
+      "eppEnabled" (dig "epp" "enabled" false $dp) -}}
 {{- $mr := .Values.modelRouter | default dict -}}
 {{- if $mr.enabled -}}
 {{- $_ := set $dataPlane "modelRouterName" (include "go-taas.modelRouter.name" .) -}}

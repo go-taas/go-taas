@@ -1182,6 +1182,10 @@ type RuntimeDataPlaneConfig struct {
 	ModelRouterNamespace string `mapstructure:"modelRouterNamespace"`
 	// ModelRouterPort is the router's HTTP port.
 	ModelRouterPort int32 `mapstructure:"modelRouterPort"`
+	// EPPEnabled makes KServe own the model's route and InferencePool, and
+	// the model router hand a self-hosted request to that route instead of
+	// the workload Service. The endpoint picker then chooses the pod.
+	EPPEnabled bool `mapstructure:"eppEnabled"`
 }
 
 // GatewayPluginConfig holds the data-plane gateway plugin settings

@@ -200,3 +200,40 @@ func TestBuildLLMInferenceServiceSharesWeightsGroup(t *testing.T) {
 	// The LLM template round-trips through JSON, so numbers arrive as float64.
 	assert.Equal(t, float64(weightsGroupID), groups[0])
 }
+
+// TestBuildLLMInferenceServiceEPP proves the endpoint-picker flag asks KServe
+// for the per-model route and InferencePool, and that the default leaves the
+// object on the workload-Service path.
+func TestBuildLLMInferenceServiceEPP(t *testing.T) {
+	r := testReconciler()
+	r.SetEPP(true, "taas-inference", "taas")
+	obj, err := r.buildLLMInferenceService(context.Background(), testChangeEvent("upsert", "demo"))
+	require.NoError(t, err)
+
+	router, found, err := unstructured.NestedMap(obj.Object, "spec", "router")
+	require.NoError(t, err)
+	require.True(t, found)
+
+	refs, found, err := unstructured.NestedSlice(router, "gateway", "refs")
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Len(t, refs, 1)
+	ref, ok := refs[0].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "taas-inference", ref["name"])
+	assert.Equal(t, "taas", ref["namespace"])
+
+	_, hasRoute, err := unstructured.NestedMap(router, "route")
+	require.NoError(t, err)
+	assert.True(t, hasRoute, "the route block is what asks KServe to write the HTTPRoute")
+
+	_, hasScheduler, err := unstructured.NestedMap(router, "scheduler")
+	require.NoError(t, err)
+	assert.True(t, hasScheduler, "an empty scheduler asks for the managed endpoint picker")
+
+	off, err := testReconciler().buildLLMInferenceService(context.Background(), testChangeEvent("upsert", "demo"))
+	require.NoError(t, err)
+	_, hasRouter, err := unstructured.NestedMap(off.Object, "spec", "router")
+	require.NoError(t, err)
+	assert.False(t, hasRouter)
+}

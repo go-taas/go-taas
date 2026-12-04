@@ -88,7 +88,10 @@ spec:
             # does not depend on the Gateway serving a per-model route.
             # Required: the router refuses to start without it.
             - name: TAAS_WORKLOAD_SERVICE_SUFFIX
-              value: {{ $mr.workloadServiceSuffix | default "-kserve-workload-svc" | quote }}
+              # With the endpoint picker enabled the router addresses the
+              # KServe route on the Gateway's internal listener, not the
+              # workload Service: an empty suffix selects that path.
+              value: {{ if dig "epp" "enabled" false $dp }}{{ "" | quote }}{{ else }}{{ $mr.workloadServiceSuffix | default "-kserve-workload-svc" | quote }}{{ end }}
             - name: TAAS_WORKLOAD_SERVICE_PORT
               value: {{ $mr.workloadServicePort | default 8000 | quote }}
             - name: TAAS_MODEL_REFRESH_SECONDS

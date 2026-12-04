@@ -257,13 +257,22 @@ func (r *k8sReconciler) buildLLMInferenceService(ctx context.Context, evt change
 		// The platform mounts the weights itself. A storage initializer would
 		// copy the whole model a second time and make the pod wait for it.
 		"storageInitializer": map[string]any{"enabled": false},
-		// The platform owns the data-plane route: one catch-all route on the
-		// gateway hands a request to the model router, which resolves the model
-		// to the workload's Service. The router block is therefore left out.
-		// KServe's own route would declare an InferencePool backend, which the
-		// Envoy Gateway in this cluster does not serve: the route stays
-		// unaccepted, the object is reported not ready, and an unused
-		// router-scheduler pod is started beside the engine.
+	}
+	// With EPP enabled, KServe writes the per-model route and its
+	// InferencePool; the model router addresses that route on the Gateway's
+	// internal listener, so the endpoint picker chooses the pod. Without it,
+	// the router keeps addressing the workload Service directly and the
+	// object must not ask for a route.
+	if r.eppEnabled && r.gatewayName != "" {
+		ref := map[string]any{"name": r.gatewayName}
+		if r.gatewayNamespace != "" {
+			ref["namespace"] = r.gatewayNamespace
+		}
+		spec["router"] = map[string]any{
+			"gateway":   map[string]any{"refs": []any{ref}},
+			"route":     map[string]any{},
+			"scheduler": map[string]any{},
+		}
 	}
 	if tmpl, err := r.servePodTemplate(ctx, evt, *main); err != nil {
 		return nil, err

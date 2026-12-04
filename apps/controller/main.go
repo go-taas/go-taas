@@ -105,6 +105,22 @@ func main() {
 		"binpack",
 		cfg.VGPU.HAMI.SchedulerName,
 	)
+	// A Gateway that serves InferencePool backends lets KServe own the model
+	// route; the router then forwards to it on the internal listener so the
+	// endpoint picker, not the Service, chooses the pod.
+	if epp, ok := reconciler.(interface {
+		SetEPP(enabled bool, gatewayName, gatewayNamespace string)
+	}); ok {
+		name := cfg.Runtime.DataPlane.ParentRefName
+		if name == "" {
+			name = cfg.Runtime.Gateway.Name
+		}
+		namespace := cfg.Runtime.DataPlane.ParentRefNamespace
+		if namespace == "" {
+			namespace = cfg.Runtime.Gateway.Namespace
+		}
+		epp.SetEPP(cfg.Runtime.DataPlane.EPPEnabled, name, namespace)
+	}
 	// Model warmup: inject node affinity toward nodes whose local cache
 	// holds the model.
 	if warmup, ok := reconciler.(interface {
