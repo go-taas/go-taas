@@ -281,6 +281,7 @@ flowchart TD
 | AC11 | 控制台状态徽标准确覆盖 `pending`、`queued`、`starting`、`deploying`、`running`、`failed`、`terminated` 七种状态，颜色互异 | 手动 / E2E |
 | AC12 | 存在尚未达到 `running`/`failed`/`terminated` 的服务时列表以 10 秒间隔轮询，全部稳定后停止轮询 | 手动 / E2E |
 | AC13 | 模型版本引用的存储后端在部署中不存在时，部署/启动直接返回 `10326 INFER_STORAGE_BACKEND_UNAVAILABLE`，而不是发布缺少存储计划的事件：服务 Pod 绝不能再静默挂载空的遗留权重卷（否则 vLLM 内部才会报 "Repo id must be in the form …"） | 单测 + FVT |
+| AC14 | 重试以新发起的滚动更新为准：旧 ReplicaSet 的 Pod 仍在 CrashLoopBackOff 时控制器继续等待新 ReplicaSet，而不是立即用旧 Pod 的失败原因判失败；服务被标记 `failed` 后，其 Pod 恢复 Ready 时会自动回到 `running`（扫描器发布恢复状态，带去重） | 单测 |
 
 ---
 

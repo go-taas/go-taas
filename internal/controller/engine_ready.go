@@ -95,6 +95,10 @@ func (r *k8sReconciler) awaitEngineReady(ctx context.Context, evt changeEvent) e
 			}
 			return fmt.Errorf("controller: list pods for %s: %w", evt.Name, err)
 		}
+		// Pods from an older ReplicaSet belong to the rollout this event is
+		// replacing. A crash-looping old pod must not fail the retry that is
+		// already starting a fresh one: judge only the newest ReplicaSet.
+		pods.Items = r.newestReplicaSetPods(ctx, pods.Items)
 		if len(pods.Items) == 0 {
 			// No pod yet: still queued behind the scheduler. A deployment
 			// that never produces a pod is reported by the timeout below.
@@ -144,10 +148,14 @@ func (r *k8sReconciler) awaitEngineReady(ctx context.Context, evt changeEvent) e
 		// label.
 		ready := false
 		if r.dynamic != nil {
-			ready, err = r.llmInferenceServiceReady(ctx, evt)
+			kserveReady, err := r.llmInferenceServiceReady(ctx, evt)
 			if err != nil {
 				return err
 			}
+			// The LLMInferenceService keeps a stale Ready condition while a
+			// freshly rolled pod is still loading, so the object alone is not
+			// enough: one pod of the current ReplicaSet must also be Ready.
+			ready = kserveReady && anyPodReady(pods.Items)
 		} else {
 			ready = r.anyPodAnswers(ctx, pods.Items, port)
 		}
@@ -298,6 +306,70 @@ func newestPod(pods []corev1.Pod) corev1.Pod {
 		}
 	}
 	return newest
+}
+
+// anyPodReady reports whether at least one pod is Ready.
+func anyPodReady(pods []corev1.Pod) bool {
+	for i := range pods {
+		for _, cond := range pods[i].Status.Conditions {
+			if cond.Type == corev1.PodReady && cond.Status == corev1.ConditionTrue {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// newestReplicaSetPods keeps the pods owned by the newest ReplicaSet among
+// them. A rollout creates a new ReplicaSet; until the old pods are deleted both
+// exist, and the old ReplicaSet's crash loop must not be read as this deploy's
+// state. When no owner can be resolved (pods from a raw workload, or a fake
+// client in tests) every pod is returned unchanged.
+func (r *k8sReconciler) newestReplicaSetPods(ctx context.Context, pods []corev1.Pod) []corev1.Pod {
+	rsNames := map[string]struct{}{}
+	for i := range pods {
+		for _, ref := range pods[i].OwnerReferences {
+			if ref.Kind == "ReplicaSet" {
+				rsNames[ref.Name] = struct{}{}
+			}
+		}
+	}
+	if len(rsNames) == 0 || r.clientset == nil {
+		return pods
+	}
+	list, err := r.clientset.AppsV1().ReplicaSets(r.namespace).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return pods
+	}
+	newest := ""
+	var newestAt time.Time
+	for i := range list.Items {
+		rs := &list.Items[i]
+		if _, ok := rsNames[rs.Name]; !ok {
+			continue
+		}
+		if rs.CreationTimestamp.After(newestAt) {
+			newestAt = rs.CreationTimestamp.Time
+			newest = rs.Name
+		}
+	}
+	if newest == "" {
+		return pods
+	}
+	filtered := make([]corev1.Pod, 0, len(pods))
+	for i := range pods {
+		pod := pods[i]
+		for _, ref := range pod.OwnerReferences {
+			if ref.Kind == "ReplicaSet" && ref.Name == newest {
+				filtered = append(filtered, pod)
+				break
+			}
+		}
+	}
+	if len(filtered) == 0 {
+		return pods
+	}
+	return filtered
 }
 
 // terminalPodFailureIn returns the first terminal failure among the pods of a

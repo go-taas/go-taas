@@ -281,6 +281,7 @@ Constraints on the contract:
 | AC11 | The console's state badges cover the seven states `pending`, `queued`, `starting`, `deploying`, `running`, `failed`, `terminated` with distinct colors | Manual / E2E |
 | AC12 | The service list polls at 10-second intervals while any service is not yet `running`, `failed` or `terminated` and stops polling when all are settled | Manual / E2E |
 | AC13 | A version that names a storage backend the deployment no longer configures is rejected at deploy/start with `10326 INFER_STORAGE_BACKEND_UNAVAILABLE` instead of publishing a plan-less event: the serving pod must never silently mount the legacy weights claim (an empty volume produced a "Repo id must be in the form …" error deep inside vLLM) | Unit test + FVT |
+| AC14 | A retry is judged by the rollout it just started: while the previous ReplicaSet's pod is still crash-looping, the controller keeps waiting for the new ReplicaSet instead of reporting the old pod's failure, and a service marked `failed` returns to `running` on its own once its pods are Ready again (the scanner publishes the recovery transition, deduplicated) | Unit test |
 
 ---
 

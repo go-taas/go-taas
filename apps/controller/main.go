@@ -144,7 +144,8 @@ func main() {
 	// running service whose pod has a terminal failure, keeping the k8s
 	// resources for diagnosis.
 	ctrl.SetPodFailureDetector(controller.NewPodFailureDetector(
-		k8sClient.Clientset(), k8sClient.Dynamic(), cfg.Controller.Namespace, cfg.Controller.PodFailureDetector.Interval, mqClient,
+		k8sClient.Clientset(), k8sClient.Dynamic(), cfg.Controller.Namespace, cfg.Controller.PodFailureDetector.Interval,
+		cfg.Infer.EndpointBaseURL, mqClient,
 	))
 	// Feature #18: the accelerator inventory collector lists nodes and
 	// publishes the full snapshot on the configured interval.
