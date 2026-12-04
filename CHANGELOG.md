@@ -1,3 +1,11 @@
+## [1.142.1](https://github.com/go-taas/go-taas/compare/v1.142.0...v1.142.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **helm:** scrape engine metrics through the KServe workload Service ([c492b4e](https://github.com/go-taas/go-taas/commit/c492b4ee11286da9f427af8be2640c342717e94a))
+* **metrics:** sample Prometheus on the requested range ([83e7236](https://github.com/go-taas/go-taas/commit/83e7236972cf84506a3bd17522cfd24d68c18d1c))
+
 # [1.142.0](https://github.com/go-taas/go-taas/compare/v1.141.1...v1.142.0) (2026-12-04)
 
 
