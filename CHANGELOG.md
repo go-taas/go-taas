@@ -1,3 +1,11 @@
+## [1.141.1](https://github.com/go-taas/go-taas/compare/v1.141.0...v1.141.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **web:** give the subject picker a readable surface and hover text ([8305554](https://github.com/go-taas/go-taas/commit/8305554966c887548f4812c2b809b12a93c94c97))
+* **web:** open the subject picker on a click, not only focus ([f60cd4e](https://github.com/go-taas/go-taas/commit/f60cd4e1540f914a33e723e6c1d99d7db6893845))
+
 # [1.141.0](https://github.com/go-taas/go-taas/compare/v1.140.0...v1.141.0) (2026-12-04)
 
 
