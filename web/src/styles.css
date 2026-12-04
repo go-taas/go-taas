@@ -3904,7 +3904,12 @@ button.primary:hover {
   list-style: none;
   border: 1px solid var(--border-strong);
   border-radius: 10px;
-  background: var(--bg-elevated, #fff);
+  /* A solid surface, not a translucent fallback: the list floats over the
+     page, so its own background decides the text contrast. `--bg-elevated`
+     does not exist in the dark skin, and an undefined token used to fall back
+     to white — light text on a white list, effectively invisible. */
+  background: var(--panel-solid, var(--panel, #fff));
+  color: var(--text);
   box-shadow: var(--shadow-md);
 }
 
@@ -3918,7 +3923,9 @@ button.primary:hover {
   border: 0;
   border-radius: 7px;
   background: transparent;
-  color: inherit;
+  /* Explicit, not inherited: the global button:hover turns the text white,
+     which would be unreadable on the soft accent tint. */
+  color: var(--text);
   text-align: left;
   cursor: pointer;
 }
@@ -3926,15 +3933,24 @@ button.primary:hover {
 .subject-option:hover,
 .subject-option:focus-visible {
   background: var(--primary-soft);
+  color: var(--text);
 }
 
 .subject-option-name {
   font-weight: 500;
+  color: var(--text);
 }
 
 .subject-option-meta {
   font-size: 11.5px;
   color: var(--muted);
+}
+
+/* The secondary line is the one that is easy to lose on the accent tint:
+   lift it to the strong muted tone while the row is highlighted. */
+.subject-option:hover .subject-option-meta,
+.subject-option:focus-visible .subject-option-meta {
+  color: var(--muted-strong);
 }
 
 .icon-button:focus-visible {

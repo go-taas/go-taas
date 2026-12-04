@@ -1068,6 +1068,54 @@ module.exports = {
           10000,
           'detail: a user to pick',
         );
+        // The floating list must carry its own opaque surface and readable
+        // text: an undefined surface token once fell back to white, leaving
+        // light text on it invisible (and the hover tint white-on-white).
+        browser.execute(function () {
+          const parse = (c) => {
+            const m = c.match(/rgba?\(([^)]+)\)/);
+            if (!m) return null;
+            const p = m[1].split(',').map(Number);
+            return { r: p[0], g: p[1], b: p[2], a: p.length > 3 ? p[3] : 1 };
+          };
+          const over = (fg, bg) => ({
+            r: fg.r * fg.a + bg.r * (1 - fg.a),
+            g: fg.g * fg.a + bg.g * (1 - fg.a),
+            b: fg.b * fg.a + bg.b * (1 - fg.a),
+            a: 1,
+          });
+          const lum = (c) => {
+            const f = (v) => {
+              v /= 255;
+              return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+            };
+            return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b);
+          };
+          const ratio = (a, b) => {
+            const l1 = lum(a);
+            const l2 = lum(b);
+            return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+          };
+          const list = document.querySelector('[data-testid="access-subject-options"]');
+          const option = document.querySelector('[data-testid^="access-option-"]');
+          const name = option.querySelector('.subject-option-name');
+          const meta = option.querySelector('.subject-option-meta');
+          const listBg = parse(getComputedStyle(list).backgroundColor);
+          const rowBg = over(parse(getComputedStyle(option).backgroundColor), listBg);
+          return {
+            listBg: getComputedStyle(list).backgroundColor,
+            nameRatio: ratio(parse(getComputedStyle(name).color), rowBg),
+            metaRatio: ratio(parse(getComputedStyle(meta).color), rowBg),
+          };
+        }, [], (res) => {
+          const v = res.value || {};
+          browser.assert.ok(
+            !String(v.listBg).includes('255, 255, 255'),
+            `detail: the options list has an opaque dark surface (${v.listBg})`,
+          );
+          browser.assert.ok(v.nameRatio >= 4.5, `detail: option name contrast (${v.nameRatio})`);
+          browser.assert.ok(v.metaRatio >= 4.5, `detail: option meta contrast (${v.metaRatio})`);
+        });
         browser.click('[data-testid^="access-option-"]');
         browser.waitForElementPresent('[data-testid="access-policy-saved"]', 15000, 'detail: restricted policy saved');
         browser.assert.elementPresent('[data-testid="access-subjects"]', 'detail: saved subject listed');

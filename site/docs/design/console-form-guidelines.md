@@ -135,6 +135,14 @@ the column gap (28px) then separates it from the neighbour. Without this the
 token overflowed its track and printed over the next column's value (the
 service image ran into the accelerator cell).
 
+**Floating surfaces carry their own contrast.** A popover or dropdown floats
+over arbitrary page content, so its surface token is explicit and opaque
+(`--panel-solid`, never a translucent fallback: an undefined token fell back to
+white and left the light-theme text invisible). The hover row keeps the normal
+text colour — the global `button:hover` turns text white — and lifts the
+secondary line to the strong muted tone, so both stay above 4.5:1 against the
+accent tint (measured 14.8:1 and 9.4:1 in the dark skin).
+
 **Header utility links.** A page header's secondary utilities (service logs,
 service metrics) are icon buttons with a `title`/`aria-label` tooltip, grouped
 in one `.icon-group` so they read as a single control instead of two floating
@@ -200,6 +208,10 @@ numbered sections: numbering three fields would add ceremony, not clarity.
 - **AC13** A page header's secondary utility links are grouped icon buttons
   (`.icon-group`) with tooltips, and adjacent sibling panels in a page body
   keep a 16px gap between them.
+- **AC14** A floating options list paints an opaque surface of its own, and
+  its option name/text keep at least 4.5:1 contrast against that surface both
+  idle and hovered (the hover row must not inherit the global button's white
+  text).
 
 ## 5. Implementation Notes
 
