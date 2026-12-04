@@ -24,8 +24,16 @@ const RawPerXNO = "1000000000000000000000000000000"
 // Decimals is the number of decimal places in Nano's raw unit.
 const Decimals = 30
 
+// MaxRaw is the largest amount a Nano block can carry: its balance field
+// is an unsigned 128-bit integer, so 2^128 - 1 raw
+// (about 340282366.92 XNO). A larger value cannot be sent or settled.
+const MaxRaw = "340282366920938463463374607431768211455"
+
 // rawPerXNO is the parsed 10^30 constant used across the package.
 var rawPerXNO = mustParse(RawPerXNO)
+
+// maxRaw is the parsed MaxRaw ceiling.
+var maxRaw = mustParse(MaxRaw)
 
 func mustParse(s string) *big.Int {
 	i, ok := new(big.Int).SetString(s, 10)
@@ -81,6 +89,18 @@ func RawFromInt(raw uint64) Amount { return NewRaw(new(big.Int).SetUint64(raw)) 
 
 // errParse is returned for malformed decimal strings.
 var errParse = errors.New("nano: invalid XNO amount string")
+
+// ErrOutOfRange is returned by ParseXNO for a well-formed amount above
+// MaxRaw, which no Nano block can carry.
+var ErrOutOfRange = errors.New("nano: XNO amount exceeds the 128-bit raw ceiling")
+
+// FitsBlock reports whether the amount can be carried by a Nano block:
+// zero or more, and at most MaxRaw. Amounts built with NewRaw, Add or Sub
+// are not range-checked, so a caller about to settle one checks it here.
+func (a Amount) FitsBlock() bool {
+	r := rawOf(a)
+	return r.Sign() >= 0 && r.Cmp(maxRaw) <= 0
+}
 
 // parseDecimal splits an integer/raw decimal string into the raw
 // value, rejecting negatives and values with more than Decimals
@@ -153,11 +173,15 @@ func parseDecimal(s string) (*big.Int, error) {
 
 // ParseXNO parses a human decimal string (e.g. "0.0005") into an
 // Amount with exact 30-decimal resolution. It is lossless: no floating
-// point is involved.
+// point is involved. A well-formed amount above MaxRaw returns
+// ErrOutOfRange.
 func ParseXNO(s string) (Amount, error) {
 	raw, err := parseDecimal(s)
 	if err != nil {
 		return Amount{}, err
+	}
+	if raw.Cmp(maxRaw) > 0 {
+		return Amount{}, ErrOutOfRange
 	}
 	return NewRaw(raw), nil
 }
