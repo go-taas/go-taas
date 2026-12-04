@@ -204,6 +204,7 @@ export default function AccessSubjectPicker({
           disabled={disabled || (type === 'project' && !cascadeOrg)}
           placeholder={type === 'project' && !cascadeOrg ? t('services.accessPickOrgFirst') : placeholder}
           onFocus={() => setOpen(true)}
+          onClick={() => setOpen(true)}
           onChange={(e) => {
             setQuery(e.target.value);
             setOpen(true);
