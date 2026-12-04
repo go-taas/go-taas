@@ -1,3 +1,10 @@
+# [1.141.0](https://github.com/go-taas/go-taas/compare/v1.140.0...v1.141.0) (2026-12-04)
+
+
+### Features
+
+* **infer,web:** enforce the service access policy on LLM calls ([c9f3218](https://github.com/go-taas/go-taas/commit/c9f3218e0922e65231e95c1c0a6e08004bb8384b))
+
 # [1.140.0](https://github.com/go-taas/go-taas/compare/v1.139.0...v1.140.0) (2026-12-04)
 
 
