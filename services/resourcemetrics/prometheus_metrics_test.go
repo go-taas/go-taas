@@ -109,7 +109,7 @@ func TestPrometheusReadBuildsCardsSeriesAndReplicas(t *testing.T) {
 		CPURequestMilli: 500, CPULimitMilli: 1000,
 	}}})
 
-	resp, err := svc.prometheusRead(context.Background(), "svc-1", 1700000000, 1700000120, 60, "")
+	resp, err := svc.prometheusRead(context.Background(), "svc-1", 1700000000, 1700000120, "")
 	require.NoError(t, err)
 
 	require.NotEmpty(t, resp.GetSeries())
@@ -143,7 +143,7 @@ func TestPrometheusReadReportsIdleGPUAsAvailable(t *testing.T) {
 	svc.SetPrometheus(prom.URL, "taas-infer", "GPU_UTIL", time.Second)
 	svc.SetPodLister(fakePodLister{pods: []ServicePod{{Name: "svc-abc", ReplicaIndex: "replica-1"}}})
 
-	resp, err := svc.prometheusRead(context.Background(), "svc-1", 1700000000, 1700000120, 60, "")
+	resp, err := svc.prometheusRead(context.Background(), "svc-1", 1700000000, 1700000120, "")
 	require.NoError(t, err)
 	assert.True(t, resp.GetCards().GetGpuAvailable())
 	assert.InDelta(t, 0, resp.GetCards().GetCurrentGpuPercent(), 0.0001)
@@ -163,7 +163,7 @@ func TestPrometheusReadWithoutExporterMarksGPUUnavailable(t *testing.T) {
 	svc.SetPrometheus(prom.URL, "taas-infer", "GPU_UTIL", time.Second)
 	svc.SetPodLister(fakePodLister{pods: []ServicePod{{Name: "svc-abc", ReplicaIndex: "replica-1"}}})
 
-	resp, err := svc.prometheusRead(context.Background(), "svc-1", 1700000000, 1700000120, 60, "")
+	resp, err := svc.prometheusRead(context.Background(), "svc-1", 1700000000, 1700000120, "")
 	require.NoError(t, err)
 	assert.False(t, resp.GetCards().GetGpuAvailable())
 }
@@ -175,7 +175,7 @@ func TestPrometheusReadWithoutPodsIsEmptyNotAnError(t *testing.T) {
 	svc.SetPrometheus("http://127.0.0.1:1", "taas-infer", "", time.Second)
 	svc.SetPodLister(fakePodLister{})
 
-	resp, err := svc.prometheusRead(context.Background(), "svc-1", 1700000000, 1700000120, 60, "")
+	resp, err := svc.prometheusRead(context.Background(), "svc-1", 1700000000, 1700000120, "")
 	require.NoError(t, err)
 	assert.Empty(t, resp.GetSeries())
 	assert.Empty(t, resp.GetReplicas())
@@ -223,7 +223,7 @@ func TestPrometheusReadRangeFilter(t *testing.T) {
 		{Name: "svc-b", ReplicaIndex: "replica-2"},
 	}})
 
-	resp, err := svc.prometheusRead(context.Background(), "svc-1", 1700000000, 1700000120, 60, "replica-2")
+	resp, err := svc.prometheusRead(context.Background(), "svc-1", 1700000000, 1700000120, "replica-2")
 	require.NoError(t, err)
 	require.Len(t, resp.GetReplicas(), 1)
 	assert.Equal(t, "replica-2", resp.GetReplicas()[0].GetReplicaIndex())
@@ -350,4 +350,37 @@ func TestDecodePromPointRejectsNonFinite(t *testing.T) {
 	require.NoError(t, err)
 	assert.EqualValues(t, 1700000000, ts)
 	assert.InDelta(t, 0.042, val, 1e-9)
+}
+
+// TestPrometheusStepForRange keeps a short range from collapsing to a single
+// evaluation at its start: the KServe rollout that created the pod may have
+// happened after that point.
+func TestPrometheusStepForRange(t *testing.T) {
+	const hour = int64(3600)
+	cases := []struct {
+		name         string
+		since, until int64
+		want         time.Duration
+	}{
+		{"empty range", 100, 100, time.Minute},
+		{"30m", 0, 1800, 15 * time.Second},
+		{"1h", 0, hour, 15 * time.Second},
+		{"24h", 0, 24 * hour, 288 * time.Second},
+		{"7d", 0, 7 * 24 * hour, 2016 * time.Second},
+		{"92d", 0, 92 * 24 * hour, time.Hour},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, prometheusStepForRange(tc.since, tc.until))
+		})
+	}
+}
+
+// TestMemoryUnitForMetric keeps DCGM's MiB and HAMi's bytes apart: HAMi
+// already reports bytes, so applying the MiB multiplier would inflate VRAM
+// by a million.
+func TestMemoryUnitForMetric(t *testing.T) {
+	assert.Equal(t, float64(1), memoryUnitForMetric("hami_vgpu_memory_used_bytes"))
+	assert.Equal(t, float64(1), memoryUnitForMetric("hami_vgpu_memory_limit_bytes"))
+	assert.Equal(t, float64(mibToBytes), memoryUnitForMetric("DCGM_FI_DEV_FB_USED"))
 }

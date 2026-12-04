@@ -49,7 +49,7 @@ func (s *Service) SetPrometheus(baseURL, namespace, gpuMetric string, timeout ti
 // their last point. GPU availability is one extra instant query: an idle
 // GPU reports 0 while a cluster without a GPU exporter reports nothing,
 // and the page has to tell those apart.
-func (s *Service) prometheusRead(ctx context.Context, serviceID string, since, until int64, bucketSize int64, replica string) (*resourcemetricsv1.GetServiceResourceMetricsResponse, error) {
+func (s *Service) prometheusRead(ctx context.Context, serviceID string, since, until int64, replica string) (*resourcemetricsv1.GetServiceResourceMetricsResponse, error) {
 	pods, err := s.podLister.ServicePods(ctx, serviceID)
 	if err != nil {
 		return nil, err
@@ -82,7 +82,12 @@ func (s *Service) prometheusRead(ctx context.Context, serviceID string, since, u
 		cpuBudgetMilli[pod.Name] = float64(budget)
 	}
 	selector := podSelector(names)
-	step := time.Duration(bucketSize) * time.Second
+	// The stored-sample path buckets at an hour for a short range, but a
+	// Prometheus range query with a step larger than the range evaluates only
+	// the start point. A pod created inside the range (every KServe rollout)
+	// then has no sample there and the whole page is empty. Derive a step
+	// from the range instead, so the newest samples are always included.
+	step := prometheusStepForRange(since, until)
 
 	cpuQuery := `sum by (pod) (rate(container_cpu_usage_seconds_total{namespace="` + s.prometheus.namespace +
 		`",container!="",container!="POD",` + selector + `}[` + rateWindow(step) + `]))`
@@ -260,6 +265,25 @@ func filterServicePods(pods []ServicePod, replica string) []ServicePod {
 // The result is expressed in seconds because Go's Duration.String() emits
 // compound units ("5m0s") that PromQL rejects — a malformed window makes
 // every range query return nothing, which looked like "no metrics".
+// prometheusStepForRange picks a query step that covers the requested
+// range with enough points to plot: 300 points, clamped to [15s, 1h]. The
+// stored-sample bucket size is deliberately not used here; it is coarse on
+// purpose and would make a short range a single evaluation.
+func prometheusStepForRange(since, until int64) time.Duration {
+	span := until - since
+	if span <= 0 {
+		return time.Minute
+	}
+	step := span / 300
+	if step < 15 {
+		step = 15
+	}
+	if step > 3600 {
+		step = 3600
+	}
+	return time.Duration(step) * time.Second
+}
+
 func rateWindow(step time.Duration) string {
 	window := step
 	if window < time.Minute {
@@ -315,7 +339,7 @@ func (s *Service) readEngineTelemetry(ctx context.Context, selector string, sinc
 		usedByPod, err := s.prometheus.queryRangeByPod(ctx,
 			`sum by (pod) (`+s.prometheus.gpuMemoryUsed+`{`+selector+`})`, since, until, step)
 		if err == nil {
-			out.vramSeries = scaledSamples(sumByTimestamp(usedByPod), mibToBytes)
+			out.vramSeries = scaledSamples(sumByTimestamp(usedByPod), s.prometheus.gpuMemoryUnit)
 			if last := lastPoint(out.vramSeries); last != nil {
 				out.vramBytes = int64(last.value)
 				out.gpuMemoryPresent = true
@@ -328,8 +352,8 @@ func (s *Service) readEngineTelemetry(ctx context.Context, selector string, sinc
 	// and fall back to used + free. Neither is per pod — each card reports
 	// its own numbers — so the queries aggregate across cards, not across
 	// pods, with max() over the per-card values summed by card count.
-	if totalMiB := s.cardMemoryCapacityMiB(ctx, selector, out.vramBytes); totalMiB > 0 {
-		out.vramTotalBytes = int64(totalMiB) * mibToBytes
+	if totalBytes := s.cardMemoryCapacityBytes(ctx, selector, out.vramBytes); totalBytes > 0 {
+		out.vramTotalBytes = int64(totalBytes)
 	}
 
 	// TTFT and TPOT: percentile over the engine's histograms. The rate
@@ -499,16 +523,21 @@ func (s *Service) SetEngineMetrics(engine EngineMetricNames, memoryUsed, memoryT
 	s.prometheus.gpuMemoryUsed = memoryUsed
 	s.prometheus.gpuMemoryTotal = memoryTotal
 	s.prometheus.gpuMemoryFree = memoryFree
+	s.prometheus.gpuMemoryUnit = memoryUnitForMetric(memoryUsed)
 }
 
-// cardMemoryCapacityMiB reports the cards' total memory in MiB. It prefers
-// an explicit total gauge and otherwise derives capacity from used + free,
-// because DCGM only ships the free gauge in some versions.
-func (s *Service) cardMemoryCapacityMiB(ctx context.Context, selector string, usedBytes int64) float64 {
+// cardMemoryCapacityBytes reports the cards' total memory in bytes. It
+// prefers an explicit total/limit gauge and otherwise derives capacity from
+// used + free, because DCGM only ships the free gauge in some versions.
+func (s *Service) cardMemoryCapacityBytes(ctx context.Context, selector string, usedBytes int64) float64 {
+	unit := s.prometheus.gpuMemoryUnit
+	if unit <= 0 {
+		unit = mibToBytes
+	}
 	if s.prometheus.gpuMemoryTotal != "" {
 		if total, ok, err := s.prometheus.queryScalarOK(ctx,
 			`max(`+s.prometheus.gpuMemoryTotal+`{`+selector+`})`); err == nil && ok && total > 0 {
-			return total
+			return total * unit
 		}
 	}
 	if s.prometheus.gpuMemoryFree == "" {
@@ -516,11 +545,10 @@ func (s *Service) cardMemoryCapacityMiB(ctx context.Context, selector string, us
 	}
 	// Free is per card like used, so capacity for the service is the sum
 	// the cards hold: (used + free) summed across the service's cards.
-	usedMiB := float64(usedBytes) / mibToBytes
 	free, ok, err := s.prometheus.queryScalarOK(ctx,
 		`sum(`+s.prometheus.gpuMemoryFree+`{`+selector+`})`)
 	if err != nil || !ok || free <= 0 {
 		return 0
 	}
-	return usedMiB + free
+	return float64(usedBytes) + free*unit
 }

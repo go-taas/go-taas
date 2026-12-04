@@ -349,7 +349,7 @@ func (s *Service) GetServiceResourceMetrics(ctx context.Context, req *resourceme
 	// this process having sampled anything. The stored samples remain the
 	// fallback for an installation without Prometheus.
 	if s.prometheus != nil && s.podLister != nil {
-		resp, promErr := s.prometheusRead(ctx, serviceID, since, until, bucketSize, replica)
+		resp, promErr := s.prometheusRead(ctx, serviceID, since, until, replica)
 		if promErr == nil {
 			return resp, nil
 		}

@@ -34,7 +34,11 @@ type prometheusSource struct {
 	gpuMemoryUsed  string
 	gpuMemoryTotal string
 	gpuMemoryFree  string
-	engine         EngineMetricNames
+	// gpuMemoryUnit is how many bytes one unit of the memory metrics is.
+	// DCGM reports MiB; HAMi reports bytes. It is derived from the metric
+	// name so a configuration switch does not need a second setting.
+	gpuMemoryUnit float64
+	engine        EngineMetricNames
 }
 
 // EngineMetricNames are the engine-reported metrics the read path queries.
@@ -71,8 +75,18 @@ func newPrometheusSource(baseURL, namespace, gpuMetric string, timeout time.Dura
 		gpuMemoryUsed:  "DCGM_FI_DEV_FB_USED",
 		gpuMemoryTotal: "DCGM_FI_DEV_FB_TOTAL",
 		gpuMemoryFree:  "DCGM_FI_DEV_FB_FREE",
+		gpuMemoryUnit:  memoryUnitForMetric("DCGM_FI_DEV_FB_USED"),
 		engine:         defaults,
 	}
+}
+
+// memoryUnitForMetric reports how many bytes one unit of the metric is.
+// HAMi exposes vGPU memory in bytes; DCGM exposes it in MiB.
+func memoryUnitForMetric(metric string) float64 {
+	if strings.Contains(metric, "_bytes") {
+		return 1
+	}
+	return 1024 * 1024
 }
 
 // defaultEngineMetricNames returns the vLLM names, used when no
