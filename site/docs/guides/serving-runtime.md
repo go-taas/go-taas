@@ -45,12 +45,14 @@ default) the controller writes:
 | `PodGroup demo-<role>` | platform controller | the gang a multi-pod replica is placed as (Volcano) |
 
 The `PodGroup` is written by the platform controller; the workload and its
-Service are written by KServe from the object's template. The platform does
-not ask for the serving stack's own route (`spec.router`): that route declares
-an `InferencePool` backend, which a Gateway without the Gateway API Inference
-Extension refuses, so the object would stay `Ready=False` while the model
-actually serves. The platform route is what serves the model, and the router
-addresses the workload Service directly.
+Service are written by KServe from the object's template. By default the
+platform does not ask for the serving stack's own route (`spec.router`): that
+route declares an `InferencePool` backend, which a Gateway without the Gateway
+API Inference Extension refuses, so the object would stay `Ready=False` while
+the model actually serves. With `dataPlane.epp.enabled`, the Gateway runs the
+AI Gateway extension, the object does ask for the route, and the router
+forwards to it on the Gateway's internal listener instead of the workload
+Service.
 
 ## How a request reaches a model
 
@@ -58,7 +60,12 @@ addresses the workload Service directly.
 client ──TLS──▶ platform Gateway (https listener)
                    │  Wasm: API key, quota, usage metering
                    ▼
-              model router ──▶ model's workload Service ──▶ a replica
+              model router ──▶ KServe route on the internal listener
+                                   │  (only with dataPlane.epp.enabled)
+                                   ▼
+                             InferencePool ──▶ endpoint picker ──▶ a replica
+                                   │
+                                   └── without EPP: the workload Service
 ```
 
 1. The public hostname is served by the `https` listener of the data-plane
@@ -68,14 +75,14 @@ client ──TLS──▶ platform Gateway (https listener)
    component that knows whether a model is served here or sold by an external
    provider, so the route cannot choose a backend from the path alone.
 3. For a model served here, the router asks the platform which service answers
-   the requested model name and forwards the request to it, keeping the OpenAI
-   path (`/v1/chat/completions`) intact. A client therefore only needs the
-   model name — the router owns the mapping, so the console does not have to
-   expose a per-service path.
-4. A self-hosted model is reached at its own workload Service,
-   `<service>-kserve-workload-svc.<infer-ns>.svc:8000`. Every served model has
-   one, it carries the engine's port, and nothing in front of it decides
-   anything, so a request reaches a replica on any Gateway. The engine's own
+   the requested model name. With `dataPlane.epp.enabled` it forwards to the
+   KServe route `/<infer-ns>/<service>/v1/...` on the Gateway's internal
+   listener, where the model's `InferencePool` and endpoint picker choose the
+   replica; without it, it forwards to the workload Service. Either way the
+   OpenAI path the engine answers is the same.
+4. A self-hosted model still has its own workload Service,
+   `<service>-kserve-workload-svc.<infer-ns>.svc:8000`; with EPP it is the
+   pool's endpoint picker, not the Service, that chooses the replica. The engine's own
    replicas share the load through that single Service.
 
 5. The request never leaves the cluster: it is written over plain HTTP to the

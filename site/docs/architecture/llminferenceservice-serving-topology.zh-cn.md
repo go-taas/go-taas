@@ -36,9 +36,9 @@
 
 **AD6 — 多 Pod 副本沿用引擎自己的 rendezvous。** rank 取 Pod 序数，master 取同一组里序数为 0 的 Pod，两者都在容器启动时解析，因为同一角色的 Pod 共用一个模板，放不下每 Pod 不同的参数。引擎参数以位置参数传递，像 `kv-transfer-config` 这样的 JSON 值不会被 shell 再解析一遍。
 
-**AD7 — 对象只索取工作负载，不索取路由。** 数据面路由由平台自己写：一条兜底路由（`/` → 模型路由的 Service）把所有请求交给模型路由，模型路由再把这个模型的请求转给服务栈为它创建的工作负载 `Service`。因此对象里没有 `spec.router`：这一段会让运行时额外写一条按模型的路由，而那条路由的后端是 `InferencePool`，没有 Gateway API Inference Extension 的 Gateway 会拒掉它——模型明明在正常服务，对象却被报成未就绪。工作负载 `Service` 无论如何都会写出，模型路由寻址的正是它。
+**AD7 — 只有开启 endpoint picker 时，对象才索取路由。** 默认情况下数据面路由由平台自己写：一条兜底路由（`/` → 模型路由的 Service）把所有请求交给模型路由，模型路由再把这个模型的请求转给服务栈为它创建的工作负载 `Service`。此时对象里没有 `spec.router`：这一段会让运行时额外写一条按模型的路由，而那条路由的后端是 `InferencePool`，没有 Gateway API Inference Extension 的 Gateway 会拒掉它——模型明明在正常服务，对象却被报成未就绪。设置 `dataPlane.epp.enabled` 后平台索取这一段：AI Gateway 扩展接受 `InferencePool`，模型路由把自托管请求交给内部 listener 上的这条路由，由 endpoint picker 选 Pod。工作负载 `Service` 无论如何都会写出。
 
-**AD8 — 路由按模型解析服务，路径里带服务名。** 控制台给每个服务发布的入口是 `<host>/<service>/v1`，调用方因此有一条稳定的地址；模型名仍然写在请求体里。模型路由把第一段（服务名）去掉，再把这个服务的请求转给它的工作负载，工作负载答的是标准的 OpenAI 路径。模型路由不认识的模型（平台没有发布的）退回数据面内部监听器。整条链路没有任何按模型的路由对象。
+**AD8 — 路由按模型解析服务，路由里带服务名。** 控制台给每个服务发布的入口是 `<host>/<service>/v1`，调用方因此有一条稳定的地址；模型名仍然写在请求体里。模型路由把模型解析成服务：开启 endpoint picker 时，它把请求转到内部 listener 上的 `/<推理命名空间>/<service>/v1/...`（KServe 路由），由该池的 endpoint picker 选 Pod；没有开启时，它把请求转给服务的工作负载，工作负载答的是标准的 OpenAI 路径。模型路由不认识的模型（平台没有发布的）退回数据面内部监听器。只有开启 endpoint picker 时才会存在按模型的路由对象。
 
 **AD9 — 自动扩缩容是对象自己的，不是第二个对象。** 策略变成 `spec.scaling` 的上下界，关闭自动扩缩容时控制器用 merge patch 钉住 `spec.replicas`，免得残留的扩缩器跟手动改副本数打架。
 
@@ -81,7 +81,7 @@ rpc UpdateInferenceServiceTopology(UpdateInferenceServiceTopologyRequest)
 - `spec.replicas` 取角色的副本数（`clampReplicas(evt.Replicas)`）；
 - `spec.model{name, uri}`：`name` 是对客户端可见的模型名，`uri` 是 `pvc://<pvc>/<权重路径>`；
 - `spec.storageInitializer.enabled: false`（AD4）；
-- `spec.router` 不写：路由由平台负责，运行时只负责跑工作负载（AD7）；
+- 只有设置 `dataPlane.epp.enabled` 时才写 `spec.router`：它向 KServe 索取按模型的路由与 `InferencePool`，模型路由把请求转到内部 listener 上的这条路由（AD7）；否则不写；
 - `spec.template` 是引擎 Pod 的覆盖；一个副本跨多个 Pod 时补 `spec.worker` 与 `spec.parallelism.data`（AD6）；
 - 拓扑是 `pd` 时补 `spec.prefill{replicas,template}`；
 - 服务自动扩缩时补 `spec.scaling{minReplicas, maxReplicas}`（允许缩到零时下界是 `0`）— 见 §7。

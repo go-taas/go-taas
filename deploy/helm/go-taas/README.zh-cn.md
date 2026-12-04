@@ -171,6 +171,7 @@ Chart 部署平台本身，不部署其基础设施。以下组件需用各自�
 | 组件 | 用途 | 相关 values | 官方安装文档 |
 | --- | --- | --- | --- |
 | Gateway API CRD + Envoy Gateway | 通过 Gateway 暴露控制台；数据面网关插件 | `dataPlane.enabled`、`gatewayPlugin.enabled` | [Gateway API](https://gateway-api.sigs.k8s.io/guides/) · [Envoy Gateway](https://gateway.envoyproxy.io/docs/install/install-helm/) |
+| Envoy AI Gateway（扩展） | 提供 `InferencePool` 后端与 endpoint picker 注入；`dataPlane.epp.enabled` 依赖它 | `dataPlane.epp.enabled` | [Envoy AI Gateway](https://aigateway.envoyproxy.io/) |
 | KServe | 推理服务：`LLMInferenceService`（模型副本、灰度发布、流量拆分） | `dataPlane.backend`、`controller.config.runtime.gateway.*` | [KServe](https://kserve.github.io/docs/) |
 | Volcano | Gang 调度与优先级抢占；values 中引用的 PriorityClass | `controller.config.controller.scheduling` | [Volcano](https://volcano.sh/en/docs/installation/) |
 | JuiceFS CSI（或任意 ReadWriteMany 存储类） | 服务端与推理 Pod 共享的同一套模型权重 | `controller.config.controller.weights.storageClass`、`taasServer.extraVolumes` | [JuiceFS CSI](https://juicefs.com/docs/csi/getting_started/) |
@@ -383,6 +384,7 @@ secrets:
 | `harbor.password` / `existingSecret` / `existingSecretKey` | `""` / `""` / `harbor-password` | 推送凭据，可用内联值或已有 Secret |
 | `harbor.uploadMaxArchiveBytes` | `0`（8 GiB） | 上传端点接受的镜像包大小上限 |
 | `dataPlane.enabled` / `hostname` | `false` / `""` | 通过 Chart 创建的 Gateway 以某个域名发布推理网关 |
+| `dataPlane.epp.enabled` | `false` | 自托管模型走 KServe `InferencePool`/endpoint picker；数据面 Gateway 必须运行 Envoy AI Gateway 扩展 |
 | `dataPlane.parentRef.name` / `namespace` / `sectionName` | `taas-inference` / 发布命名空间 / `https` | 为推理域名终止 TLS 的 Gateway |
 | `gatewayPlugin.enabled` / `failOpen` / `cacheTTL` / `verifyTimeout` | `false` / `false` / `30s` / `500ms` | 校验 API Key 并上报计量的 Wasm 过滤器 |
 | `monitoring.prometheusURL` | `""` | Prometheus 地址；为空时回退到控制器自身采集的样本 |

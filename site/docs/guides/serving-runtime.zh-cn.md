@@ -30,7 +30,7 @@
 | `Deployment demo-kserve` 与 `Service demo-kserve-workload-svc` | KServe | 引擎副本及它们在集群内的地址（端口 8000） |
 | `PodGroup demo-<role>` | 平台控制器 | 多 Pod 副本作为一整组被放置（Volcano） |
 
-`PodGroup` 由平台控制器写；工作负载与它的 Service 由 KServe 按对象里的模板写。平台**不**向运行时索取它自己的模型路由（`spec.router`）：那条路由的后端是 `InferencePool`，没有 Gateway API Inference Extension 的 Gateway 会拒掉它，于是模型明明在服务，对象却被报成未就绪。真正对外服务的是平台这条路由，模型路由直接寻址模型的工作负载 Service。
+`PodGroup` 由平台控制器写；工作负载与它的 Service 由 KServe 按对象里的模板写。默认情况下平台**不**向运行时索取它自己的模型路由（`spec.router`）：那条路由的后端是 `InferencePool`，没有 Gateway API Inference Extension 的 Gateway 会拒掉它，于是模型明明在服务，对象却被报成未就绪。真正对外服务的是平台这条路由，模型路由直接寻址模型的工作负载 Service。设置 `dataPlane.epp.enabled` 后，数据面 Gateway 运行 AI Gateway 扩展，对象会索取 KServe 的按模型路由，模型路由改为转发到 Gateway 内部 listener 上的这条路由，由 `InferencePool` 的 endpoint picker 选副本。
 
 ## 请求怎么到达模型
 
@@ -38,13 +38,18 @@
 客户端 ──TLS──▶ 平台 Gateway（https 监听器）
                    │  Wasm：API Key、余额、用量计量
                    ▼
-              模型路由 ──▶ 模型的工作负载 Service ──▶ 某个副本
+              模型路由 ──▶ 内部 listener 上的 KServe 路由
+                                   │（仅 dataPlane.epp.enabled 时）
+                                   ▼
+                             InferencePool ──▶ endpoint picker ──▶ 某个副本
+                                   │
+                                   └── 未开启 EPP：工作负载 Service
 ```
 
 1. 公开主机名由数据面 Gateway 的 `https` 监听器服务。路由前的 Wasm 插件校验 API Key、检查余额并记录用量；下游不再校验一次 Key。
 2. 这条路由唯一的后端是模型路由。只有模型路由知道一个模型是本地服务还是外部供应商卖的，所以路由没法只凭路径选后端。
 3. 本地服务的模型，模型路由向平台问“哪个服务答这个模型名”，然后把请求原样转给它，OpenAI 路径（`/v1/chat/completions`）不变。调用方只需要提供模型名——映射由模型路由自己维护，控制台不必为每个服务暴露一条路径。
-4. 本地服务的模型落在它自己的工作负载 Service 上：`<服务>-kserve-workload-svc.<推理命名空间>.svc:8000`。每个被服务的模型都有这么一个 Service，它带着引擎的端口，前面没有任何东西需要做决定，所以在任何 Gateway 上请求都能到达某个副本。同一个服务的引擎副本之间通过这一个 Service 自己分担负载。
+4. 本地服务的模型仍然有它自己的工作负载 Service（`<服务>-kserve-workload-svc.<推理命名空间>.svc:8000`）；开启 EPP 后由 `InferencePool` 的 endpoint picker 选副本，而不是由 Service 轮询。
 
 5. 请求不离开集群：它以明文 HTTP 写进模型的工作负载 Service，那是个只在内网可解析的 ClusterIP 名字。
 

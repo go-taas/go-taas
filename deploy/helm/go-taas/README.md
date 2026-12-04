@@ -251,6 +251,7 @@ separately, with their own charts and their own documentation:
 | Component | Needed for | Chart values that depend on it | Official installation guide |
 | --- | --- | --- | --- |
 | Gateway API CRDs + Envoy Gateway | exposing the console through a Gateway; the data-plane gateway plugin | `dataPlane.enabled`, `gatewayPlugin.enabled`, `modelRouter.enabled` | [Gateway API](https://gateway-api.sigs.k8s.io/guides/) · [Envoy Gateway](https://gateway.envoyproxy.io/docs/install/install-helm/) |
+| Envoy AI Gateway (extension) | serves `InferencePool` backends and injects the endpoint picker; required by `dataPlane.epp.enabled` | `dataPlane.epp.enabled` | [Envoy AI Gateway](https://aigateway.envoyproxy.io/) |
 | KServe | inference serving: `LLMInferenceService` (model replicas, canary releases, traffic split) | `dataPlane.backend`, `controller.config.runtime.gateway.*` | [KServe](https://kserve.github.io/docs/) |
 | Volcano | gang scheduling and priority preemption; the PriorityClasses the values name | `controller.config.controller.scheduling` | [Volcano](https://volcano.sh/en/docs/installation/) |
 | JuiceFS CSI (or any ReadWriteMany class) | one model-weights filesystem shared by the server and the inference pods | `controller.config.controller.weights.storageClass`, `taasServer.extraVolumes` | [JuiceFS CSI](https://juicefs.com/docs/csi/getting_started/) |
@@ -500,6 +501,7 @@ Three mechanisms, highest precedence first:
 | `harbor.password` / `existingSecret` / `existingSecretKey` | `""` / `""` / `harbor-password` | push credential, inline or from an existing Secret |
 | `harbor.uploadMaxArchiveBytes` | `0` (8 GiB) | largest image archive the upload endpoint accepts |
 | `dataPlane.enabled` / `hostname` | `false` / `""` | publish the inference gateway under a hostname through the chart-owned Gateway |
+| `dataPlane.epp.enabled` | `false` | route self-hosted models through the KServe `InferencePool`/endpoint picker; the data-plane Gateway must run the Envoy AI Gateway extension |
 | `dataPlane.parentRef.name` / `namespace` / `sectionName` | `taas-inference` / release ns / `https` | the Gateway that terminates TLS for the inference host |
 | `gatewayPlugin.enabled` / `failOpen` / `cacheTTL` / `verifyTimeout` | `false` / `false` / `30s` / `500ms` | the Wasm filter that verifies API keys and reports metered usage |
 | `modelRouter.enabled` / `replicaCount` / `refreshInterval` | `false` / `2` / `30s` | serves provider-backed models on the data plane by choosing between the provider and the inference gateway |
