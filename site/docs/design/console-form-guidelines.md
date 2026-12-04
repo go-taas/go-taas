@@ -122,6 +122,12 @@ the rule separates them without a box-in-a-box. Badges are per field, not per
 block — a block's tier is only a summary (a "required" block still contains
 optional fields).
 
+**Page headers.** A page header is a two-column row: the title block on the
+left and **one** action group on the right. The group is a `toolbar`, so two
+or more actions stay compact and right-aligned next to each other; bare
+buttons as siblings of the title spread across the row because the header
+uses `space-between`. This applies to every page, list and detail alike.
+
 ### 3.3 Which form gets what
 
 | Form | Tiers | Sections | Status row |
@@ -165,6 +171,8 @@ numbered sections: numbering three fields would add ceremony, not clarity.
 - **AC8** No form label ends with a bare "(optional)" suffix.
 - **AC9** Forms render without horizontal scrolling at 375 px and inside a 560 px
   dialog, and the two-column grid collapses as before.
+- **AC10** A page header renders its actions in one right-aligned `toolbar`
+  group; no page puts two bare buttons next to the title.
 
 ## 5. Implementation Notes
 

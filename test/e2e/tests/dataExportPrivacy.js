@@ -256,6 +256,14 @@ module.exports = {
     browser.url(browser.globals.baseUrl + '/account/export');
     browser.waitForElementPresent('[data-testid="data-export-title"]', 15000, 'AC5: page renders');
     browser.waitForElementPresent('[data-testid="export-new"]', 10000, 'AC5: new export action');
+    browser.assert.elementPresent(
+      '[data-testid="data-export-actions"] [data-testid="export-new"]',
+      'AC5: new export action inside the header action group',
+    );
+    browser.assert.elementPresent(
+      '[data-testid="data-export-actions"] [data-testid="export-refresh"]',
+      'AC5: refresh action inside the header action group',
+    );
     browser.waitForElementPresent('[data-testid="export-history"]', 10000, 'AC5: export history');
     browser.waitForElementPresent(`[data-testid="export-row-${READY_EXPORT_ID}"]`, 10000, 'AC5: seeded ready export row');
     browser.waitForElementPresent(`[data-testid="export-download-${READY_EXPORT_ID}"]`, 10000, 'AC5: download button for ready export');

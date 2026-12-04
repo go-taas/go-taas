@@ -98,12 +98,14 @@ export default function DataExportPage() {
           <h1 data-testid="data-export-title">{t('dataexport.title')}</h1>
           <div className="subtitle">{t('dataexport.subtitle')}</div>
         </div>
-        <button className="secondary" data-testid="export-refresh" onClick={() => void load()} disabled={loading}>
-          {t('dataexport.refresh')}
-        </button>
-        <button className="primary" data-testid="export-new" onClick={() => setBuilderOpen(true)}>
-          {t('dataexport.newExport')}
-        </button>
+        <div className="toolbar" data-testid="data-export-actions">
+          <button className="secondary" data-testid="export-refresh" onClick={() => void load()} disabled={loading}>
+            {t('dataexport.refresh')}
+          </button>
+          <button className="primary" data-testid="export-new" onClick={() => setBuilderOpen(true)}>
+            {t('dataexport.newExport')}
+          </button>
+        </div>
       </div>
 
       {error && (

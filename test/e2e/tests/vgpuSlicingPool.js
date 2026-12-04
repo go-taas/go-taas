@@ -31,6 +31,32 @@
 const api = require('../page-objects/api.js');
 const rowActions = require('../page-objects/rowActions.js');
 
+const { execSync } = require('child_process');
+
+// seedVgpuInventory publishes an accelerator.inventory snapshot that carries
+// one HAMi-sliced node (gpu=on, 2 of 20 slices allocated) so pool membership
+// and utilization can be exercised against the compose stack, which has no
+// Controller. It reuses the accelerator seed program with -vgpu.
+function seedVgpuInventory(browser) {
+  const path = require('path');
+  const repoRoot = path.resolve(__dirname, '..', '..', '..');
+  const cmd = [
+    'docker run --rm --network go-taas_default',
+    '-e GOPROXY=https://goproxy.cn,direct',
+    '-v go-taas-go-mod-cache:/go/pkg/mod',
+    '-v go-taas-go-build-cache:/root/.cache/go-build',
+    `-v "${repoRoot}":/app`,
+    '-w /app/test/e2e/seed/accelerator',
+    'golang:1.26-alpine',
+    'sh -c "go run seed_accelerator.go -vgpu"',
+  ].join(' ');
+  try {
+    execSync(cmd, { stdio: 'pipe', timeout: 120000 });
+  } catch (e) {
+    browser.assert.fail(`seedVgpuInventory failed: ${e.message}`);
+  }
+}
+
 module.exports = {
   '@tags': ['vgpu-slicing-pool', 'feature-52'],
 
@@ -476,6 +502,63 @@ module.exports = {
     browser.waitForElementPresent('[data-testid="vgpu-pool-search"]', 15000, 'AC13: search renders');
     browser.setValue('[data-testid="vgpu-pool-search"]', 'no-such-pool-xyz');
     browser.waitForElementPresent('[data-testid="vgpu-pool-empty"]', 15000, 'AC13: empty state');
+  },
+
+  'AC15: the pool shows member slice utilization; detail actions are one compact group': function (browser) {
+    const org = browser.globals.orgA;
+    seedVgpuInventory(browser);
+    const name = `pool-util-${browser.globals.runId}`;
+    api.request(browser, {
+      method: 'POST',
+      path: '/api/v1/admin/vgpu-pools',
+      org,
+      sessionRealm: 'admin',
+      body: {
+        name,
+        labelKey: 'gpu',
+        labelValue: 'on',
+        placementPolicy: 'binpack',
+        templates: [{name: 'small', memoryGib: 8, computePct: 25}],
+      },
+    }, (res) => {
+      const body = api.assertOk(browser, res, 'AC15: create pool');
+      // The seeded node reports 2 of 20 slices used: the pool is 10% busy in
+      // both units (2/20 slices) even though the other seeded node is fully
+      // used, because it is not a member.
+      browser.assert.equal(body.pool.utilizationPct, '10', 'AC15: create reports slice utilization');
+      browser.assert.equal(body.pool.nodeCount, '1', 'AC15: one member node');
+      const poolId = body.pool.poolId;
+
+      api.request(browser, {
+        method: 'GET',
+        path: `/api/v1/admin/vgpu-pools/${poolId}`,
+        org,
+        sessionRealm: 'admin',
+      }, (res2) => {
+        const detail = api.assertOk(browser, res2, 'AC15: pool detail');
+        browser.assert.equal(detail.pool.utilizationPct, '10', 'AC15: detail reports the same utilization');
+
+        browser.execute(`localStorage.setItem('go-taas.admin.org-id', '${org}')`);
+        browser.url(browser.globals.baseUrl + `/admin/vgpu-pools/${poolId}`);
+        browser.waitForElementPresent('[data-testid="vgpu-pool-detail-name"]', 15000, 'AC15: detail page');
+        browser.waitForElementPresent('[data-testid="vgpu-pool-utilization-bar"]', 10000, 'AC15: utilization bar');
+        browser.assert.containsText(
+          '[data-testid="vgpu-pool-utilization-bar"]',
+          '10%',
+          'AC15: bar shows the member slice ratio',
+        );
+        // Edit and delete share one right-aligned toolbar instead of being
+        // spread across the header row.
+        browser.assert.elementPresent(
+          '[data-testid="vgpu-pool-detail-actions"] [data-testid="vgpu-pool-edit-' + poolId + '"]',
+          'AC15: edit action inside the header action group',
+        );
+        browser.assert.elementPresent(
+          '[data-testid="vgpu-pool-detail-actions"] [data-testid="vgpu-pool-delete-' + poolId + '"]',
+          'AC15: delete action inside the header action group',
+        );
+      });
+    });
   },
 
   'AC5: the deploy form toggles Shared GPU and reveals the pool/template dropdowns': function (browser) {

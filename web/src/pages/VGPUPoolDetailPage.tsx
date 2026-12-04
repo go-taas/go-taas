@@ -104,20 +104,24 @@ export default function VGPUPoolDetailPage() {
           <h1 data-testid="vgpu-pool-detail-name">{pool.name}</h1>
           <div className="subtitle mono">{pool.poolId}</div>
         </div>
-        <button
-          className="secondary"
-          data-testid={`vgpu-pool-edit-${pool.poolId}`}
-          onClick={() => setShowEdit(true)}
-        >
-          {t('vgpu.edit')}
-        </button>
-        <button
-          className="danger"
-          data-testid={`vgpu-pool-delete-${pool.poolId}`}
-          onClick={() => setShowDelete(true)}
-        >
-          {t('vgpu.delete')}
-        </button>
+        {/* One compact group on the right: headers use space-between, so
+            several bare buttons would spread across the whole row. */}
+        <div className="toolbar" data-testid="vgpu-pool-detail-actions">
+          <button
+            className="secondary"
+            data-testid={`vgpu-pool-edit-${pool.poolId}`}
+            onClick={() => setShowEdit(true)}
+          >
+            {t('vgpu.edit')}
+          </button>
+          <button
+            className="danger"
+            data-testid={`vgpu-pool-delete-${pool.poolId}`}
+            onClick={() => setShowDelete(true)}
+          >
+            {t('vgpu.delete')}
+          </button>
+        </div>
       </div>
 
       {error && <ErrorBanner message={error} />}

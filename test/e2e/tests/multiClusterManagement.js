@@ -271,6 +271,16 @@ module.exports = {
     browser.waitForElementPresent('[data-testid="clusters-nodes"]', 10000, 'AC6: nodes card');
     browser.waitForElementPresent('[data-testid="clusters-workloads"]', 10000, 'AC6: workloads card');
     browser.waitForElementPresent('[data-testid="clusters-disable"]', 10000, 'AC6: disable action enabled for active');
+    // Both header actions sit in one compact group on the right instead of
+    // spreading across the header.
+    browser.assert.elementPresent(
+      '[data-testid="clusters-detail-actions"] [data-testid="clusters-refresh"]',
+      'AC6: refresh action inside the header action group',
+    );
+    browser.assert.elementPresent(
+      '[data-testid="clusters-detail-actions"] [data-testid="clusters-disable"]',
+      'AC6: disable action inside the header action group',
+    );
 
     // Disabled cluster: Disable action absent.
     browser.url(browser.globals.baseUrl + `/admin/clusters/${DISABLED_CLUSTER_ID}`);

@@ -63,14 +63,16 @@ export default function ClusterDetailPage() {
           <h1 data-testid="clusters-detail-title">{t('clusters.detail')}</h1>
           <div className="subtitle mono">{clusterId}</div>
         </div>
-        <button className="secondary" data-testid="clusters-refresh" onClick={() => void load()} disabled={loading}>
-          {t('clusters.refresh')}
-        </button>
-        {isActive && (
-          <button className="secondary danger" data-testid="clusters-disable" onClick={() => void disable()}>
-            {t('clusters.disable')}
+        <div className="toolbar" data-testid="clusters-detail-actions">
+          <button className="secondary" data-testid="clusters-refresh" onClick={() => void load()} disabled={loading}>
+            {t('clusters.refresh')}
           </button>
-        )}
+          {isActive && (
+            <button className="secondary danger" data-testid="clusters-disable" onClick={() => void disable()}>
+              {t('clusters.disable')}
+            </button>
+          )}
+        </div>
       </div>
 
       {error && (
