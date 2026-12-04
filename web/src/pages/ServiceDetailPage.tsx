@@ -449,10 +449,11 @@ export default function ServiceDetailPage() {
 
       <AccessPolicyCard serviceId={s.serviceId} />
 
-      {topologyOpen && (
+      {topologyOpen && data && (
         <TopologyDialog
           service={s}
           orgId={orgId}
+          engineArgs={data.engineArgs || {}}
           onClose={() => setTopologyOpen(false)}
           onSaved={() => {
             setTopologyOpen(false);
@@ -570,23 +571,29 @@ function prioritySuffix(priority?: string): string {
 
 // TopologyDialog changes the serving layout in place: the service keeps its
 // id and endpoints, and the controller re-applies the serving object with the
-// new roles. Editing is only meaningful for the layout fields, so replicas
-// are offered here too (a layout change restarts the pods anyway).
+// new roles. Tensor/pipeline parallelism are not edited here: they are engine
+// flags (tensor-parallel-size / pipeline-parallel-size), and the platform's
+// TP/PP follow them exactly as in the deploy form.
+//
+// A vGPU service runs one slice, so the dialog locks the shape the deploy form
+// locks too: single node, one replica, one accelerator per pod, no priority
+// class, no RDMA.
 function TopologyDialog({
   service,
   orgId,
+  engineArgs,
   onClose,
   onSaved,
 }: {
   service: InferenceServiceSummary;
   orgId: string;
+  engineArgs: Record<string, string>;
   onClose: () => void;
   onSaved: () => void;
 }) {
   const { t } = useI18n();
+  const sharedGpu = Boolean(service.sharedGpu);
   const [topology, setTopology] = useState<ServingTopology>(normalizeTopology(service.topology));
-  const [tp, setTp] = useState(String(service.tensorParallelSize || 1));
-  const [pp, setPp] = useState(String(service.pipelineParallelSize || 1));
   const [prefill, setPrefill] = useState(String(service.prefillReplicas || 1));
   const [decode, setDecode] = useState(String(service.decodeReplicas || 1));
   const [replicas, setReplicas] = useState(String(service.replicas || 1));
@@ -607,22 +614,40 @@ function TopologyDialog({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
+  // The engine parameters own the shard width, exactly as in the deploy form:
+  // the pod is sized for the world the engine will actually start. Without
+  // them, a single-node replica's card count is its shard width; a multi-pod
+  // worker shards one device per pod. A vGPU slice is one device, so its world
+  // is always one.
+  const engineTP = parseInt(engineArgs['tensor-parallel-size'] || '', 10) || 0;
+  const enginePP = parseInt(engineArgs['pipeline-parallel-size'] || '', 10) || 0;
+  const engineWorld = engineTP * (enginePP || 1);
+  const topologyMode: ServingTopology = sharedGpu ? 'single' : topology;
+  const podCardsInput = parseInt(gpuPerPod, 10) || 1;
+  const effectiveTP = sharedGpu
+    ? 1
+    : topologyMode === 'single'
+      ? engineWorld > 0
+        ? Math.min(MAX_GPUS_PER_POD, engineWorld)
+        : Math.min(MAX_GPUS_PER_POD, Math.max(1, podCardsInput))
+      : engineTP || podCardsInput;
+  const effectivePP = sharedGpu || topologyMode === 'single' ? 1 : enginePP || 1;
+  const worldSize = effectiveTP * effectivePP;
+  const perPod = sharedGpu ? 1 : topologyMode === 'single' ? worldSize : podCardsInput;
+
   const submit = async () => {
-    const tpv = parseInt(tp, 10) || 1;
-    const ppv = parseInt(pp, 10) || 1;
-    if (topology === 'multinode' && tpv * ppv < 2) {
+    if (topologyMode === 'multinode' && worldSize < 2) {
       setError(t('deploy.errorMultiNodeParallel'));
       return;
     }
     // A single-node replica is one pod that owns every device it shards
     // across; a machine cannot hold more than the platform's per-pod bound.
-    const perPod = topology === 'single' ? tpv * ppv : parseInt(gpuPerPod, 10) || 1;
-    if (topology === 'single' && perPod > MAX_GPUS_PER_POD) {
+    if (topologyMode === 'single' && perPod > MAX_GPUS_PER_POD) {
       setError(t('deploy.errorSingleDevices', { devices: perPod, max: MAX_GPUS_PER_POD }));
       return;
     }
-    if (topology !== 'single' && (tpv * ppv) % perPod !== 0) {
-      setError(t('deploy.errorGpuPerPod', { devices: tpv * ppv, perPod }));
+    if (topologyMode !== 'single' && worldSize % perPod !== 0) {
+      setError(t('deploy.errorGpuPerPod', { devices: worldSize, perPod }));
       return;
     }
     setSubmitting(true);
@@ -633,23 +658,25 @@ function TopologyDialog({
         orgId,
         {
           serviceId: service.serviceId,
-          topology,
-          tensorParallelSize: String(tpv),
-          pipelineParallelSize: String(ppv),
-          prefillReplicas: String(parseInt(prefill, 10) || 1),
-          decodeReplicas: String(parseInt(decode, 10) || 1),
-          replicas: String(parseInt(replicas, 10) || 0),
+          topology: topologyMode,
+          tensorParallelSize: String(effectiveTP),
+          pipelineParallelSize: String(effectivePP),
+          prefillReplicas: String(sharedGpu ? 1 : parseInt(prefill, 10) || 1),
+          decodeReplicas: String(sharedGpu ? 1 : parseInt(decode, 10) || 1),
+          replicas: String(sharedGpu ? 1 : parseInt(replicas, 10) || 0),
           scheduling: {
             gpuPerPod: perPod,
             cpuCores: Number(cpuCores) || 0,
             memoryMib: Math.round((Number(memoryGiB) || 0) * 1024),
-            priority,
+            priority: sharedGpu ? 'normal' : priority,
           },
-          rdma: {
-            enabled: rdmaEnabled,
-            devices: parseInt(rdmaDevices, 10) || 1,
-            deviceClass: rdmaDeviceClass.trim(),
-          },
+          rdma: sharedGpu
+            ? { enabled: false, devices: 1, deviceClass: '' }
+            : {
+                enabled: rdmaEnabled,
+                devices: parseInt(rdmaDevices, 10) || 1,
+                deviceClass: rdmaDeviceClass.trim(),
+              },
         },
       );
       onSaved();
@@ -663,6 +690,12 @@ function TopologyDialog({
   return (
     <Dialog title={t('service.topologyEdit')} onClose={onClose} testId="topology-dialog">
       <p className="muted">{t('service.topologyEditHint')}</p>
+      {sharedGpu && (
+        <div className="guide-note" data-testid="topology-shared-gpu-constraints">
+          <strong>{t('deploy.sharedGpuConstraintsTitle')}</strong>
+          <span>{t('deploy.sharedGpuConstraintsBody')}</span>
+        </div>
+      )}
       {error && <div className="field-error">{error}</div>}
       <FormLegend testId="topology-legend" />
       <div className="form-grid">
@@ -671,12 +704,13 @@ function TopologyDialog({
             htmlFor="topology-mode"
             text={t('service.topologyMode')}
             requirement="defaulted"
-            flag={t('form.reqDefaultValue', { value: topology })}
+            flag={t('form.reqDefaultValue', { value: topologyMode })}
           />
           <select
             id="topology-mode"
             data-testid="topology-mode-select"
-            value={topology}
+            value={topologyMode}
+            disabled={sharedGpu}
             onChange={(e) => setTopology(e.target.value as ServingTopology)}
           >
             <option value="single">{t('deploy.topologySingle')}</option>
@@ -684,31 +718,7 @@ function TopologyDialog({
             <option value="pd">{t('deploy.topologyPd')}</option>
           </select>
         </div>
-        <div className="form-field">
-          <FieldLabel htmlFor="topology-tp" text={t('deploy.tensorParallel')} requirement="defaulted" />
-          <input
-            id="topology-tp"
-            data-testid="topology-tp-input"
-            type="number"
-            min={1}
-            max={100}
-            value={tp}
-            onChange={(e) => setTp(e.target.value)}
-          />
-        </div>
-        <div className="form-field">
-          <FieldLabel htmlFor="topology-pp" text={t('deploy.pipelineParallel')} requirement="defaulted" />
-          <input
-            id="topology-pp"
-            data-testid="topology-pp-input"
-            type="number"
-            min={1}
-            max={100}
-            value={pp}
-            onChange={(e) => setPp(e.target.value)}
-          />
-        </div>
-        {topology === 'pd' && (
+        {topologyMode === 'pd' && (
           <>
             <div className="form-field">
               <FieldLabel htmlFor="topology-prefill" text={t('deploy.prefillReplicas')} requirement="defaulted" />
@@ -744,7 +754,8 @@ function TopologyDialog({
             type="number"
             min={1}
             max={100}
-            value={replicas}
+            value={sharedGpu ? '1' : replicas}
+            disabled={sharedGpu}
             onChange={(e) => setReplicas(e.target.value)}
           />
         </div>
@@ -756,12 +767,8 @@ function TopologyDialog({
             type="number"
             min={1}
             max={MAX_GPUS_PER_POD}
-            value={
-              topology === 'single'
-                ? String((parseInt(tp, 10) || 1) * (parseInt(pp, 10) || 1))
-                : gpuPerPod
-            }
-            disabled={topology === 'single'}
+            value={String(perPod)}
+            disabled={sharedGpu || topologyMode === 'single'}
             onChange={(e) => setGpuPerPod(e.target.value)}
           />
         </div>
@@ -794,7 +801,8 @@ function TopologyDialog({
           <select
             id="topology-priority"
             data-testid="topology-priority-select"
-            value={priority}
+            value={sharedGpu ? 'normal' : priority}
+            disabled={sharedGpu}
             onChange={(e) => setPriority(e.target.value)}
           >
             <option value="high">{t('deploy.priorityHigh')}</option>
@@ -808,12 +816,13 @@ function TopologyDialog({
             id="topology-rdma"
             data-testid="topology-rdma-toggle"
             type="checkbox"
-            checked={rdmaEnabled}
+            checked={sharedGpu ? false : rdmaEnabled}
+            disabled={sharedGpu}
             onChange={(e) => setRdmaEnabled(e.target.checked)}
           />
           <div className="field-hint">{t('deploy.rdmaHint')}</div>
         </div>
-        {rdmaEnabled && (
+        {rdmaEnabled && !sharedGpu && (
           <>
             <div className="form-field">
               <FieldLabel htmlFor="topology-rdma-devices" text={t('deploy.rdmaDevices')} requirement="defaulted" />
@@ -840,6 +849,14 @@ function TopologyDialog({
             </div>
           </>
         )}
+        <div className="form-field full">
+          <div className="field-hint" data-testid="topology-parallel-derived">
+            {t('service.topologyParallelHint', {
+              tp: String(effectiveTP),
+              pp: String(effectivePP),
+            })}
+          </div>
+        </div>
       </div>
       <div className="dialog-actions">
         <button className="secondary" onClick={onClose} data-testid="topology-cancel">

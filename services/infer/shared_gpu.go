@@ -70,11 +70,40 @@ func validateSharedGpuScale(poolID string, replicas int) error {
 		"infer: a shared-GPU service runs exactly one replica, got %d", replicas)
 }
 
-// validateSharedGpuTopology blocks a layout change away from single-node.
+// validateSharedGpuTopology blocks a layout change that would leave the fixed
+// slice shape: the slice is one device in one pod, so the topology is
+// single-node with a world size of one (no tensor or pipeline parallelism).
 func validateSharedGpuTopology(poolID string, spec TopologySpec) error {
-	if strings.TrimSpace(poolID) == "" || spec.Topology == TopologySingle {
+	if strings.TrimSpace(poolID) == "" {
 		return nil
 	}
-	return sharedGpuViolation(
-		"infer: a shared-GPU service runs the single-node topology, got %q", spec.Topology)
+	if spec.Topology != TopologySingle ||
+		spec.TensorParallelSize > 1 || spec.PipelineParallelSize > 1 {
+		return sharedGpuViolation(
+			"infer: a shared-GPU service runs one slice in the single-node topology without tensor/pipeline parallelism, got topology %q (TP %d, PP %d)",
+			spec.Topology, spec.TensorParallelSize, spec.PipelineParallelSize)
+	}
+	return nil
+}
+
+// validateSharedGpuPodShape enforces the rest of the fixed shape on a layout
+// change: one accelerator per pod, no priority class, no RDMA.
+func validateSharedGpuPodShape(poolID string, scheduling *PodScheduling, rdma *RdmaSpec) error {
+	if strings.TrimSpace(poolID) == "" {
+		return nil
+	}
+	if scheduling != nil {
+		if scheduling.GPUPerPod > 1 {
+			return sharedGpuViolation(
+				"infer: a shared-GPU pod requests one vGPU slice, got %d accelerators", scheduling.GPUPerPod)
+		}
+		if priority := strings.ToLower(strings.TrimSpace(scheduling.Priority)); priority != "" && priority != PriorityNormal {
+			return sharedGpuViolation(
+				"infer: a shared-GPU service does not support a priority class, got %q", scheduling.Priority)
+		}
+	}
+	if rdma != nil && rdma.Enabled {
+		return sharedGpuViolation("infer: a shared-GPU service cannot request RDMA devices")
+	}
+	return nil
 }

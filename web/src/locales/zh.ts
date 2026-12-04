@@ -1158,6 +1158,7 @@ export const zh: Record<string, string> = {
   'service.engineArgsExtraHint': '每行一个参数，按命令行中的原样填写',
   'service.engineArgsSaveFailed': '更新引擎参数失败',
   'service.parallelism': '并行度',
+  'service.topologyParallelHint': '并行度由引擎参数决定：TP {tp} · PP {pp}（tensor-parallel-size / pipeline-parallel-size 在“编辑参数”中设置，此处不再单独调整）',
   'service.pdRoles': 'PD 角色',
   'service.podShape': '每 Pod 资源',
   'service.podShapeValue': '{gpus} 卡 · {cpu} CPU · {memory} GiB',

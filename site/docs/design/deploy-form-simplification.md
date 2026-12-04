@@ -90,8 +90,10 @@ gap and divider between the form and the service list match the models page exac
 - `validateSharedGpuCreate`: with a slice requested, reject replicas ≠ 1, a topology
   other than single, TP/PP > 1, `gpuPerPod` > 1, a non-normal priority, RDMA, an
   enabled policy and an omitted policy (10325).
-- `validateSharedGpuScale` / `validateSharedGpuTopology`: the same invariant on the
-  later mutations.
+- `validateSharedGpuScale` / `validateSharedGpuTopology` / `validateSharedGpuPodShape`:
+  the same invariant on the later mutations, including a layout change from the service
+  detail page (`:update-topology`): replicas ≠ 1, a topology other than single, TP/PP > 1,
+  `gpuPerPod` > 1, a non-normal priority and RDMA are all rejected with 10325.
 - `pkg/errors`: `10325 INFER_SHARED_GPU_CONSTRAINT`.
 
 ### 4.2 `web`
@@ -102,6 +104,11 @@ gap and divider between the form and the service list match the models page exac
   stripped in shared mode; pod/priority/RDMA/autoscaling controls disabled with reasons.
 - `InferenceServicesPage`: no version in the create state or the `?create=1` link, and
   the panel wrapped in `.downloads-section`.
+- `ServiceDetailPage` (adjust-spec dialog): the TP/PP inputs are gone; the dialog derives
+  the world from the stored engine parameters exactly as the deploy form does and states
+  the derived TP/PP in a hint. For a vGPU service the dialog locks the fixed shape
+  (single node, one replica, one accelerator per pod, normal priority, RDMA off) and
+  shows the same fixed-shape note as the deploy form.
 - `ModelsPage`: the deploy link no longer carries a version.
 - `locales/{zh,en}.ts`: new hints and constraint copy in pairs; unused deploy keys
   removed.
@@ -123,6 +130,7 @@ a validation rule. The error code is additive.
 | AC6 | Scaling a shared-GPU service past one replica, or changing its topology away from single-node, returns **10325**. | Unit test |
 | AC7 | Tensor and pipeline parallelism no longer appear in "replicas & topology"; the world size is derived from the engine parameters (or the cards-per-pod input) and the payload's TP/PP match it. | Unit test (`NormalizeTopology` unchanged) + Nightwatch E2E |
 | AC8 | The gap between the create panel and the service list uses the models page's rhythm (`.downloads-section`, 24 px + divider). | Nightwatch E2E |
+| AC8b | The service detail page's adjust-spec dialog has no TP/PP inputs and derives the world from the engine parameters; on a vGPU service it locks topology/replicas/cards-per-pod/priority/RDMA and shows the fixed-shape note, and a direct `:update-topology` call that breaks the shape returns **10325**. | Unit test + FVT + Nightwatch E2E |
 | AC9 | Both locales carry every new key; the removed fields' keys are gone; no bare enum key renders. | `npm run check:locales` + build |
 | AC10 | `make lint ut fvt` pass and the changed packages keep their coverage floor. | CI commands |
 

@@ -715,6 +715,42 @@ module.exports = {
             '[data-testid="service-detail-actions"] [data-testid="service-detail-more"]',
             'AC16: lifecycle actions in the header group',
           );
+          // Adjusting the spec on a vGPU service locks the fixed slice shape:
+          // single node, one replica, one card per pod, no priority, no RDMA,
+          // and the parallelism is derived rather than edited.
+          browser.click('[data-testid="service-topology-edit"]');
+          browser.waitForElementPresent('[data-testid="topology-dialog"]', 10000, 'AC16: topology dialog');
+          browser.assert.elementPresent(
+            '[data-testid="topology-shared-gpu-constraints"]',
+            'AC16: fixed-shape notice in the dialog',
+          );
+          browser.assert.not.elementPresent(
+            '[data-testid="topology-tp-input"]',
+            'AC16: tensor parallelism is not edited in the dialog',
+          );
+          browser.assert.not.elementPresent(
+            '[data-testid="topology-pp-input"]',
+            'AC16: pipeline parallelism is not edited in the dialog',
+          );
+          browser.getAttribute('[data-testid="topology-mode-select"]', 'disabled', (res) => {
+            browser.assert.ok(res.value !== null, 'AC16: topology locked to single node');
+          });
+          browser.getAttribute('[data-testid="topology-replicas-input"]', 'disabled', (res) => {
+            browser.assert.ok(res.value !== null, 'AC16: replicas locked to one');
+          });
+          browser.getValue('[data-testid="topology-replicas-input"]', (res) => {
+            browser.assert.equal(String(res.value), '1', 'AC16: replicas value is one');
+          });
+          browser.getAttribute('[data-testid="topology-gpu-per-pod"]', 'disabled', (res) => {
+            browser.assert.ok(res.value !== null, 'AC16: one accelerator per pod locked');
+          });
+          browser.getAttribute('[data-testid="topology-priority-select"]', 'disabled', (res) => {
+            browser.assert.ok(res.value !== null, 'AC16: priority locked');
+          });
+          browser.getAttribute('[data-testid="topology-rdma-toggle"]', 'disabled', (res) => {
+            browser.assert.ok(res.value !== null, 'AC16: RDMA locked off');
+          });
+          browser.click('[data-testid="topology-cancel"]');
           browser.click('[data-testid="service-detail-more"]');
           browser.waitForElementPresent('[data-testid="service-detail-scale"]', 10000, 'AC16: detail more menu');
           browser.getAttribute('[data-testid="service-detail-scale"]', 'disabled', (res6) => {

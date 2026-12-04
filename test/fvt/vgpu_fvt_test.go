@@ -503,6 +503,51 @@ func TestFVTvgpuSharedGpuShapeConstraints(t *testing.T) {
 	}
 	assert.True(t, found, "shared service missing from the list")
 
+	// A layout change keeps the whole fixed shape: parallelism, pod card
+	// count, priority, RDMA and replicas are all rejected on a shared service
+	// (the dialog locks them, the server rejects a direct API call).
+	updateURL := "/api/v1/admin/inference-services/" + sharedServiceID + ":update-topology"
+	updateCases := []struct {
+		name    string
+		payload map[string]any
+	}{
+		{name: "tp-2", payload: map[string]any{
+			"topology": "single", "tensorParallelSize": 2, "pipelineParallelSize": 1,
+		}},
+		{name: "pp-2", payload: map[string]any{
+			"topology": "single", "tensorParallelSize": 1, "pipelineParallelSize": 2,
+		}},
+		{name: "replicas-2", payload: map[string]any{
+			"topology": "single", "tensorParallelSize": 1, "pipelineParallelSize": 1, "replicas": 2,
+		}},
+		{name: "gpu-per-pod-2", payload: map[string]any{
+			"topology": "single", "tensorParallelSize": 1, "pipelineParallelSize": 1,
+			"scheduling": map[string]any{"gpuPerPod": 2, "priority": "normal"},
+		}},
+		{name: "priority-high", payload: map[string]any{
+			"topology": "single", "tensorParallelSize": 1, "pipelineParallelSize": 1,
+			"scheduling": map[string]any{"gpuPerPod": 1, "priority": "high"},
+		}},
+		{name: "rdma", payload: map[string]any{
+			"topology": "single", "tensorParallelSize": 1, "pipelineParallelSize": 1,
+			"rdma": map[string]any{"enabled": true, "devices": 1},
+		}},
+	}
+	for _, tc := range updateCases {
+		code, body = env.call(t, http.MethodPost, updateURL, tc.payload, true)
+		assert.NotEqual(t, http.StatusOK, code, "update %s: %v", tc.name, body)
+		assert.EqualValues(t, 10325, body["code"], "update %s: %v", tc.name, body)
+	}
+	// The fixed shape itself stays an accepted layout change.
+	code, body = env.call(t, http.MethodPost, updateURL, map[string]any{
+		"serviceId": sharedServiceID,
+		"topology":  "single", "tensorParallelSize": 1, "pipelineParallelSize": 1, "replicas": 1,
+		"scheduling": map[string]any{
+			"gpuPerPod": 1, "cpuCores": 4, "memoryMib": 16384, "priority": "normal",
+		},
+	}, true)
+	require.Equal(t, http.StatusOK, code, "valid shared layout change: %v", body)
+
 	// A create without a model version deploys the latest one.
 	noVersion := base("shared-no-version")
 	delete(noVersion, "modelVersion")

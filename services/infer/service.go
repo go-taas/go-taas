@@ -1860,6 +1860,9 @@ func (s *Service) UpdateInferenceServiceTopology(ctx context.Context, req *infer
 	}
 
 	replicas := int(req.GetReplicas())
+	if err := validateSharedGpuScale(row.PoolID, replicas); err != nil {
+		return nil, err
+	}
 	if replicas != 0 && (replicas < minReplicas || replicas > maxReplicas) {
 		return nil, apierrors.New(apierrors.CodeInferReplicasInvalid)
 	}
@@ -1919,6 +1922,9 @@ func (s *Service) UpdateInferenceServiceTopology(ctx context.Context, req *infer
 			return nil, err
 		}
 		rdma = &normalized
+	}
+	if err := validateSharedGpuPodShape(row.PoolID, scheduling, rdma); err != nil {
+		return nil, err
 	}
 	// The stored environment still applies after the layout change, so a new
 	// RDMA request has to be checked against it.

@@ -1163,6 +1163,7 @@ export const en: Record<string, string> = {
   'service.engineArgsExtraHint': 'One argument per line, exactly as it should appear on the command line.',
   'service.engineArgsSaveFailed': 'Failed to update the engine parameters',
   'service.parallelism': 'Parallelism',
+  'service.topologyParallelHint': 'Parallelism follows the engine parameters: TP {tp} · PP {pp} (set tensor-parallel-size / pipeline-parallel-size in Edit parameters; they are not adjusted here)',
   'service.pdRoles': 'PD roles',
   'service.podShape': 'Per-pod resources',
   'service.podShapeValue': '{gpus} cards · {cpu} CPU · {memory} GiB',

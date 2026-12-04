@@ -1011,6 +1011,23 @@ module.exports = {
           '[data-testid="service-detail-actions"] [data-testid="service-engine-args-edit"]',
           'detail: parameter editor inside the header group',
         );
+        // The adjust-spec dialog no longer exposes tensor/pipeline
+        // parallelism: they are engine flags and the dialog derives them.
+        browser.click('[data-testid="service-topology-edit"]');
+        browser.waitForElementPresent('[data-testid="topology-dialog"]', 10000, 'detail: topology dialog');
+        browser.assert.not.elementPresent(
+          '[data-testid="topology-tp-input"]',
+          'detail: tensor parallelism is not edited in the dialog',
+        );
+        browser.assert.not.elementPresent(
+          '[data-testid="topology-pp-input"]',
+          'detail: pipeline parallelism is not edited in the dialog',
+        );
+        browser.waitForElementPresent(
+          '[data-testid="topology-parallel-derived"]',
+          'detail: the dialog states the derived parallelism',
+        );
+        browser.click('[data-testid="topology-cancel"]');
         // A whole-card service may still be scaled and autoscaled.
         browser.click('[data-testid="service-detail-more"]');
         browser.waitForElementPresent('[data-testid="service-detail-scale"]', 10000, 'detail: more menu');

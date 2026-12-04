@@ -157,6 +157,45 @@ func TestSharedGpuScaleAndTopologyGuards(t *testing.T) {
 		ServiceId: serviceID, Topology: TopologyMultiNode, TensorParallelSize: 2, PipelineParallelSize: 1,
 	})
 	assert.EqualValues(t, apierrors.CodeInferSharedGPUConstraint, apierrors.CodeOf(err))
+
+	// A layout change must keep the whole fixed shape, not just the topology
+	// name: parallelism, pod card count, priority and RDMA are all rejected.
+	_, err = svc.UpdateInferenceServiceTopology(orgContext("org-1"), &inferv1.UpdateInferenceServiceTopologyRequest{
+		ServiceId: serviceID, Topology: TopologySingle, TensorParallelSize: 2, PipelineParallelSize: 1,
+	})
+	assert.EqualValues(t, apierrors.CodeInferSharedGPUConstraint, apierrors.CodeOf(err), "TP 2 on a slice")
+
+	_, err = svc.UpdateInferenceServiceTopology(orgContext("org-1"), &inferv1.UpdateInferenceServiceTopologyRequest{
+		ServiceId: serviceID, Topology: TopologySingle, TensorParallelSize: 1, PipelineParallelSize: 1,
+		Replicas: 2,
+	})
+	assert.EqualValues(t, apierrors.CodeInferSharedGPUConstraint, apierrors.CodeOf(err), "two replicas on a slice")
+
+	_, err = svc.UpdateInferenceServiceTopology(orgContext("org-1"), &inferv1.UpdateInferenceServiceTopologyRequest{
+		ServiceId: serviceID, Topology: TopologySingle, TensorParallelSize: 1, PipelineParallelSize: 1,
+		Scheduling: &inferv1.PodScheduling{GpuPerPod: 2, Priority: PriorityNormal},
+	})
+	assert.EqualValues(t, apierrors.CodeInferSharedGPUConstraint, apierrors.CodeOf(err), "two cards per pod")
+
+	_, err = svc.UpdateInferenceServiceTopology(orgContext("org-1"), &inferv1.UpdateInferenceServiceTopologyRequest{
+		ServiceId: serviceID, Topology: TopologySingle, TensorParallelSize: 1, PipelineParallelSize: 1,
+		Scheduling: &inferv1.PodScheduling{GpuPerPod: 1, Priority: PriorityHigh},
+	})
+	assert.EqualValues(t, apierrors.CodeInferSharedGPUConstraint, apierrors.CodeOf(err), "priority class")
+
+	_, err = svc.UpdateInferenceServiceTopology(orgContext("org-1"), &inferv1.UpdateInferenceServiceTopologyRequest{
+		ServiceId: serviceID, Topology: TopologySingle, TensorParallelSize: 1, PipelineParallelSize: 1,
+		Rdma: &inferv1.RdmaConfig{Enabled: true, Devices: 1},
+	})
+	assert.EqualValues(t, apierrors.CodeInferSharedGPUConstraint, apierrors.CodeOf(err), "RDMA request")
+
+	// The fixed shape itself stays accepted.
+	_, err = svc.UpdateInferenceServiceTopology(orgContext("org-1"), &inferv1.UpdateInferenceServiceTopologyRequest{
+		ServiceId: serviceID, Topology: TopologySingle, TensorParallelSize: 1, PipelineParallelSize: 1,
+		Replicas:   1,
+		Scheduling: &inferv1.PodScheduling{GpuPerPod: 1, CpuCores: 4, MemoryMib: 16384, Priority: PriorityNormal},
+	})
+	assert.NoError(t, err, "the fixed single-slice shape is a valid layout change")
 }
 
 // TestCreateInferenceServiceDefaultsToLatestVersion pins the catalog rule: the

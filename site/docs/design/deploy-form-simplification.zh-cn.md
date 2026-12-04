@@ -83,7 +83,9 @@ enginePP = pipeline-parallel-size（引擎参数，未设置为 0）
   版本不存在类错误）；解析出的版本仍固定 `model_versions` 与变更事件的权重路径。
 - `validateSharedGpuCreate`：请求切片时，拒绝副本 ≠ 1、非单机拓扑、TP/PP > 1、
   `gpuPerPod` > 1、非 normal 优先级、RDMA、开启的策略以及**省略**的策略（10325）。
-- `validateSharedGpuScale` / `validateSharedGpuTopology`：后续变更路径上的同一不变量。
+- `validateSharedGpuScale` / `validateSharedGpuTopology` / `validateSharedGpuPodShape`：
+  后续变更路径上的同一不变量，包括服务详情页的「调整规格」（`:update-topology`）：
+  副本 ≠ 1、非单机拓扑、TP/PP > 1、`gpuPerPod` > 1、非 normal 优先级、RDMA 均返回 10325。
 - `pkg/errors`：`10325 INFER_SHARED_GPU_CONSTRAINT`。
 
 ### 4.2 `web`
@@ -94,6 +96,9 @@ enginePP = pipeline-parallel-size（引擎参数，未设置为 0）
 - `InferenceServicesPage`：创建状态与 `?create=1` 链接不再携带版本，面板包裹
   `.downloads-section`。
 - `ModelsPage`：部署链接不再携带版本。
+- `ServiceDetailPage`（调整规格对话框）：移除 TP/PP 输入；与部署表单同一规则，由已保存的
+  引擎参数推导世界大小，并在提示行展示推导出的 TP/PP。vGPU 服务的对话框锁定固定形态
+  （单机、单副本、每 Pod 单卡、normal 优先级、RDMA 关闭），并展示与部署表单相同的固定形态说明。
 - `locales/{zh,en}.ts`：新增提示与约束文案成对加入；删除不再使用的部署键。
 
 ### 4.3 Proto 与 API
@@ -112,6 +117,7 @@ enginePP = pipeline-parallel-size（引擎参数，未设置为 0）
 | AC6 | 把共享 GPU 服务扩缩容到多于 1 个副本，或将其拓扑改为非单机，返回 **10325**。 | 单测 |
 | AC7 | "副本与拓扑"不再出现张量/流水并行度；世界大小由引擎参数（或每 Pod 卡数输入）推导，请求中的 TP/PP 与之一致。 | 单测（`NormalizeTopology` 不变）+ Nightwatch E2E |
 | AC8 | 创建面板与服务列表之间的间距使用模型页节奏（`.downloads-section`，24px + 分隔线）。 | Nightwatch E2E |
+| AC8b | 服务详情页的调整规格对话框没有 TP/PP 输入，世界大小由引擎参数推导；vGPU 服务上锁定拓扑/副本/每 Pod 卡数/优先级/RDMA 并展示固定形态说明，直接调用 `:update-topology` 破坏形态返回 **10325**。 | 单测 + FVT + Nightwatch E2E |
 | AC9 | 中英词条成对包含全部新增键；已移除字段的键被清理；不渲染裸枚举键。 | `npm run check:locales` + 构建 |
 | AC10 | `make lint ut fvt` 通过，改动包覆盖率达到下限。 | CI 命令 |
 
