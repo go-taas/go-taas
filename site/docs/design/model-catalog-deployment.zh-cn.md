@@ -153,7 +153,7 @@ go-taas 是 Token-as-a-Service 平台：售卖的是推理 token，而 token 只
 | **模型详情页**（`/models/{model_id}`） | 元数据与部署操作 |
 | **推理服务页**（`/inference-services`） | 服务列表，含状态徽标、模式列（整卡 / vGPU 切片）以及扩缩容、自动扩缩容、启停、删除操作。vGPU 服务的扩缩容与自动扩缩容入口禁用并注明原因：切片固定为单副本 |
 | **部署表单** | 一键部署表单（FR3）：六个带编号、以分隔线区分的区块，字段标注 必填 / 默认 / 可选（FR3.5） |
-| **服务详情页**（`/inference-services/{service_id}`） | 状态、规格（镜像以 `name:tag` 展示、模式，vGPU 服务展示资源池名称）、端点（复制 + curl 片段）、失败原因，以及列表同款的完整操作（扩缩容、自动扩缩容、启停、删除）集中在页头一个紧凑操作组 |
+| **服务详情页**（`/inference-services/{service_id}`） | 状态、规格（镜像以 `name:tag` 展示、模式，vGPU 服务展示资源池名称）、端点（复制 + curl 片段）、失败原因、访问策略卡片，以及列表同款的完整操作（扩缩容、自动扩缩容、启停、删除）集中在页头一个紧凑操作组。页头的服务日志/服务指标为带 tooltip 的图标按钮组，相邻面板保持统一的 16px 间距 |
 
 ### 5.2 注册模型流程
 
@@ -282,6 +282,7 @@ flowchart TD
 | AC12 | 存在尚未达到 `running`/`failed`/`terminated` 的服务时列表以 10 秒间隔轮询，全部稳定后停止轮询 | 手动 / E2E |
 | AC13 | 模型版本引用的存储后端在部署中不存在时，部署/启动直接返回 `10326 INFER_STORAGE_BACKEND_UNAVAILABLE`，而不是发布缺少存储计划的事件：服务 Pod 绝不能再静默挂载空的遗留权重卷（否则 vLLM 内部才会报 "Repo id must be in the form …"） | 单测 + FVT |
 | AC14 | 重试以新发起的滚动更新为准：旧 ReplicaSet 的 Pod 仍在 CrashLoopBackOff 时控制器继续等待新 ReplicaSet，而不是立即用旧 Pod 的失败原因判失败；服务被标记 `failed` 后，其 Pod 恢复 Ready 时会自动回到 `running`（扫描器发布恢复状态，带去重） | 单测 |
+| AC15 | 选择「仅指定范围」但尚未添加任何对象时不报错、也不落库：先展示对象编辑器，添加第一个对象时才保存策略；移除最后一个对象（或切回「全平台用户」）恢复开放默认，不会触发服务端 "restricted policy needs at least one subject" 拒绝。端点面板与访问策略卡片保持同级面板的 16px 间距。 | Nightwatch E2E |
 
 ---
 

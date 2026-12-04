@@ -3848,6 +3848,25 @@ button.primary:hover {
   box-shadow: none;
 }
 
+/* A small group of icon-only utility links (a service's logs and metrics).
+   The container carries the border so the two buttons read as one segmented
+   control instead of two floating icons; each keeps the shared
+   .icon-button hover. */
+.icon-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.icon-group .icon-button {
+  width: 26px;
+  height: 26px;
+}
+
 .icon-button:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;

@@ -30,6 +30,7 @@ import {
 import { useI18n } from '../i18n';
 import { FieldLabel, FormLegend } from '../components/FormField';
 import { navigate } from '../router';
+import { ChartLineUp, Scroll } from '@phosphor-icons/react';
 import ServiceStatusBanner from '../components/ServiceStatusBanner';
 import {
   AutoscalingDialog,
@@ -140,28 +141,37 @@ export default function ServiceDetailPage() {
             would be spread across the row by its space-between layout. */}
         <div className="toolbar" data-testid="service-detail-actions">
           <StateBadge state={s.state} />
-          <a
-            className="secondary"
-            data-testid="service-logs-link"
-            href={`/admin/services/${s.serviceId}/logs`}
-            onClick={(e) => {
-              e.preventDefault();
-              navigate(`/admin/services/${s.serviceId}/logs`);
-            }}
-          >
-            {t('servicelogs.title')}
-          </a>
-          <a
-            className="secondary"
-            data-testid="service-metrics-link"
-            href={`/admin/services/${s.serviceId}/metrics`}
-            onClick={(e) => {
-              e.preventDefault();
-              navigate(`/admin/services/${s.serviceId}/metrics`);
-            }}
-          >
-            {t('servicemetrics.title')}
-          </a>
+          {/* Logs and metrics are one-click utilities, so they read as a pair
+              of icon buttons with tooltips rather than two text links that
+              compete with the primary actions. */}
+          <div className="icon-group" data-testid="service-detail-links">
+            <a
+              className="icon-button"
+              data-testid="service-logs-link"
+              href={`/admin/services/${s.serviceId}/logs`}
+              title={t('servicelogs.title')}
+              aria-label={t('servicelogs.title')}
+              onClick={(e) => {
+                e.preventDefault();
+                navigate(`/admin/services/${s.serviceId}/logs`);
+              }}
+            >
+              <Scroll size={18} aria-hidden="true" />
+            </a>
+            <a
+              className="icon-button"
+              data-testid="service-metrics-link"
+              href={`/admin/services/${s.serviceId}/metrics`}
+              title={t('servicemetrics.title')}
+              aria-label={t('servicemetrics.title')}
+              onClick={(e) => {
+                e.preventDefault();
+                navigate(`/admin/services/${s.serviceId}/metrics`);
+              }}
+            >
+              <ChartLineUp size={18} aria-hidden="true" />
+            </a>
+          </div>
           <button
             className="secondary"
             data-testid="service-engine-args-edit"
@@ -413,7 +423,7 @@ export default function ServiceDetailPage() {
         </div>
       )}
 
-      <div className="panel">
+      <div className="panel" style={{ marginBottom: 16 }} data-testid="service-endpoints-card">
         <h3 style={{ marginTop: 0 }}>{t('service.endpoints')}</h3>
         {!running && (
           <p className="muted" data-testid="endpoints-placeholder">
@@ -1074,6 +1084,9 @@ function AccessPolicyCard({ serviceId }: { serviceId: string }) {
     setSubjects(next);
     setDraftId('');
     setRestricted(true);
+    // The policy becomes valid (restricted with one subject) here, so this is
+    // where it is saved; switching the mode only staged the choice.
+    void save(true, next);
   };
 
   const typeLabel = (subjectType: string) => {
@@ -1106,10 +1119,19 @@ function AccessPolicyCard({ serviceId }: { serviceId: string }) {
               value={restricted ? 'restricted' : 'everyone'}
               onChange={(e) => {
                 const next = e.target.value === 'restricted';
-                // Leaving "restricted" clears the list: an empty policy is
-                // the open default, and keeping stale subjects would be a
-                // policy the operator cannot see.
-                void save(next, next ? subjects : []);
+                if (!next) {
+                  // Leaving "restricted" clears the list: an empty policy is
+                  // the open default, and keeping stale subjects would be a
+                  // policy the operator cannot see.
+                  void save(false, []);
+                  return;
+                }
+                // Entering "restricted" is a local step: the server rejects a
+                // restricted policy with no subjects, so it is persisted only
+                // once the first subject is added.
+                setRestricted(true);
+                setError('');
+                setNotice('');
               }}
             >
               <option value="everyone">{t('services.accessModeEveryone')}</option>

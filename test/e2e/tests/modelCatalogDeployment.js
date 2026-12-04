@@ -1011,6 +1011,71 @@ module.exports = {
           '[data-testid="service-detail-actions"] [data-testid="service-engine-args-edit"]',
           'detail: parameter editor inside the header group',
         );
+        // Logs and metrics are grouped icon buttons with tooltips, not text
+        // links competing with the primary actions.
+        browser.assert.elementPresent(
+          '[data-testid="service-detail-links"] [data-testid="service-logs-link"] svg',
+          'detail: logs link is an icon button',
+        );
+        browser.assert.elementPresent(
+          '[data-testid="service-detail-links"] [data-testid="service-metrics-link"] svg',
+          'detail: metrics link is an icon button',
+        );
+        browser.getAttribute('[data-testid="service-logs-link"]', 'title', (res) => {
+          browser.assert.ok(Boolean(res.value), 'detail: logs icon has a tooltip');
+        });
+        // The endpoint panel and the access-policy panel keep the same rhythm
+        // as every other sibling panel pair.
+        browser.execute(function () {
+          const endpoints = document.querySelector('[data-testid="service-endpoints-card"]');
+          const access = document.querySelector('[data-testid="access-policy-card"]');
+          return endpoints && access
+            ? Math.round(access.getBoundingClientRect().top - endpoints.getBoundingClientRect().bottom)
+            : -1;
+        }, [], (res) => {
+          browser.assert.ok(
+            Number(res.value) >= 12,
+            `detail: endpoints and access policy keep panel spacing (${res.value}px)`,
+          );
+        });
+        // Choosing "restricted" alone must not persist (the server rejects an
+        // empty restricted policy): the editor appears and the choice is
+        // saved only once the first subject is added.
+        browser.execute(`(() => {
+          const select = document.querySelector('[data-testid="access-mode"]');
+          select.value = 'restricted';
+          select.dispatchEvent(new Event('change', { bubbles: true }));
+          return true;
+        })()`, [], () => {});
+        browser.waitForElementPresent('[data-testid="access-subject-type"]', 10000, 'detail: subject editor');
+        browser.assert.not.elementPresent(
+          '[data-testid="access-policy-error"]',
+          'detail: staging restricted mode does not send an invalid policy',
+        );
+        browser.waitForElementPresent('[data-testid="access-empty"]', 10000, 'detail: needs-subject hint');
+        browser.execute(`(() => {
+          const type = document.querySelector('[data-testid="access-subject-type"]');
+          type.value = 'user';
+          type.dispatchEvent(new Event('change', { bubbles: true }));
+          const input = document.querySelector('[data-testid="access-subject-id"]');
+          const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+          setter.call(input, '11111111-2222-4333-8444-555555555555');
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+          return true;
+        })()`, [], () => {});
+        browser.click('[data-testid="access-add-subject"]');
+        browser.waitForElementPresent('[data-testid="access-policy-saved"]', 15000, 'detail: restricted policy saved');
+        browser.assert.elementPresent('[data-testid="access-subjects"]', 'detail: saved subject listed');
+        browser.assert.not.elementPresent('[data-testid="access-policy-error"]', 'detail: no access error');
+        // Back to everyone: the policy clears.
+        browser.execute(`(() => {
+          const select = document.querySelector('[data-testid="access-mode"]');
+          select.value = 'everyone';
+          select.dispatchEvent(new Event('change', { bubbles: true }));
+          return true;
+        })()`, [], () => {});
+        browser.waitForElementNotPresent('[data-testid="access-subjects"]', 15000, 'detail: open policy cleared subjects');
+        browser.waitForElementPresent('[data-testid="access-policy-saved"]', 15000, 'detail: open policy saved');
         // The adjust-spec dialog no longer exposes tensor/pipeline
         // parallelism: they are engine flags and the dialog derives them.
         browser.click('[data-testid="service-topology-edit"]');

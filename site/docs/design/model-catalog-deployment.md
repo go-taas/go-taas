@@ -153,7 +153,7 @@ Pitfalls to avoid:
 | **Model detail page** (`/models/{model_id}`) | Metadata and deploy action |
 | **Inference Services page** (`/inference-services`) | Service list with state badges, a mode column (whole card / vGPU slice), and scale/autoscaling/start-stop/delete actions. A vGPU service's scale and autoscaling entries are disabled with a reason: a slice is a fixed single replica. |
 | **Deploy form** | The one-click deployment form (FR3): six numbered, rule-separated blocks whose fields are badged Required / Default / Optional (FR3.5) |
-| **Service detail page** (`/inference-services/{service_id}`) | State, spec (the catalog image by `name:tag`, the mode, and for a vGPU service the pool's display name), endpoints with copy + curl snippet, failure reason, and the same lifecycle actions the list offers (scale, autoscaling, start/stop, delete) in one compact header group |
+| **Service detail page** (`/inference-services/{service_id}`) | State, spec (the catalog image by `name:tag`, the mode, and for a vGPU service the pool's display name), endpoints with copy + curl snippet, failure reason, the access-policy card, and the same lifecycle actions the list offers (scale, autoscaling, start/stop, delete) in one compact header group. The header's logs and metrics links are grouped icon buttons with tooltips, and every panel pair keeps the same 16px rhythm |
 
 ### 5.2 Register Model Flow
 
@@ -282,6 +282,7 @@ Constraints on the contract:
 | AC12 | The service list polls at 10-second intervals while any service is not yet `running`, `failed` or `terminated` and stops polling when all are settled | Manual / E2E |
 | AC13 | A version that names a storage backend the deployment no longer configures is rejected at deploy/start with `10326 INFER_STORAGE_BACKEND_UNAVAILABLE` instead of publishing a plan-less event: the serving pod must never silently mount the legacy weights claim (an empty volume produced a "Repo id must be in the form …" error deep inside vLLM) | Unit test + FVT |
 | AC14 | A retry is judged by the rollout it just started: while the previous ReplicaSet's pod is still crash-looping, the controller keeps waiting for the new ReplicaSet instead of reporting the old pod's failure, and a service marked `failed` returns to `running` on its own once its pods are Ready again (the scanner publishes the recovery transition, deduplicated) | Unit test |
+| AC15 | Choosing "restricted" access with no subjects neither persists nor errors: the subject editor appears and the policy is saved only when the first subject is added; removing the last subject (or choosing "everyone") returns the service to the open default without the server's "restricted policy needs at least one subject" rejection. The endpoint and access-policy panels keep the sibling 16px spacing. | Nightwatch E2E |
 
 ---
 

@@ -135,6 +135,12 @@ the column gap (28px) then separates it from the neighbour. Without this the
 token overflowed its track and printed over the next column's value (the
 service image ran into the accelerator cell).
 
+**Header utility links.** A page header's secondary utilities (service logs,
+service metrics) are icon buttons with a `title`/`aria-label` tooltip, grouped
+in one `.icon-group` so they read as a single control instead of two floating
+glyphs; text links stay for actions that need a verb. The group carries the
+border and each button keeps the shared `.icon-button` hover.
+
 **Action rows.** A form's submit row uses `.deploy-actions`: right-aligned,
 with a rule above it and the "still empty" status on the left — the rhythm
 every storage/model upload panel uses. `.dialog-actions` is scoped to
@@ -191,6 +197,9 @@ numbered sections: numbering three fields would add ceremony, not clarity.
   template create panel matches the storage page's button row exactly.
 - **AC12** A long mono value in a `.detail-grid` wraps inside its own cell and
   never overlaps the next column; the grid keeps a 28px column gap.
+- **AC13** A page header's secondary utility links are grouped icon buttons
+  (`.icon-group`) with tooltips, and adjacent sibling panels in a page body
+  keep a 16px gap between them.
 
 ## 5. Implementation Notes
 
