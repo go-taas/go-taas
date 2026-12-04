@@ -108,6 +108,7 @@ export const zh: Record<string, string> = {
   'engineTemplates.sectionExtraHint': '参数目录中未列出的启动参数',
   'engineTemplates.sectionRoleHint': '多 Pod 形态下按角色的参数覆盖',
   'engineTemplates.editTitle': '编辑参数模板',
+  'engineTemplates.formHint': '表单在列表上方就地展开；保存后模板立即出现在下方列表中，可在创建推理服务时载入。',
   'engineTemplates.importExport': '导入 / 导出',
   'engineTemplates.colName': '模板',
   'engineTemplates.colContext': '适用条件',

@@ -129,8 +129,12 @@ export default function EngineTemplatesPage() {
           <button className="secondary" data-testid="engine-template-io" onClick={() => setIoOpen(true)}>
             {t('engineTemplates.importExport')}
           </button>
-          <button data-testid="engine-template-create" onClick={() => setEditTarget('new')}>
-            {t('engineTemplates.create')}
+          <button
+            className={editTarget === 'new' ? 'secondary' : undefined}
+            data-testid="engine-template-create"
+            onClick={() => setEditTarget(editTarget === 'new' ? null : 'new')}
+          >
+            {editTarget === 'new' ? t('common.cancel') : t('engineTemplates.create')}
           </button>
         </div>
       </div>
@@ -147,6 +151,20 @@ export default function EngineTemplatesPage() {
           onChange={(e) => setSearch(e.target.value)}
         />
       </div>
+
+      {editTarget && (
+        <TemplateFormPanel
+          orgId={orgId}
+          template={editTarget === 'new' ? null : editTarget}
+          models={models}
+          onClose={() => setEditTarget(null)}
+          onSaved={(message) => {
+            setEditTarget(null);
+            setNotice(message);
+            void load();
+          }}
+        />
+      )}
 
       <div className="panel">
         {loading ? (
@@ -222,20 +240,6 @@ export default function EngineTemplatesPage() {
         )}
       </div>
 
-      {editTarget && (
-        <TemplateDialog
-          orgId={orgId}
-          template={editTarget === 'new' ? null : editTarget}
-          models={models}
-          onClose={() => setEditTarget(null)}
-          onSaved={(message) => {
-            setEditTarget(null);
-            setNotice(message);
-            void load();
-          }}
-        />
-      )}
-
       {deleteTarget && (
         <Dialog title={t('engineTemplates.deleteTitle')} onClose={() => setDeleteTarget(null)} testId="engine-template-delete-dialog">
           <p>{t('engineTemplates.deleteBody', { name: deleteTarget.name })}</p>
@@ -277,10 +281,15 @@ function topologySuffix(topology: string): string {
   }
 }
 
-// TemplateDialog creates or edits one template. The parameter rows are the
-// engine catalog's common flags plus whatever the operator adds by hand, so a
-// template can hold exactly what the deploy form would have accepted.
-function TemplateDialog({
+// TemplateFormPanel creates or edits one template. It expands in place above
+// the list, the same inline-panel pattern the storage and image pages use for
+// their create forms: no modal overlay, the operator keeps the table as
+// context, and closing it leaves the page exactly as it was.
+//
+// The parameter rows are the engine catalog's common flags plus whatever the
+// operator adds by hand, so a template can hold exactly what the deploy form
+// would have accepted.
+function TemplateFormPanel({
   orgId,
   template,
   models,
@@ -400,11 +409,9 @@ function TemplateDialog({
   };
 
   return (
-    <Dialog
-      title={template ? t('engineTemplates.editTitle') : t('engineTemplates.createTitle')}
-      onClose={onClose}
-      testId="engine-template-dialog"
-    >
+    <div className="panel" style={{ marginBottom: 16 }} data-testid="engine-template-panel">
+      <h2>{template ? t('engineTemplates.editTitle') : t('engineTemplates.createTitle')}</h2>
+      <p className="muted">{t('engineTemplates.formHint')}</p>
       <FormLegend testId="tpl-legend" />
       <FormSection
         step={1}
@@ -670,7 +677,7 @@ function TemplateDialog({
           {submitting ? t('common.saving') : t('common.save')}
         </button>
       </div>
-    </Dialog>
+    </div>
   );
 }
 

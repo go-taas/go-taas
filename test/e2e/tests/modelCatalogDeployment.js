@@ -903,5 +903,34 @@ module.exports = {
         });
       });
     });
-  }
+  },
+
+  'engine template form: the create form expands in place above the list, not in a modal': function (browser) {
+    const org = browser.globals.orgA;
+    api.seedSession(browser, 'admin', org);
+    browser.execute(`localStorage.setItem('go-taas.admin.org-id', '${org}')`);
+    browser.url(browser.globals.baseUrl + '/admin/engine-templates');
+    browser.waitForElementPresent('[data-testid="engine-templates-page"]', 15000, 'templates: page loaded');
+    browser.waitForElementPresent(
+      '[data-testid="engine-templates-table"], [data-testid="engine-templates-empty"]',
+      10000,
+      'templates: list region',
+    );
+    // The form drops down above the list: same inline-panel pattern as the
+    // storage page's create forms, no modal overlay.
+    browser.click('[data-testid="engine-template-create"]');
+    browser.waitForElementPresent('[data-testid="engine-template-panel"]', 10000, 'templates: inline panel');
+    browser.waitForElementPresent('[data-testid="tpl-name"]', 10000, 'templates: name field in the panel');
+    browser.assert.not.elementPresent(
+      '[data-testid="engine-template-dialog"]',
+      'templates: no modal dialog opened',
+    );
+    browser.assert.not.elementPresent('.dialog-backdrop', 'templates: no modal backdrop');
+    // The header button cancels the panel without leaving the page.
+    browser.click('[data-testid="engine-template-create"]');
+    browser.assert.not.elementPresent(
+      '[data-testid="engine-template-panel"]',
+      'templates: panel closed from the header button',
+    );
+  },
 };

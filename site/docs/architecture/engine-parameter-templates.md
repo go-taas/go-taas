@@ -140,7 +140,7 @@ A new name is created in both cases. The response reports `created`, `overwritte
 
 ## 7. Console
 
-`/admin/engine-templates` (`EngineTemplatesPage`) lists templates with their context rendered as a readable line — engine, model display name or `任意模型`, topology, card — plus a count of shared flags and whether a per-role override exists. Create/edit happen in a dialog that reuses the deploy form's argument editor, and the page offers export (download the JSON) and import (upload it, choose the strategy).
+`/admin/engine-templates` (`EngineTemplatesPage`) lists templates with their context rendered as a readable line — engine, model display name or `任意模型`, topology, card — plus a count of shared flags and whether a per-role override exists. Create/edit happen in an **inline panel above the table** — the same expanding-panel pattern the storage and image pages use for their create forms, reusing the deploy form's argument editor; the header's 新建模板 button toggles the panel (`engine-template-panel`) so the table stays as context and closing it leaves the page unchanged. The page also offers export (download the JSON) and import (upload it, choose the strategy).
 
 The deploy form (`DeployForm`) has a **parameter template** picker above the engine arguments. It queries `ListEngineParamTemplates` with the currently selected engine/model/topology/card as context, so the dropdown only offers templates that can apply, best match first. Choosing one fills the shared flags, the extra arguments and each visible role's flags, then shows `已载入模板。下方仍可继续调整，服务会保存自己的副本。` — loading a template is a copy, not a reference: later editing the template never changes a service that was already deployed from it, and the service stores its own arguments like any hand-typed deployment.
 
@@ -158,6 +158,7 @@ The deploy form (`DeployForm`) has a **parameter template** picker above the eng
 
 1. Creating a template with a duplicate name returns 10321; with an empty engine or an unknown topology, 10322.
 2. A template whose `engine` differs from the query's is never returned; one whose model/topology/card context is empty always is.
+3. Creating or editing a template expands an inline panel above the list (no modal overlay): the 新建模板 button toggles it, and a save keeps the list visible with a success toast.
 3. `match_score` orders a full-context template above a topology-only one above a context-free one.
 4. Export produces a document that imports into an empty installation with `created` equal to the exported count.
 5. Re-importing the same document with `skip` creates nothing; with `overwrite` it replaces every one and `skipped` is 0.

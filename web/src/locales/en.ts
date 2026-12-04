@@ -108,6 +108,7 @@ export const en: Record<string, string> = {
   'engineTemplates.sectionExtraHint': 'Flags the catalog does not list.',
   'engineTemplates.sectionRoleHint': 'Per-role overrides for a multi-pod layout.',
   'engineTemplates.editTitle': 'Edit parameter template',
+  'engineTemplates.formHint': 'The form expands in place above the list; a saved template appears in the table below and can be loaded when creating an inference service.',
   'engineTemplates.importExport': 'Import / export',
   'engineTemplates.colName': 'Template',
   'engineTemplates.colContext': 'Applies to',
