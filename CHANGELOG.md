@@ -1,3 +1,17 @@
+# [1.138.0](https://github.com/go-taas/go-taas/compare/v1.137.1...v1.138.0) (2026-12-04)
+
+
+### Bug Fixes
+
+* **controller:** judge a retry by its new ReplicaSet and heal stale failures ([c2b94a7](https://github.com/go-taas/go-taas/commit/c2b94a7ffe7d5fb6fde510e62ff5c5ea136f3880))
+* **infer:** reject a deploy whose storage backend is not configured ([6e6d869](https://github.com/go-taas/go-taas/commit/6e6d869f980148c829e1764b50fc985adf2efb48))
+
+
+### Features
+
+* **infer:** project image, vGPU mode and pool name for the console ([f2867b6](https://github.com/go-taas/go-taas/commit/f2867b608616206b5c0932f6a3ea7fe500e7b775))
+* **web:** service list mode and detail lifecycle actions ([1f80f90](https://github.com/go-taas/go-taas/commit/1f80f905b595da2a6ccfb9041cec912d803a6cb7))
+
 ## [1.137.1](https://github.com/go-taas/go-taas/compare/v1.137.0...v1.137.1) (2026-12-04)
 
 
