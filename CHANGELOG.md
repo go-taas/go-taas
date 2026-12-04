@@ -1,3 +1,10 @@
+# [1.137.0](https://github.com/go-taas/go-taas/compare/v1.136.0...v1.137.0) (2026-12-04)
+
+
+### Features
+
+* **web:** open the template create form as an inline panel ([e265181](https://github.com/go-taas/go-taas/commit/e26518178c452ee38bb35dfb9bdf3500917c34bc))
+
 # [1.136.0](https://github.com/go-taas/go-taas/compare/v1.135.0...v1.136.0) (2026-12-03)
 
 
