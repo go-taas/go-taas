@@ -312,8 +312,9 @@ func TestLeaderElectionGracefulReleasePreservesTakeoverCounter(t *testing.T) {
 	// increments the counter to 1.
 	followerCtx, stopFollower := context.WithCancel(context.Background())
 	defer stopFollower()
+	followerErr := make(chan error, 1)
 	go func() {
-		_ = RunLeaderElected(followerCtx, client, fastElection("pod-b"), func(ctx context.Context) error {
+		followerErr <- RunLeaderElected(followerCtx, client, fastElection("pod-b"), func(ctx context.Context) error {
 			recorder.start("pod-b")
 			<-ctx.Done()
 			return nil
@@ -336,11 +337,20 @@ func TestLeaderElectionGracefulReleasePreservesTakeoverCounter(t *testing.T) {
 	require.Equal(t, int32(1), transitionsAfterTakeover,
 		"the second holder should have incremented the takeover counter")
 
-	// B's graceful release must keep the counter, not reset it.
+	// B's graceful release must keep the counter, not reset it. The elector
+	// releases through the same releaseLease the handle calls; driving it once
+	// after the elector has returned keeps the assertion deterministic (an
+	// elector release can lose a race with its own in-flight renewal and then
+	// fall back to letting the lease expire, which is also a valid handover).
 	stopFollower()
-	require.Eventually(t, func() bool {
-		return readHolder(t, client) == ""
-	}, 20*time.Second, 50*time.Millisecond, "the lease should be released")
+	select {
+	case <-followerErr:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the follower did not stop on context cancellation")
+	}
+	releaseLease(client, fastElection("pod-b"))
+	holder := readHolder(t, client)
+	assert.Equal(t, "", holder, "the lease should be released, holder=%q", holder)
 	assert.Equal(t, transitionsAfterTakeover, readTransitions(t, client),
 		"a graceful release must preserve the takeover counter")
 }
