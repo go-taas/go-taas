@@ -15,10 +15,11 @@ import (
 // wins, which is the one a new request should reach; a caller that needs a
 // specific one addresses it by path ("/<service>/v1/...").
 func (s *Service) ServingModelRoutes(ctx context.Context) (map[string]string, error) {
-	if s.repo == nil {
-		return nil, nil
+	repo, err := s.repository()
+	if err != nil {
+		return nil, err
 	}
-	running, err := s.repo.ListRunning(ctx, 0)
+	running, err := repo.ListRunning(ctx, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -40,7 +41,7 @@ func (s *Service) ServingModelRoutes(ctx context.Context) (map[string]string, er
 			ID   string
 			Name string
 		}
-		if err := s.repo.DB(ctx).Table("models").Select("id, name").Where("id IN ?", ids).Scan(&rows).Error; err != nil {
+		if err := repo.DB(ctx).Table("models").Select("id, name").Where("id IN ?", ids).Scan(&rows).Error; err != nil {
 			return nil, err
 		}
 		for _, row := range rows {

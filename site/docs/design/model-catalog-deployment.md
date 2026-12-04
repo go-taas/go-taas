@@ -140,6 +140,13 @@ Pitfalls to avoid:
 - **FR7.1** Endpoints returned by `GetInferenceService` are OpenAI-compatible base URLs on the Inference Gateway; the console's curl snippet uses `/v1/chat/completions` with a `Bearer` API Key placeholder.
 - **FR7.2** The console never fabricates endpoint URLs; it displays exactly what the API returns.
 
+### FR8 — Service access policy
+
+- **FR8.1** The service detail page's access-policy card toggles between "every platform user" (the default, no rows) and a restricted policy that lists specific organizations, projects and users.
+- **FR8.2** Subjects are chosen **by name**, never typed as an id: a searchable combobox lists organizations, users (display name / username / email) and — after picking the project's organization — that organization's projects (a two-level cascade). The saved list shows the resolved display name next to the subject type.
+- **FR8.3** The policy is staged, not persisted, until it is valid: choosing "restricted" with no subject opens the picker without sending a request, and the first added subject saves the policy. Removing the last subject (or choosing "every platform user") clears the rows and returns the service to the open default.
+- **FR8.4** The policy is enforced on LLM calls, not only read back by the console: the data-plane gateway's key verification resolves the caller from the API key (owner user, organization, project) and the control plane rejects a caller who is not in a restricted service's subject list. The rejection is the OpenAI-shaped 403 `permission_error/model_not_allowed`; a failure to read the policy fails closed.
+
 ---
 
 ## 5. Page and Flow Design
@@ -282,7 +289,9 @@ Constraints on the contract:
 | AC12 | The service list polls at 10-second intervals while any service is not yet `running`, `failed` or `terminated` and stops polling when all are settled | Manual / E2E |
 | AC13 | A version that names a storage backend the deployment no longer configures is rejected at deploy/start with `10326 INFER_STORAGE_BACKEND_UNAVAILABLE` instead of publishing a plan-less event: the serving pod must never silently mount the legacy weights claim (an empty volume produced a "Repo id must be in the form …" error deep inside vLLM) | Unit test + FVT |
 | AC14 | A retry is judged by the rollout it just started: while the previous ReplicaSet's pod is still crash-looping, the controller keeps waiting for the new ReplicaSet instead of reporting the old pod's failure, and a service marked `failed` returns to `running` on its own once its pods are Ready again (the scanner publishes the recovery transition, deduplicated) | Unit test |
-| AC15 | Choosing "restricted" access with no subjects neither persists nor errors: the subject editor appears and the policy is saved only when the first subject is added; removing the last subject (or choosing "everyone") returns the service to the open default without the server's "restricted policy needs at least one subject" rejection. The endpoint and access-policy panels keep the sibling 16px spacing. | Nightwatch E2E |
+| AC15 | Choosing "restricted" access with no subjects neither persists nor errors: the subject picker appears and the policy is saved only when the first subject is added; removing the last subject (or choosing "everyone") returns the service to the open default without the server's "restricted policy needs at least one subject" rejection. The endpoint and access-policy panels keep the sibling 16px spacing. | Nightwatch E2E |
+| AC16 | Subjects are picked by name from searchable comboboxes (organizations and users; projects after their organization, a two-level cascade); no id input exists, and saved subjects display their resolved name. | Nightwatch E2E |
+| AC17 | A restricted policy is enforced on the LLM call path: a valid API key whose owner (user/organization/project) is not listed gets 403 `permission_error/model_not_allowed` before the engine is reached, an allowed subject gets a normal completion, and a policy read failure fails closed. | Unit test + manual curl |
 
 ---
 

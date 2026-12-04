@@ -1047,23 +1047,28 @@ module.exports = {
           select.dispatchEvent(new Event('change', { bubbles: true }));
           return true;
         })()`, [], () => {});
-        browser.waitForElementPresent('[data-testid="access-subject-type"]', 10000, 'detail: subject editor');
+        browser.waitForElementPresent('[data-testid="access-subject-picker"]', 10000, 'detail: subject picker');
         browser.assert.not.elementPresent(
           '[data-testid="access-policy-error"]',
           'detail: staging restricted mode does not send an invalid policy',
         );
         browser.waitForElementPresent('[data-testid="access-empty"]', 10000, 'detail: needs-subject hint');
+        // The subject is chosen by name from a searchable combobox, not typed
+        // as an id: open the picker, search the platform users and pick one.
         browser.execute(`(() => {
           const type = document.querySelector('[data-testid="access-subject-type"]');
           type.value = 'user';
           type.dispatchEvent(new Event('change', { bubbles: true }));
-          const input = document.querySelector('[data-testid="access-subject-id"]');
-          const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-          setter.call(input, '11111111-2222-4333-8444-555555555555');
-          input.dispatchEvent(new Event('input', { bubbles: true }));
           return true;
         })()`, [], () => {});
-        browser.click('[data-testid="access-add-subject"]');
+        browser.click('[data-testid="access-subject-search"]');
+        browser.waitForElementPresent('[data-testid="access-subject-options"]', 10000, 'detail: picker options');
+        browser.waitForElementPresent(
+          '[data-testid^="access-option-"]',
+          10000,
+          'detail: a user to pick',
+        );
+        browser.click('[data-testid^="access-option-"]');
         browser.waitForElementPresent('[data-testid="access-policy-saved"]', 15000, 'detail: restricted policy saved');
         browser.assert.elementPresent('[data-testid="access-subjects"]', 'detail: saved subject listed');
         browser.assert.not.elementPresent('[data-testid="access-policy-error"]', 'detail: no access error');

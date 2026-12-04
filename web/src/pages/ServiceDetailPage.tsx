@@ -32,6 +32,7 @@ import { FieldLabel, FormLegend } from '../components/FormField';
 import { navigate } from '../router';
 import { ChartLineUp, Scroll } from '@phosphor-icons/react';
 import ServiceStatusBanner from '../components/ServiceStatusBanner';
+import AccessSubjectPicker, { type AccessSubjectSelection } from '../components/AccessSubjectPicker';
 import {
   AutoscalingDialog,
   DeleteDialog,
@@ -1019,8 +1020,6 @@ function AccessPolicyCard({ serviceId }: { serviceId: string }) {
   const { t } = useI18n();
   const [restricted, setRestricted] = useState(false);
   const [subjects, setSubjects] = useState<InferenceServiceAccessSubject[]>([]);
-  const [draftType, setDraftType] = useState('org');
-  const [draftId, setDraftId] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -1073,16 +1072,21 @@ function AccessPolicyCard({ serviceId }: { serviceId: string }) {
     }
   };
 
-  const addSubject = () => {
-    const id = draftId.trim();
-    if (!id) return;
-    if (subjects.some((s) => s.subjectType === draftType && s.subjectId === id)) {
-      setDraftId('');
+  const addSubject = (picked: AccessSubjectSelection) => {
+    if (
+      subjects.some((s) => s.subjectType === picked.subjectType && s.subjectId === picked.subjectId)
+    ) {
       return;
     }
-    const next = [...subjects, { subjectType: draftType, subjectId: id }];
+    const next = [
+      ...subjects,
+      {
+        subjectType: picked.subjectType,
+        subjectId: picked.subjectId,
+        label: picked.label,
+      },
+    ];
     setSubjects(next);
-    setDraftId('');
     setRestricted(true);
     // The policy becomes valid (restricted with one subject) here, so this is
     // where it is saved; switching the mode only staged the choice.
@@ -1143,47 +1147,11 @@ function AccessPolicyCard({ serviceId }: { serviceId: string }) {
             <>
               <div className="form-row">
                 <FieldLabel
-                  htmlFor="access-subject-type"
+                  htmlFor="access-subject-search"
                   text={t('services.accessSubjectId')}
                   requirement="required"
                 />
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <select
-                    id="access-subject-type"
-                    data-testid="access-subject-type"
-                    value={draftType}
-                    onChange={(e) => setDraftType(e.target.value)}
-                  >
-                    <option value="org">{t('services.accessTypeOrg')}</option>
-                    <option value="project">{t('services.accessTypeProject')}</option>
-                    <option value="user">{t('services.accessTypeUser')}</option>
-                  </select>
-                  <input
-                    id="access-subject-id"
-                    data-testid="access-subject-id"
-                    value={draftId}
-                    placeholder={t('services.accessSubjectId')}
-                    onChange={(e) => setDraftId(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        addSubject();
-                      }
-                    }}
-                  />
-                  <button
-                    className="secondary"
-                    data-testid="access-add-subject"
-                    disabled={!draftId.trim() || saving}
-                    onClick={addSubject}
-                  >
-                    {draftType === 'org'
-                      ? t('services.accessAddOrg')
-                      : draftType === 'project'
-                        ? t('services.accessAddProject')
-                        : t('services.accessAddUser')}
-                  </button>
-                </div>
+                <AccessSubjectPicker orgId={orgId} disabled={saving} onPick={addSubject} />
               </div>
 
               {subjects.length === 0 ? (

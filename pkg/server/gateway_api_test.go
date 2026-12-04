@@ -42,8 +42,17 @@ type fakeGatewayService struct {
 	mu       sync.Mutex
 	verifyFn func(context.Context, *GatewayVerifyRequest) (*GatewayVerifyResponse, error)
 	usageFn  func(context.Context, *GatewayUsageRequest) (string, error)
+	accessFn func(context.Context, string, string, string, string) (bool, string, error)
 	verified []*GatewayVerifyRequest
 	recorded []*GatewayUsageRequest
+}
+
+// GatewayModelAccess implements GatewayModelAccessChecker.
+func (f *fakeGatewayService) GatewayModelAccess(ctx context.Context, model, userID, organizationID, projectID string) (bool, string, error) {
+	if f.accessFn != nil {
+		return f.accessFn(ctx, model, userID, organizationID, projectID)
+	}
+	return true, "", nil
 }
 
 func (f *fakeGatewayService) AttachToServer(_ *grpc.Server) {}
@@ -340,4 +349,69 @@ func TestGatewayTokenUsageEmpty(t *testing.T) {
 	assert.True(t, GatewayTokenUsage{}.Empty())
 	assert.False(t, GatewayTokenUsage{PromptTokens: 1}.Empty())
 	assert.False(t, GatewayTokenUsage{ReasoningTokens: 1}.Empty())
+}
+
+// TestGatewayVerifyEnforcesModelAccess pins that a valid key is not enough:
+// the caller also has to be allowed to use the model, and the denial travels
+// as a verdict (403-mapped business code) rather than a transport failure.
+func TestGatewayVerifyEnforcesModelAccess(t *testing.T) {
+	svc := &fakeGatewayService{
+		verifyFn: func(context.Context, *GatewayVerifyRequest) (*GatewayVerifyResponse, error) {
+			return &GatewayVerifyResponse{
+				Allowed: true, OrganizationID: "org-1", OwnerUserID: "user-1", ProjectID: "proj-1",
+			}, nil
+		},
+		accessFn: func(_ context.Context, model, userID, organizationID, projectID string) (bool, string, error) {
+			assert.Equal(t, "qwen2.5-0.5b", model)
+			assert.Equal(t, "user-1", userID, "the key owner is the caller")
+			assert.Equal(t, "org-1", organizationID)
+			assert.Equal(t, "proj-1", projectID)
+			return false, "the model is restricted to a listed set of callers", nil
+		},
+	}
+	mux := newGatewayTestServer(t, svc, GatewayPluginOptions{Enabled: true})
+
+	rec := postJSON(mux, gatewayVerifyPath, testGatewayToken,
+		`{"key_digest":"`+strings.Repeat("e", 64)+`","model":"qwen2.5-0.5b"}`)
+	require.Equal(t, http.StatusOK, rec.Code, "a denied caller is a verdict, not a transport failure")
+
+	var resp GatewayVerifyResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	assert.False(t, resp.Allowed)
+	assert.Equal(t, int(apierrors.CodeForbidden), resp.Code)
+	assert.Contains(t, resp.Message, "restricted")
+}
+
+// TestGatewayVerifyModelAccessErrorFailsClosed: when the policy cannot be
+// read the gateway must not guess "allowed".
+func TestGatewayVerifyModelAccessErrorFailsClosed(t *testing.T) {
+	svc := &fakeGatewayService{
+		accessFn: func(context.Context, string, string, string, string) (bool, string, error) {
+			return false, "", errors.New("database down")
+		},
+	}
+	mux := newGatewayTestServer(t, svc, GatewayPluginOptions{Enabled: true})
+
+	rec := postJSON(mux, gatewayVerifyPath, testGatewayToken,
+		`{"key_digest":"`+strings.Repeat("f", 64)+`","model":"qwen2.5-0.5b"}`)
+	assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
+	assert.Contains(t, rec.Body.String(), "access check unavailable")
+}
+
+// TestGatewayVerifyWithoutModelPassesAccess: a verify without a model (older
+// plugin or a health probe) keeps working, so the checker sees an empty model
+// and the infer implementation allows it.
+func TestGatewayVerifyWithoutModelPassesAccess(t *testing.T) {
+	called := false
+	svc := &fakeGatewayService{
+		accessFn: func(_ context.Context, model string, _, _, _ string) (bool, string, error) {
+			called = true
+			assert.Empty(t, model)
+			return true, "", nil
+		},
+	}
+	mux := newGatewayTestServer(t, svc, GatewayPluginOptions{Enabled: true})
+	rec := postJSON(mux, gatewayVerifyPath, testGatewayToken, `{"key_digest":"`+strings.Repeat("a", 64)+`"}`)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.True(t, called)
 }

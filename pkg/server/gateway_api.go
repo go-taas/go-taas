@@ -177,6 +177,23 @@ func (u GatewayTokenUsage) Empty() bool {
 		u.CachedTokens == 0 && u.ReasoningTokens == 0
 }
 
+// GatewayModelAccessChecker enforces a serving service's access policy for a
+// data-plane caller. It is implemented by the infer service: the gateway
+// knows who called (from the verified key) and the model it asked for, and the
+// platform decides whether that caller may use that model.
+//
+// The check runs inside the verify call so one answer covers both questions:
+// every protected request is verified, and a model restricted to a listed set
+// of users/organizations/projects is refused before it reaches a pod.
+type GatewayModelAccessChecker interface {
+	// GatewayModelAccess reports whether the caller may use the model. The
+	// caller identity is the API key's ownership: the user who created the
+	// key and their organization/project. A denied caller gets reason for the
+	// OpenAI error message; an error means the check could not run, and the
+	// gateway fails closed on it.
+	GatewayModelAccess(ctx context.Context, model, userID, organizationID, projectID string) (allowed bool, reason string, err error)
+}
+
 // GatewayVerifier verifies an API key on the gateway's behalf. It is
 // implemented by the auth service by delegating to VerifyAPIKey, so the
 // authoritative rules — hashing, ownership, revocation, expiry, model
@@ -219,12 +236,16 @@ func (s *commonServer) initGatewayAPI() {
 	}
 	var verifier GatewayVerifier
 	var sink GatewayUsageSink
+	var access GatewayModelAccessChecker
 	for _, svc := range s.services {
 		if v, ok := svc.(GatewayVerifier); ok && verifier == nil {
 			verifier = v
 		}
 		if u, ok := svc.(GatewayUsageSink); ok && sink == nil {
 			sink = u
+		}
+		if a, ok := svc.(GatewayModelAccessChecker); ok && access == nil {
+			access = a
 		}
 	}
 	if verifier == nil {
@@ -246,7 +267,7 @@ func (s *commonServer) initGatewayAPI() {
 	}
 
 	if verifier != nil {
-		s.monitorMux.HandleFunc(gatewayVerifyPath, guard(s.verifyHandler(verifier)))
+		s.monitorMux.HandleFunc(gatewayVerifyPath, guard(s.verifyHandler(verifier, access)))
 	}
 	// Provider-backed models ride the same token: the endpoints spend the
 	// platform's provider credentials, so the caller has to be as trusted as
@@ -278,7 +299,7 @@ func (s *commonServer) initGatewayAPI() {
 // non-200, so the plugin can tell "the key is bad" from "the platform
 // could not answer" — the two demand different reactions (reject vs
 // fail closed).
-func (s *commonServer) verifyHandler(verifier GatewayVerifier) http.HandlerFunc {
+func (s *commonServer) verifyHandler(verifier GatewayVerifier, access GatewayModelAccessChecker) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !requirePOST(w, r) {
 			return
@@ -301,6 +322,29 @@ func (s *commonServer) verifyHandler(verifier GatewayVerifier) http.HandlerFunc 
 			writeGatewayError(w, http.StatusServiceUnavailable, 0,
 				"key verification unavailable")
 			return
+		}
+		if resp.Allowed && access != nil {
+			// The key is valid; now the caller has to be allowed to use this
+			// model. The policy is read on every verify rather than cached
+			// with the key verdict, so a restriction the operator just set is
+			// enforced immediately. A checker error fails closed: "could not
+			// ask" must never become "allowed".
+			allowed, reason, accessErr := access.GatewayModelAccess(ctx, req.Model,
+				resp.OwnerUserID, resp.OrganizationID, resp.ProjectID)
+			if accessErr != nil {
+				gatewayVerifyTotal.WithLabelValues("error").Inc()
+				writeGatewayError(w, http.StatusServiceUnavailable, 0,
+					"model access check unavailable")
+				return
+			}
+			if !allowed {
+				if reason == "" {
+					reason = "the caller is not allowed to use this model"
+				}
+				resp.Allowed = false
+				resp.Code = int(apierrors.CodeForbidden)
+				resp.Message = reason
+			}
 		}
 		outcome := "allowed"
 		if !resp.Allowed {

@@ -140,6 +140,13 @@ go-taas 是 Token-as-a-Service 平台：售卖的是推理 token，而 token 只
 - **FR7.1** `GetInferenceService` 返回的端点是推理网关上的 OpenAI 兼容 base URL；控制台的 curl 片段使用 `/v1/chat/completions` 与 `Bearer` API Key 占位符。
 - **FR7.2** 控制台绝不自行拼接端点 URL；只展示 API 返回的内容。
 
+### FR8 —— 服务访问策略
+
+- **FR8.1** 服务详情页的访问策略卡片在「全平台用户」（默认，无策略行）与「仅指定范围」（列出具体组织、项目、用户）之间切换。
+- **FR8.2** 对象一律**按名称选择**，不允许输入 ID：可搜索下拉框列出组织、用户（显示名/用户名/邮箱），项目则在先选择所属组织后再级联列出该组织的项目；已保存列表在对象类型旁展示解析后的显示名。
+- **FR8.3** 策略先暂存、后落库：选择「仅指定范围」但尚未添加对象时只展示选择器、不发请求，添加第一个对象时才保存策略；移除最后一个对象（或切回「全平台用户」）清空策略、恢复开放默认。
+- **FR8.4** 策略在 **LLM 调用链路**上强制生效，而不仅是控制台回读：数据面网关验签时从 API Key 解析调用方（所有者用户、组织、项目），控制面拒绝不在受限服务对象列表中的调用方；拒绝以 OpenAI 形态的 403 `permission_error/model_not_allowed` 返回；策略读取失败时按 fail-closed 处理。
+
 ---
 
 ## 5. 页面与流程设计
@@ -283,6 +290,8 @@ flowchart TD
 | AC13 | 模型版本引用的存储后端在部署中不存在时，部署/启动直接返回 `10326 INFER_STORAGE_BACKEND_UNAVAILABLE`，而不是发布缺少存储计划的事件：服务 Pod 绝不能再静默挂载空的遗留权重卷（否则 vLLM 内部才会报 "Repo id must be in the form …"） | 单测 + FVT |
 | AC14 | 重试以新发起的滚动更新为准：旧 ReplicaSet 的 Pod 仍在 CrashLoopBackOff 时控制器继续等待新 ReplicaSet，而不是立即用旧 Pod 的失败原因判失败；服务被标记 `failed` 后，其 Pod 恢复 Ready 时会自动回到 `running`（扫描器发布恢复状态，带去重） | 单测 |
 | AC15 | 选择「仅指定范围」但尚未添加任何对象时不报错、也不落库：先展示对象编辑器，添加第一个对象时才保存策略；移除最后一个对象（或切回「全平台用户」）恢复开放默认，不会触发服务端 "restricted policy needs at least one subject" 拒绝。端点面板与访问策略卡片保持同级面板的 16px 间距。 | Nightwatch E2E |
+| AC16 | 对象通过可搜索下拉框按名称选择（组织与用户；项目需先选组织，两级联动），界面不存在 ID 输入框，已保存对象展示解析后的名称。 | Nightwatch E2E |
+| AC17 | 受限策略在 LLM 调用链路上生效：API Key 所有者（用户/组织/项目）不在对象列表时，请求在到达引擎前返回 403 `permission_error/model_not_allowed`；命中对象时正常补全；策略读取失败时 fail-closed。 | 单测 + 手工 curl |
 
 ---
 

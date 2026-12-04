@@ -122,6 +122,8 @@ The digest is the contract: the plaintext key never leaves the gateway (`auth.Ke
 
 A rejected key is a **200 with `allowed: false`** plus the business code and message. Only "the platform could not answer" is a non-200, so the plugin can distinguish *the key is bad* (reject) from *the platform is unavailable* (fail closed) — the two need different reactions.
 
+Verification also answers the **model-access** question: after the key is verified, the control plane checks the serving service's access policy against the caller the key belongs to (owner user, organization, project). A caller the policy does not list gets a verdict with `allowed: false`, business code `10036` and the restriction message, which the plugin renders as the OpenAI-shaped 403 `permission_error/model_not_allowed` — the engine is never reached. The policy is read on every verification (not cached with the key verdict), so a restriction set in the console applies immediately; a policy read failure is a 503, so the plugin fails closed rather than admitting an unverified caller.
+
 ### 4.2 `POST /internal/gateway/usage`
 
 ```json
@@ -251,6 +253,7 @@ Chart (`values.yaml` → `gatewayPlugin`): the same values plus `internalHostnam
 - **A missing or wrong token leaks nothing**: the response does not echo the digest and the verifier is never consulted, so a token failure cannot be used to probe keys.
 - **A filter that cannot configure itself does not start** (`OnPluginStartStatusFailed`), and a request on a protected path with no configuration is refused rather than admitted — the fail-open bug this feature's own tests caught.
 - **Body inspection is bounded** by `maxBodyBytes`; a larger body is still authenticated, but the model scope and the token cap cannot apply. That degradation is a warning, not a silent pass.
+- **Model access is enforced at verification, not only displayed in the console.** The check runs after the key is verified, uses the key's owner (user/organization/project) as the caller identity, and fails closed when the policy cannot be read.
 
 ---
 
