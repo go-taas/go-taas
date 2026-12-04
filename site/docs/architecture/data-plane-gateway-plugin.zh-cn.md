@@ -46,7 +46,7 @@
 | AD6 | **插件始终观察响应尾部，并在流式响应上向引擎索取 usage** | §3.4 规定引擎是权威：网关自行分词会受 chat template、tool-call 框架与多模态输入影响而漂移。读取引擎的 `usage` 是唯一准确的计数方式，而 OpenAI 兼容引擎在流式响应中除非调用方设置 `stream_options.include_usage` 否则不会输出 usage。只保留有界尾部，因此长文本生成的内存开销是固定的 |
 | AD7 | **裁决缓存与令牌桶放在按 worker 的内存中，TTL 5 秒** | Envoy 不给 Wasm 过滤器任何跨 worker 线程的共享状态。因此缓存是按 worker 的：N 个 worker 在每个 TTL 内最多让平台看到 N 次校验，而其下的 Redis 缓存让每次都很便宜。这是近似，文档如实说明为近似，而不是包装成保证 |
 | AD8 | **产物在 server 的 Docker 镜像中构建、由 server 提供下载，再经 HTTP 加载** | 一个 release 只产生一个插件版本，不需要第二个镜像，也不需要 Envoy 的仓库凭据。耦合是真实存在的 —— 如果 Envoy Pod 启动时 server 不可用，过滤器无法加载 —— 但这与过滤器本身的可用性相同（每次缓存未命中都要调用 server）。摘要锁定是可选的，因为 Helm 会在新 Pod 提供新产物之前就应用策略 |
-| AD9 | **策略挂到 server 自有的数据面 HTTPRoute，而不是 KServe 网关** | 它是整条链路上唯一由 go-taas 拥有的 Envoy；`kserve-system` 中的策略属于另一个 release，会被覆盖。位于链路最前也意味着未鉴权请求在第二个代理或模型 Pod 看到它之前就被拒绝，同时 KServe 的 `ext_proc` 路由保持不动 |
+| AD9 | **策略挂到数据面 Gateway 的 `https` listener，而不是某一条 HTTPRoute** | 它是整条链路上唯一由 go-taas 拥有的 Envoy；`kserve-system` 中的策略属于另一个 release，会被覆盖。listener 是稳定的，而它上面的路由由 KServe 与 AI Gateway 在运行时写入，挂在单条路由上的策略会漏掉它们。`sectionName: https` 让策略不覆盖 internal listener，插件不会鉴权自己的回调 |
 
 ---
 
@@ -86,7 +86,7 @@ flowchart TD
 
 - 它是整条链路上唯一由 go-taas 拥有的 Envoy（AD9），现在也是推理链路上唯一的代理；
 - 它在 KServe 缓冲请求之前就看到每一个请求，因此最早的拒绝也是最便宜的拒绝；
-- 路由名是稳定的，而主机名是运维设置项，因此策略可以由 Helm 拥有，而不去争夺路由的 `spec.hostnames` —— 那正是过去让 Helm 升级与控制台保存互相矛盾的冲突。
+- listener 名是稳定的，而主机名是运维设置项，因此策略可以由 Helm 拥有，而不去争夺路由的 `spec.hostnames` —— 那正是过去让 Helm 升级与控制台保存互相矛盾的冲突。
 
 两个监听器细节很重要：
 

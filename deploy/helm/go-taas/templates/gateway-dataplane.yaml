@@ -93,4 +93,8 @@ spec:
         {{- end }}
       envoyDeployment:
         name: {{ $gw.name | default "taas-inference" }}
+        {{- with $gw.envoyImage }}
+        container:
+          image: {{ . | quote }}
+        {{- end }}
 {{- end }}

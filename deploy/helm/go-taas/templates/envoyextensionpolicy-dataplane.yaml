@@ -1,4 +1,6 @@
 {{- if .Values.gatewayPlugin.enabled }}
+{{- $dp := .Values.dataPlane | default dict }}
+{{- $gw := $dp.gateway | default dict }}
 {{/*
 The data-plane gateway plugin.
 
@@ -19,10 +21,14 @@ metadata:
   labels:
     {{- include "go-taas.labels" . | nindent 4 }}
 spec:
+  # Attached to the Gateway's https listener, not to one route: KServe and the
+  # AI Gateway create routes at runtime, and a route-scoped policy would miss
+  # them. The internal listener is excluded so the plugin never calls itself.
   targetRefs:
     - group: gateway.networking.k8s.io
-      kind: HTTPRoute
-      name: {{ .Values.dataPlane.routeName | default "taas-data-plane" }}
+      kind: Gateway
+      name: {{ $gw.name | default "taas-inference" }}
+      sectionName: https
   wasm:
     - name: go-taas-gateway-plugin
       rootID: go-taas-gateway-plugin

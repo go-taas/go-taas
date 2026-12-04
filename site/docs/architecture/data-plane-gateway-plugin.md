@@ -46,7 +46,7 @@ Section 2 records the architecture decisions (AD1–AD9). Section 3 is the place
 | AD6 | **The plugin always observes the response tail and asks the engine for usage on a stream** | §3.4 makes the engine authoritative: a gateway tokenizer drifts under chat templates, tool-call framing and multimodal input. Reading the engine's `usage` is the only accurate count, and an OpenAI-compatible engine omits it from a stream unless the caller sets `stream_options.include_usage`. Only a bounded tail is retained, so a long generation costs a fixed amount of memory |
 | AD7 | **The verdict cache and the token bucket live in per-worker memory with a 5 s TTL** | Envoy gives a Wasm filter no state shared across worker threads. The cache is therefore per worker: with N workers the platform sees up to N verifications per TTL, which its own Redis cache makes cheap. This is an approximation and is documented as one rather than presented as a guarantee |
 | AD8 | **The artifact is built in the server's Docker image and served by the server, then loaded over HTTP** | One release produces exactly one plugin version, with no second image and no registry credentials for Envoy. The coupling is real — if the server is down when an Envoy pod starts, the filter cannot load — but it is the same availability the filter already has, since every cache miss calls the server. The digest pin is opt-in, because Helm applies the policy before the new pods serve the new artifact |
-| AD9 | **The policy attaches to the server-owned data-plane HTTPRoute, not to the KServe gateway** | It is the only Envoy in the chain that go-taas owns; a policy in `kserve-system` belongs to another release and would be overwritten. Being first in the chain also means an unauthenticated request is rejected before the second proxy or a model pod sees it, and KServe's `ext_proc` router keeps working unchanged |
+| AD9 | **The policy attaches to the data-plane Gateway's `https` listener, not to one HTTPRoute** | It is the only Envoy in the chain that go-taas owns; a policy in `kserve-system` belongs to another release and would be overwritten. The listener is stable while the routes on it are written by KServe and the AI Gateway at runtime, so a route-scoped policy would miss them. `sectionName: https` keeps the policy off the internal listener, so the plugin's own callback is never authenticated by the plugin |
 
 ---
 
@@ -86,7 +86,7 @@ The policy attaches to `taas/data-plane` because:
 
 - it is the only Envoy in the chain go-taas owns (AD9), and now the only one in the inference path at all;
 - it sees each request before KServe buffers it, so the earliest possible rejection is the cheapest one;
-- the route name is stable while the hostname is an operator setting, so the policy is Helm-owned without competing for the route's `spec.hostnames` — the conflict that previously made a Helm upgrade and a console save disagree.
+- the listener name is stable while the hostname is an operator setting, so the policy is Helm-owned without competing for a route's `spec.hostnames` — the conflict that previously made a Helm upgrade and a console save disagree.
 
 Two listener details matter:
 

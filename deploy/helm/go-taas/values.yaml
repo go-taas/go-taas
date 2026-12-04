@@ -380,6 +380,10 @@ dataPlane:
     # own it because certificates outlive releases and are often rotated by
     # the platform team. A `*.example.com` wildcard is the usual choice.
     tlsSecretName: taas-inference-tls
+    # -- Envoy image for the data-plane proxy. Empty uses Envoy Gateway's
+    # default. Set it when the cluster's registry mirrors the image (air-gapped
+    # installs) or when the default digest is not pullable.
+    envoyImage: ""
     # -- Envoy Service settings. Envoy Gateway creates a LoadBalancer Service
     # per Gateway; pinning `loadBalancerIP` keeps the inference hostname's DNS
     # record valid across Gateway re-creation (for example when the class
