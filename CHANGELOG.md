@@ -1,3 +1,10 @@
+# [1.140.0](https://github.com/go-taas/go-taas/compare/v1.139.0...v1.140.0) (2026-12-04)
+
+
+### Features
+
+* **web:** group the service header utilities and stage access policy ([d4ead11](https://github.com/go-taas/go-taas/commit/d4ead114fd525362796cb976190c78e5cc875fe0))
+
 # [1.139.0](https://github.com/go-taas/go-taas/compare/v1.138.0...v1.139.0) (2026-12-04)
 
 
