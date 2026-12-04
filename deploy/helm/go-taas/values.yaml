@@ -316,28 +316,43 @@ monitoring:
   # `http://prometheus-operated.monitoring.svc:9090`. Empty disables the
   # Prometheus read path.
   prometheusURL: ""
-  # -- PromQL metric carrying GPU utilization (NVIDIA DCGM exporter).
+  # -- Namespace inference pods run in, used to scope the PromQL queries.
+  # Defaults to `controller.config.controller.namespace`.
+  inferenceNamespace: taas-infer
+  # -- PromQL metric carrying GPU utilization per pod. The default is the
+  # NVIDIA DCGM exporter; a HAMi vGPU cluster uses
+  # `hami_container_device_utilization_ratio`.
   gpuUtilizationMetric: DCGM_FI_DEV_GPU_UTIL
+  # -- GPU memory metrics. DCGM reports MiB; HAMi's `_bytes` metrics are
+  # detected automatically and need no unit setting.
+  gpuMemoryUsedMetric: DCGM_FI_DEV_FB_USED
+  gpuMemoryTotalMetric: DCGM_FI_DEV_FB_TOTAL
+  gpuMemoryFreeMetric: DCGM_FI_DEV_FB_FREE
   # -- Upper bound on one Prometheus query.
   timeout: 10s
   # Scrape the inference engine's own metrics. The engine exposes TTFT,
   # inter-token latency, KV-cache occupancy, queue depth and token counters
   # on its serving port; without a scrape target those series never reach
   # Prometheus and the latency panels stay empty. Requires the Prometheus
-  # Operator CRDs (PodMonitor).
-  inferencePodMonitor:
-    # -- Create the PodMonitor that scrapes inference engine pods.
+  # Operator CRDs (ServiceMonitor).
+  #
+  # The target is the KServe workload Service, whose port is always named
+  # `http` and which carries the platform's service-id label. Selecting the
+  # Service rather than the Pod avoids depending on the container port's
+  # name, which the serving stack owns and may leave empty.
+  inferenceServiceMonitor:
+    # -- Create the ServiceMonitor that scrapes inference engine Services.
     enabled: true
-    # -- Namespace the inference pods run in (the PodMonitor lives here).
+    # -- Namespace the inference workloads run in (the ServiceMonitor lives here).
     namespace: taas-infer
-    # -- Label the controller stamps on every inference pod.
+    # -- Label the controller stamps on every inference workload Service.
     serviceLabelKey: go-taas.com/service-id
-    # -- Container port name the engine serves on.
+    # -- Service port name the engine serves on.
     port: http
     path: /metrics
     interval: 15s
     scrapeTimeout: 10s
-    # -- Labels Prometheus uses to select PodMonitors (kube-prometheus-stack
+    # -- Labels Prometheus uses to select ServiceMonitors (kube-prometheus-stack
     # uses `release: kube-prometheus-stack`).
     labels:
       release: kube-prometheus-stack

@@ -1,0 +1,51 @@
+{{- $monitoring := .Values.monitoring | default dict }}
+{{- $sm := get $monitoring "inferenceServiceMonitor" | default dict }}
+{{- /*
+A `--reuse-values` upgrade reuses the previous release's values, so a
+sub-value added to values.yaml afterwards arrives absent rather than
+defaulted. Default it here rather than letting `nil` fail the render.
+*/}}
+{{- $_ := set $sm "enabled" (ternary true false (get $sm "enabled" | default true)) }}
+{{- $_ := set $sm "namespace" (get $sm "namespace" | default "taas-infer") }}
+{{- $_ := set $sm "serviceLabelKey" (get $sm "serviceLabelKey" | default "go-taas.com/service-id") }}
+{{- $_ := set $sm "port" (get $sm "port" | default "http") }}
+{{- $_ := set $sm "path" (get $sm "path" | default "/metrics") }}
+{{- $_ := set $sm "interval" (get $sm "interval" | default "15s") }}
+{{- $_ := set $sm "scrapeTimeout" (get $sm "scrapeTimeout" | default "10s") }}
+{{- $_ := set $sm "labels" (get $sm "labels" | default (dict "release" "kube-prometheus-stack")) }}
+{{- if and $monitoring.prometheusURL $sm.enabled }}
+{{- /*
+The inference engine exposes its own telemetry (TTFT, inter-token latency,
+KV-cache occupancy, queue depth, token counters) on the port it serves.
+Without a scrape target those series never reach Prometheus, so the service
+metrics page cannot show latency at all.
+
+KServe names the workload Service port `http` and the platform stamps the
+service id on that Service; the container port itself may be unnamed, which
+is why a PodMonitor selecting the container port by name finds no target.
+Selecting the Service keeps the scrape working without renaming a port the
+serving stack owns. The `release` label is what kube-prometheus-stack's
+Prometheus selects on by default.
+*/}}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "go-taas.fullname" . }}-inference-engine
+  namespace: {{ $sm.namespace }}
+  labels:
+    {{- include "go-taas.labels" . | nindent 4 }}
+    {{- toYaml $sm.labels | nindent 4 }}
+spec:
+  selector:
+    matchExpressions:
+      - key: {{ $sm.serviceLabelKey }}
+        operator: Exists
+  namespaceSelector:
+    matchNames:
+      - {{ $sm.namespace }}
+  endpoints:
+    - port: {{ $sm.port }}
+      path: {{ $sm.path }}
+      interval: {{ $sm.interval }}
+      scrapeTimeout: {{ $sm.scrapeTimeout }}
+{{- end }}

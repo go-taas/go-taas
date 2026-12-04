@@ -79,7 +79,7 @@ Go TaaS 是一个集成型项目：它把一组成熟的开源组件组合成多
 
 | 项目 | 官方主页 | Go TaaS 的用法 |
 | --- | --- | --- |
-| **Prometheus** | <https://prometheus.io/> | 指标抓取（Chart 的 PodMonitor 与服务端监控端口）；配置 `monitoring.prometheusURL` 后，资源指标与可观测页面以它为数据源 |
+| **Prometheus** | <https://prometheus.io/> | 指标抓取（Chart 的 ServiceMonitor 与服务端监控端口）；配置 `monitoring.prometheusURL` 后，资源指标与可观测页面以它为数据源 |
 | **OpenTelemetry** | <https://opentelemetry.io/> | 架构文档定义的可观测栈：与 Prometheus、日志聚合并列的 OTel 兼容追踪与指标 |
 | **Grafana** | <https://grafana.com/> | 运维方安装 `kube-prometheus-stack` 时的可选仪表盘；平台不内嵌 Grafana，自身控制台渲染自己的面板 |
 

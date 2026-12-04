@@ -81,7 +81,7 @@ The exact versions are pinned in [`web/package.json`](../../../web/package.json)
 
 | Project | Official page | What Go TaaS uses |
 | --- | --- | --- |
-| **Prometheus** | <https://prometheus.io/> | Metrics scraping (the chart's PodMonitor and the server's monitor port) and the data source behind the resource-metrics and observability pages when `monitoring.prometheusURL` is set |
+| **Prometheus** | <https://prometheus.io/> | Metrics scraping (the chart's ServiceMonitor and the server's monitor port) and the data source behind the resource-metrics and observability pages when `monitoring.prometheusURL` is set |
 | **OpenTelemetry** | <https://opentelemetry.io/> | The observability stack named by the architecture: OTel-compatible traces and metrics alongside Prometheus and log aggregation |
 | **Grafana** | <https://grafana.com/> | Optional dashboards when the operator installs `kube-prometheus-stack`; the platform does not embed Grafana, and its own console renders its own panels |
 

@@ -651,7 +651,16 @@ route; these are its install-time parts.
 {{- if $monitoring.prometheusURL -}}
 {{- $rm := get $overrides "resourceMetrics" | default dict -}}
 {{- $_ := set $rm "prometheusURL" $monitoring.prometheusURL -}}
+{{- $inferNS := $monitoring.inferenceNamespace | default (((.Values.controller | default dict).config | default dict).controller.namespace | default "taas-infer") -}}
+{{- $_ := set $rm "inferenceNamespace" $inferNS -}}
 {{- $_ := set $rm "gpuUtilizationMetric" ($monitoring.gpuUtilizationMetric | default "DCGM_FI_DEV_GPU_UTIL") -}}
+{{- $_ := set $rm "gpuMemoryUsedMetric" ($monitoring.gpuMemoryUsedMetric | default "DCGM_FI_DEV_FB_USED") -}}
+{{- $_ := set $rm "gpuMemoryTotalMetric" ($monitoring.gpuMemoryTotalMetric | default "DCGM_FI_DEV_FB_TOTAL") -}}
+{{- if hasKey $monitoring "gpuMemoryFreeMetric" -}}
+{{- $_ := set $rm "gpuMemoryFreeMetric" $monitoring.gpuMemoryFreeMetric -}}
+{{- else -}}
+{{- $_ := set $rm "gpuMemoryFreeMetric" "DCGM_FI_DEV_FB_FREE" -}}
+{{- end -}}
 {{- $_ := set $rm "prometheusTimeout" ($monitoring.timeout | default "10s") -}}
 {{- $_ := set $overrides "resourceMetrics" $rm -}}
 {{- end -}}

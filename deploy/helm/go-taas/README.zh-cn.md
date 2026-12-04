@@ -388,7 +388,9 @@ secrets:
 | `dataPlane.parentRef.name` / `namespace` / `sectionName` | `taas-inference` / 发布命名空间 / `https` | 为推理域名终止 TLS 的 Gateway |
 | `gatewayPlugin.enabled` / `failOpen` / `cacheTTL` / `verifyTimeout` | `false` / `false` / `30s` / `500ms` | 校验 API Key 并上报计量的 Wasm 过滤器 |
 | `monitoring.prometheusURL` | `""` | Prometheus 地址；为空时回退到控制器自身采集的样本 |
-| `monitoring.inferencePodMonitor.*` | 启用 | 抓取引擎自身指标的 PodMonitor（需要 Prometheus Operator CRD） |
+| `monitoring.inferenceNamespace` | `taas-infer` | PromQL 查询限定的命名空间 |
+| `monitoring.inferenceServiceMonitor.*` | 启用 | 通过 KServe 工作负载 Service 抓取引擎自身指标的 ServiceMonitor（需要 Prometheus Operator CRD） |
+| `monitoring.gpuUtilizationMetric` / `gpuMemory*Metric` | DCGM | GPU 指标名；HAMi vGPU 集群使用 `hami_container_device_utilization_ratio` 与 `hami_vgpu_memory_*_bytes` |
 | `configOverrides` | `{}` | 最后合并的原始配置文件 |
 
 `values.schema.json` 校验类型、`mode` 与 `service.type` 枚举以及端口范围；无法用 Schema 表达的跨字段规则（external 依赖必须有 host、external 数据库必须提供密码或设置 `secrets.existingSecret`）由模板给出明确报错。

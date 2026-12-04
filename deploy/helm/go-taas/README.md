@@ -506,7 +506,9 @@ Three mechanisms, highest precedence first:
 | `gatewayPlugin.enabled` / `failOpen` / `cacheTTL` / `verifyTimeout` | `false` / `false` / `30s` / `500ms` | the Wasm filter that verifies API keys and reports metered usage |
 | `modelRouter.enabled` / `replicaCount` / `refreshInterval` | `false` / `2` / `30s` | serves provider-backed models on the data plane by choosing between the provider and the inference gateway |
 | `monitoring.prometheusURL` | `""` | Prometheus base URL; empty falls back to the controller's own samples |
-| `monitoring.inferencePodMonitor.*` | enabled | PodMonitor scraping the engine's own metrics (needs the Prometheus Operator CRDs) |
+| `monitoring.inferenceNamespace` | `taas-infer` | Namespace the PromQL queries scope to |
+| `monitoring.inferenceServiceMonitor.*` | enabled | ServiceMonitor scraping the engine's own metrics through the KServe workload Service (needs the Prometheus Operator CRDs) |
+| `monitoring.gpuUtilizationMetric` / `gpuMemory*Metric` | DCGM | GPU exporter metric names; a HAMi vGPU cluster uses `hami_container_device_utilization_ratio` and `hami_vgpu_memory_*_bytes` |
 | `configOverrides` | `{}` | raw configuration file merged last |
 
 `values.schema.json` validates the types, the `mode` and `service.type`
