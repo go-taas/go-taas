@@ -22,13 +22,22 @@ import {
   CopyButton,
   Dialog,
   ErrorBanner,
+  RowActionsMenu,
   StateBadge,
+  Toast,
   usePolling,
 } from '../components';
 import { useI18n } from '../i18n';
 import { FieldLabel, FormLegend } from '../components/FormField';
 import { navigate } from '../router';
 import ServiceStatusBanner from '../components/ServiceStatusBanner';
+import {
+  AutoscalingDialog,
+  DeleteDialog,
+  ScaleDialog,
+  StartDialog,
+  StopDialog,
+} from '../components/ServiceActionDialogs';
 import { EnvRow, EnvVarsEditor, envToRows, rowsToEnv } from '../components/EnvVarsEditor';
 
 // MAX_GPUS_PER_POD mirrors the platform bound: a single-node replica shards
@@ -64,6 +73,15 @@ export default function ServiceDetailPage() {
   // The engine-parameters editor is a dialog: changing the startup args
   // restarts the pods (a hot update) or is applied on the next start.
   const [engineArgsOpen, setEngineArgsOpen] = useState(false);
+  // The lifecycle actions the list page offers; the detail page runs the same
+  // dialogs so an operator who opened one service does not have to go back to
+  // the list to scale, stop, restart or delete it.
+  const [notice, setNotice] = useState('');
+  const [scaleOpen, setScaleOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [stopOpen, setStopOpen] = useState(false);
+  const [startOpen, setStartOpen] = useState(false);
+  const [autoscalingOpen, setAutoscalingOpen] = useState(false);
 
   const load = useCallback(async () => {
     setError('');
@@ -118,37 +136,78 @@ export default function ServiceDetailPage() {
           <h1 data-testid="service-detail-name">{s.name}</h1>
           <div className="subtitle mono">{s.serviceId}</div>
         </div>
-        <StateBadge state={s.state} />
-        <a
-          className="secondary"
-          data-testid="service-logs-link"
-          href={`/admin/services/${s.serviceId}/logs`}
-          onClick={(e) => {
-            e.preventDefault();
-            navigate(`/admin/services/${s.serviceId}/logs`);
-          }}
-        >
-          {t('servicelogs.title')}
-        </a>
-        <a
-          className="secondary"
-          data-testid="service-metrics-link"
-          href={`/admin/services/${s.serviceId}/metrics`}
-          onClick={(e) => {
-            e.preventDefault();
-            navigate(`/admin/services/${s.serviceId}/metrics`);
-          }}
-        >
-          {t('servicemetrics.title')}
-        </a>
-        <button
-          className="secondary"
-          data-testid="service-engine-args-edit"
-          onClick={() => setEngineArgsOpen(true)}
-        >
-          {t('service.engineArgsEdit')}
-        </button>
+        {/* One compact group on the right; several bare actions in the header
+            would be spread across the row by its space-between layout. */}
+        <div className="toolbar" data-testid="service-detail-actions">
+          <StateBadge state={s.state} />
+          <a
+            className="secondary"
+            data-testid="service-logs-link"
+            href={`/admin/services/${s.serviceId}/logs`}
+            onClick={(e) => {
+              e.preventDefault();
+              navigate(`/admin/services/${s.serviceId}/logs`);
+            }}
+          >
+            {t('servicelogs.title')}
+          </a>
+          <a
+            className="secondary"
+            data-testid="service-metrics-link"
+            href={`/admin/services/${s.serviceId}/metrics`}
+            onClick={(e) => {
+              e.preventDefault();
+              navigate(`/admin/services/${s.serviceId}/metrics`);
+            }}
+          >
+            {t('servicemetrics.title')}
+          </a>
+          <button
+            className="secondary"
+            data-testid="service-engine-args-edit"
+            onClick={() => setEngineArgsOpen(true)}
+          >
+            {t('service.engineArgsEdit')}
+          </button>
+          <RowActionsMenu
+            label={t('services.detailActions')}
+            testId="service-detail-more"
+            actions={[
+              {
+                key: 'service-detail-scale',
+                label: t('services.scale'),
+                disabled: !!s.sharedGpu,
+                title: s.sharedGpu ? t('services.sharedGpuNoAction') : undefined,
+                onClick: () => setScaleOpen(true),
+              },
+              {
+                key: 'service-detail-autoscaling',
+                label: t('services.autoscaling'),
+                disabled: !!s.sharedGpu,
+                title: s.sharedGpu ? t('services.sharedGpuNoAction') : undefined,
+                onClick: () => setAutoscalingOpen(true),
+              },
+              ...(s.state === 'stopped' || s.state === 'failed'
+                ? [
+                    {
+                      key: 'service-detail-start',
+                      label: s.state === 'failed' ? t('services.retry') : t('services.start'),
+                      onClick: () => setStartOpen(true),
+                    },
+                  ]
+                : [{ key: 'service-detail-stop', label: t('services.stop'), onClick: () => setStopOpen(true) }]),
+              {
+                key: 'service-detail-delete',
+                label: t('common.delete'),
+                danger: true,
+                onClick: () => setDeleteOpen(true),
+              },
+            ]}
+          />
+        </div>
       </div>
+
+      <Toast message={notice} onDismiss={() => setNotice('')} testId="service-detail-toast" />
 
       <div className="panel" style={{ marginBottom: 16 }}>
         <h3 style={{ marginTop: 0 }}>{t('service.spec')}</h3>
@@ -161,7 +220,9 @@ export default function ServiceDetailPage() {
           </div>
           <div className="detail-item">
             <div className="label">{t('service.image')}</div>
-            <div className="value mono">{s.imageId}</div>
+            <div className="value mono" data-testid="service-image">
+              {s.imageReference || s.imageId}
+            </div>
           </div>
           <div className="detail-item">
             <div className="label">{t('service.accelerator')}</div>
@@ -176,6 +237,20 @@ export default function ServiceDetailPage() {
               {s.replicas}
             </div>
           </div>
+          <div className="detail-item">
+            <div className="label">{t('services.colMode')}</div>
+            <div className="value" data-testid="service-detail-mode">
+              {s.sharedGpu ? t('services.modeVgpu') : t('services.modeWholeCard')}
+            </div>
+          </div>
+          {s.sharedGpu && (
+            <div className="detail-item">
+              <div className="label">{t('service.slicePool')}</div>
+              <div className="value" data-testid="service-detail-pool">
+                {s.poolName || s.poolId || data.assignedSlice?.poolName || '—'}
+              </div>
+            </div>
+          )}
           <div className="detail-item">
             <div className="label">{t('service.updated')}</div>
             <div className="value">{formatTime(s.updatedAt)}</div>
@@ -277,7 +352,7 @@ export default function ServiceDetailPage() {
             <div className="detail-item">
               <div className="label">{t('service.slicePool')}</div>
               <div className="value" data-testid="service-slice-pool">
-                {data.assignedSlice.poolName || data.assignedSlice.poolId}
+                {data.assignedSlice.poolName || s.poolName || data.assignedSlice.poolId || s.poolId}
               </div>
             </div>
             <div className="detail-item">
@@ -382,6 +457,70 @@ export default function ServiceDetailPage() {
           onSaved={() => {
             setTopologyOpen(false);
             void load();
+          }}
+        />
+      )}
+
+      {scaleOpen && (
+        <ScaleDialog
+          service={s}
+          orgId={orgId}
+          onClose={() => setScaleOpen(false)}
+          onScaled={() => {
+            setScaleOpen(false);
+            setNotice(t('services.scaleSuccess', { name: s.name }));
+            void load();
+          }}
+        />
+      )}
+
+      {autoscalingOpen && (
+        <AutoscalingDialog
+          service={s}
+          orgId={orgId}
+          onClose={() => setAutoscalingOpen(false)}
+          onSaved={() => {
+            setAutoscalingOpen(false);
+            setNotice(t('services.autoscalingSuccess', { name: s.name }));
+            void load();
+          }}
+        />
+      )}
+
+      {stopOpen && (
+        <StopDialog
+          service={s}
+          orgId={orgId}
+          onClose={() => setStopOpen(false)}
+          onStopped={() => {
+            setStopOpen(false);
+            setNotice(t('services.stopSuccess', { name: s.name }));
+            void load();
+          }}
+        />
+      )}
+
+      {startOpen && (
+        <StartDialog
+          service={s}
+          orgId={orgId}
+          onClose={() => setStartOpen(false)}
+          onStarted={() => {
+            setStartOpen(false);
+            setNotice(t('services.startSuccess', { name: s.name }));
+            void load();
+          }}
+        />
+      )}
+
+      {deleteOpen && (
+        <DeleteDialog
+          service={s}
+          orgId={orgId}
+          onClose={() => setDeleteOpen(false)}
+          onDeleted={() => {
+            setDeleteOpen(false);
+            navigate('/admin/inference-services');
           }}
         />
       )}

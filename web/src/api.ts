@@ -545,6 +545,15 @@ export interface InferenceServiceSummary {
   scheduling?: PodScheduling;
   // rdma is the RDMA device request of the service's pods.
   rdma?: RdmaConfig;
+  // imageReference is the catalog image as "name:tag". The console shows it
+  // instead of the opaque image id.
+  imageReference?: string;
+  // sharedGpu is true when the service runs on a vGPU slice. The console
+  // shows the mode and disables the whole-card actions (scale, autoscaling)
+  // because a slice is fixed at one replica.
+  sharedGpu?: boolean;
+  poolId?: string;
+  poolName?: string;
 }
 
 // PodScheduling is how much of a node one pod asks for, plus the priority it

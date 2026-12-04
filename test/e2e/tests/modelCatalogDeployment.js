@@ -943,4 +943,62 @@ module.exports = {
       'templates: panel closed from the header button',
     );
   },
+
+  'service detail: the catalog image by name, one compact action group and lifecycle actions': function (browser) {
+    const org = browser.globals.orgA;
+    const name = `e2e-detail-${browser.globals.runId}`;
+    api.seedSession(browser, 'admin', org);
+    browser.execute(`localStorage.setItem('go-taas.admin.org-id', '${org}')`);
+    api.request(browser, {
+      method: 'POST',
+      path: '/api/v1/admin/models',
+      org,
+      body: {name: `${name}-model`, version: 'v1', weightPath: `models/${name}/`},
+    }, (res) => {
+      const model = api.assertOk(browser, res, 'detail: register model');
+      api.request(browser, {
+        method: 'POST',
+        path: '/api/v1/admin/inference-services',
+        org,
+        body: {
+          name,
+          modelId: model.modelId,
+          modelVersion: 'v1',
+          imageId: NVIDIA_IMAGE,
+          replicas: '1',
+          accelerator: 'nvidia',
+          acceleratorType: 'gpu',
+        },
+      }, (res2) => {
+        const created = api.assertOk(browser, res2, 'detail: create service');
+        browser.url(browser.globals.baseUrl + `/admin/inference-services/${created.serviceId}`);
+        browser.waitForElementPresent('[data-testid="service-detail-name"]', 15000, 'detail: page');
+        // The spec shows the catalog image as name:tag, not the opaque id.
+        browser.getText('[data-testid="service-image"]', (res3) => {
+          const text = String(res3.value || '');
+          browser.assert.ok(text.includes(':'), `detail: image reference shown (${text})`);
+          browser.assert.ok(
+            !text.startsWith('img-'),
+            `detail: image id is not shown instead of the name (${text})`,
+          );
+        });
+        // Logs, metrics and the parameter editor sit in one group on the
+        // right together with the lifecycle menu.
+        browser.assert.elementPresent(
+          '[data-testid="service-detail-actions"] [data-testid="service-logs-link"]',
+          'detail: logs action inside the header group',
+        );
+        browser.assert.elementPresent(
+          '[data-testid="service-detail-actions"] [data-testid="service-engine-args-edit"]',
+          'detail: parameter editor inside the header group',
+        );
+        // A whole-card service may still be scaled and autoscaled.
+        browser.click('[data-testid="service-detail-more"]');
+        browser.waitForElementPresent('[data-testid="service-detail-scale"]', 10000, 'detail: more menu');
+        browser.getAttribute('[data-testid="service-detail-scale"]', 'disabled', (res4) => {
+          browser.assert.equal(res4.value, null, 'detail: scale enabled for a whole-card service');
+        });
+      });
+    });
+  },
 };

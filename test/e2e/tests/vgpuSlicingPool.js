@@ -627,5 +627,101 @@ module.exports = {
         });
       });
     });
-  }
+  },
+
+  'AC16: a vGPU service shows the mode and disables scale/autoscaling on list and detail': function (browser) {
+    const org = browser.globals.orgA;
+    seedVgpuInventory(browser);
+    const tag = `${browser.globals.runId}-${browser.globals.testSeq}`;
+    const poolName = `pool-mode-${tag}`;
+    const serviceName = `svc-vgpu-${tag}`;
+    const modelName = `model-vgpu-${tag}`;
+
+    api.request(browser, {
+      method: 'POST',
+      path: '/api/v1/admin/vgpu-pools',
+      org,
+      sessionRealm: 'admin',
+      body: {
+        name: poolName,
+        labelKey: 'gpu',
+        labelValue: 'on',
+        placementPolicy: 'binpack',
+        templates: [{name: 'small', memoryGib: 8, computePct: 25}],
+      },
+    }, (res) => {
+      const pool = api.assertOk(browser, res, 'AC16: create pool').pool;
+      api.request(browser, {
+        method: 'POST',
+        path: '/api/v1/admin/models',
+        org,
+        sessionRealm: 'admin',
+        body: {name: modelName, version: 'v1', weightPath: `models/${modelName}/`},
+      }, (res2) => {
+        const model = api.assertOk(browser, res2, 'AC16: register model');
+        api.request(browser, {
+          method: 'POST',
+          path: '/api/v1/admin/inference-services',
+          org,
+          sessionRealm: 'admin',
+          body: {
+            name: serviceName,
+            modelId: model.modelId,
+            modelVersion: 'v1',
+            imageId: 'img-vllm-nvidia-v063',
+            replicas: 1,
+            accelerator: 'nvidia',
+            poolId: pool.poolId,
+            sliceTemplateId: 'small',
+            autoscaling: {enabled: false, minReplicas: 1, maxReplicas: 4, targetConcurrency: 10},
+          },
+        }, (res3) => {
+          const created = api.assertOk(browser, res3, 'AC16: create shared service');
+
+          // List: the mode column names the vGPU slice and the whole-card
+          // actions are disabled with a reason.
+          browser.execute(`localStorage.setItem('go-taas.admin.org-id', '${org}')`);
+          browser.url(browser.globals.baseUrl + '/admin/inference-services');
+          browser.waitForElementPresent('[data-testid="service-row-' + serviceName + '"]', 15000, 'AC16: service row');
+          browser.assert.containsText(
+            '[data-testid="service-mode-' + serviceName + '"]',
+            'vGPU',
+            'AC16: list shows the vGPU mode',
+          );
+          browser.click('[data-testid="service-actions-' + serviceName + '"]');
+          browser.waitForElementPresent('[data-testid="scale-' + serviceName + '"]', 10000, 'AC16: scale entry');
+          browser.getAttribute('[data-testid="scale-' + serviceName + '"]', 'disabled', (res4) => {
+            browser.assert.ok(res4.value !== null, 'AC16: scale disabled for a vGPU service');
+          });
+          browser.getAttribute('[data-testid="autoscaling-' + serviceName + '"]', 'disabled', (res5) => {
+            browser.assert.ok(res5.value !== null, 'AC16: autoscaling disabled for a vGPU service');
+          });
+
+          // Detail: the pool is named, not its id, and the same actions are
+          // disabled in the lifecycle menu.
+          browser.url(browser.globals.baseUrl + `/admin/inference-services/${created.serviceId}`);
+          browser.waitForElementPresent('[data-testid="service-detail-name"]', 15000, 'AC16: detail page');
+          browser.assert.containsText(
+            '[data-testid="service-detail-mode"]',
+            'vGPU',
+            'AC16: detail shows the vGPU mode',
+          );
+          browser.assert.containsText(
+            '[data-testid="service-detail-pool"]',
+            poolName,
+            'AC16: detail names the pool instead of its id',
+          );
+          browser.assert.elementPresent(
+            '[data-testid="service-detail-actions"] [data-testid="service-detail-more"]',
+            'AC16: lifecycle actions in the header group',
+          );
+          browser.click('[data-testid="service-detail-more"]');
+          browser.waitForElementPresent('[data-testid="service-detail-scale"]', 10000, 'AC16: detail more menu');
+          browser.getAttribute('[data-testid="service-detail-scale"]', 'disabled', (res6) => {
+            browser.assert.ok(res6.value !== null, 'AC16: detail scale disabled for a vGPU service');
+          });
+        });
+      });
+    });
+  },
 };
