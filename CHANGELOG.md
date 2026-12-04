@@ -1,3 +1,15 @@
+# [1.142.0](https://github.com/go-taas/go-taas/compare/v1.141.1...v1.142.0) (2026-12-04)
+
+
+### Bug Fixes
+
+* **deploy:** attach the gateway plugin to the data-plane listener ([684fd42](https://github.com/go-taas/go-taas/commit/684fd423c54d5d7a9557066c8572adec65dd5b59))
+
+
+### Features
+
+* **serve:** route models through the KServe endpoint picker ([65ffcbc](https://github.com/go-taas/go-taas/commit/65ffcbc95cf534ad9e9dc6358b78042047552697))
+
 ## [1.141.1](https://github.com/go-taas/go-taas/compare/v1.141.0...v1.141.1) (2026-12-04)
 
 
