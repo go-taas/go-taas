@@ -1,3 +1,12 @@
+## [1.137.1](https://github.com/go-taas/go-taas/compare/v1.137.0...v1.137.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **vgpu:** measure pool utilization from member slice capacity ([9523bd7](https://github.com/go-taas/go-taas/commit/9523bd72b8acf8b2b3ea2d708b02f120c62e40ff))
+* **web:** give inline panel action rows the storage-page button row ([911f704](https://github.com/go-taas/go-taas/commit/911f7048e0b3b827a407eb7c5f5fb5ecf3831494))
+* **web:** keep page-header actions in one compact group ([2203a9a](https://github.com/go-taas/go-taas/commit/2203a9a1a5ea0da2d3d77e9b98e97e1aadc5d64c))
+
 # [1.137.0](https://github.com/go-taas/go-taas/compare/v1.136.0...v1.137.0) (2026-12-04)
 
 
