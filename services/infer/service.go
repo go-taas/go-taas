@@ -1143,7 +1143,9 @@ func (s *Service) CreateInferenceService(ctx context.Context, req *inferv1.Creat
 	}
 
 	evt := buildChangeEvent(EventTypeUpsert, svc, modelRow.Name, modelVersion.WeightPath, img.Reference(), img.Engine)
-	evt = s.applyServingStorage(evt, modelVersion)
+	if evt, err = s.applyServingStorage(evt, modelVersion); err != nil {
+		return nil, err
+	}
 	// Feature #16: the change event carries the effective policy (the
 	// global default when the service stores {}).
 	effective, err := repo.ResolveEffectivePolicy(ctx, svc)
@@ -1436,7 +1438,9 @@ func (s *Service) ScaleInferenceService(ctx context.Context, req *inferv1.ScaleI
 	scaled.Replicas = replicas
 	evt := buildChangeEvent(EventTypeUpsert, &scaled, servedModelName(ctx, modelRepo, row),
 		modelVersion.WeightPath, img.Reference(), img.Engine)
-	evt = s.applyServingStorage(evt, modelVersion)
+	if evt, err = s.applyServingStorage(evt, modelVersion); err != nil {
+		return nil, err
+	}
 	if err := publishChange(ctx, client, evt); err != nil {
 		logger.S().Errorw("infer: publish scale change failed",
 			"service_id", req.GetServiceId(), "err", err)
@@ -1684,7 +1688,9 @@ func (s *Service) StartInferenceService(ctx context.Context, req *inferv1.StartI
 	started.State = StatePending
 	evt := buildChangeEvent(EventTypeStart, &started, servedModelName(ctx, modelRepo, row),
 		modelVersion.WeightPath, img.Reference(), img.Engine)
-	evt = s.applyServingStorage(evt, modelVersion)
+	if evt, err = s.applyServingStorage(evt, modelVersion); err != nil {
+		return nil, err
+	}
 	if err := publishChange(ctx, client, evt); err != nil {
 		logger.S().Errorw("infer: publish start change failed",
 			"service_id", req.GetServiceId(), "err", err)
@@ -1769,7 +1775,9 @@ func (s *Service) UpdateInferenceServiceVersion(ctx context.Context, req *inferv
 	updated.State = StateDeploying
 	evt := buildChangeEvent(EventTypeUpdateVersion, &updated, servedModelName(ctx, modelRepo, row),
 		target.WeightPath, img.Reference(), img.Engine)
-	evt = s.applyServingStorage(evt, target)
+	if evt, err = s.applyServingStorage(evt, target); err != nil {
+		return nil, err
+	}
 	if err := publishChange(ctx, client, evt); err != nil {
 		logger.S().Errorw("infer: publish version-change failed",
 			"service_id", req.GetServiceId(), "err", err)
@@ -1963,7 +1971,9 @@ func (s *Service) UpdateInferenceServiceTopology(ctx context.Context, req *infer
 	}
 	evt := buildChangeEvent(EventTypeUpsert, &updated, servedModelName(ctx, modelRepo, row),
 		modelVersion.WeightPath, img.Reference(), img.Engine)
-	evt = s.applyServingStorage(evt, modelVersion)
+	if evt, err = s.applyServingStorage(evt, modelVersion); err != nil {
+		return nil, err
+	}
 	effective, err := repo.ResolveEffectivePolicy(ctx, &updated)
 	if err != nil {
 		return nil, err
@@ -2083,7 +2093,9 @@ func (s *Service) UpdateInferenceServiceEngineArgs(ctx context.Context, req *inf
 	updated.State = nextState
 	evt := buildChangeEvent(EventTypeUpdateEngineArgs, &updated, servedModelName(ctx, modelRepo, row),
 		modelVersion.WeightPath, img.Reference(), img.Engine)
-	evt = s.applyServingStorage(evt, modelVersion)
+	if evt, err = s.applyServingStorage(evt, modelVersion); err != nil {
+		return nil, err
+	}
 	if err := publishChange(ctx, client, evt); err != nil {
 		logger.S().Errorw("infer: publish engine-args change failed",
 			"service_id", req.GetServiceId(), "err", err)
@@ -2425,7 +2437,9 @@ func (s *Service) RollbackDeployment(ctx context.Context, req *inferv1.RollbackD
 	}
 	evtChange := buildChangeEvent(EventTypeRollback, &updated, servedModelName(ctx, modelRepo, row),
 		target.WeightPath, img.Reference(), img.Engine)
-	evtChange = s.applyServingStorage(evtChange, rollbackVersion)
+	if evtChange, err = s.applyServingStorage(evtChange, rollbackVersion); err != nil {
+		return nil, err
+	}
 	if err := publishChange(ctx, client, evtChange); err != nil {
 		logger.S().Errorw("infer: publish rollback change failed",
 			"service_id", req.GetServiceId(), "err", err)

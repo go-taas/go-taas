@@ -196,6 +196,11 @@ const (
 	// a multi-pod topology, tensor/pipeline parallelism, autoscaling, a
 	// non-normal priority or an RDMA device.
 	CodeInferSharedGPUConstraint Code = 10325 // INFER_SHARED_GPU_CONSTRAINT
+	// CodeInferStorageBackendUnavailable rejects a deploy/start when the
+	// model version names a storage backend the platform no longer
+	// configures: the serving pod would otherwise mount empty weights and
+	// fail deep inside the engine.
+	CodeInferStorageBackendUnavailable Code = 10326 // INFER_STORAGE_BACKEND_UNAVAILABLE
 )
 
 // metering module error codes.

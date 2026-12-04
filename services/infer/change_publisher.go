@@ -292,7 +292,7 @@ func buildServiceEvent(ctx context.Context, models *model.Repository, cfg storag
 	}
 	evt := buildChangeEvent(eventType, row, servedModelName(ctx, models, row),
 		version.WeightPath, img.Reference(), img.Engine)
-	return applyServingStorage(evt, version, cfg), nil
+	return applyServingStorage(evt, version, cfg)
 }
 
 // survivorLimit caps how many survivor services one teardown re-points

@@ -280,6 +280,7 @@ Constraints on the contract:
 | AC10 | The deploy form's image dropdown only offers images matching the selected accelerator; with zero matching images, submit is disabled and a hint points to Image Management | E2E |
 | AC11 | The console's state badges cover the seven states `pending`, `queued`, `starting`, `deploying`, `running`, `failed`, `terminated` with distinct colors | Manual / E2E |
 | AC12 | The service list polls at 10-second intervals while any service is not yet `running`, `failed` or `terminated` and stops polling when all are settled | Manual / E2E |
+| AC13 | A version that names a storage backend the deployment no longer configures is rejected at deploy/start with `10326 INFER_STORAGE_BACKEND_UNAVAILABLE` instead of publishing a plan-less event: the serving pod must never silently mount the legacy weights claim (an empty volume produced a "Repo id must be in the form …" error deep inside vLLM) | Unit test + FVT |
 
 ---
 

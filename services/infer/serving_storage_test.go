@@ -4,7 +4,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
+	apierrors "github.com/go-taas/go-taas/pkg/errors"
 	"github.com/go-taas/go-taas/pkg/storage"
 	"github.com/go-taas/go-taas/services/model"
 )
@@ -102,7 +104,45 @@ func TestApplyServingStorageLeavesLegacyEventUntouched(t *testing.T) {
 	svc := &Service{}
 	evt := changeEvent{}
 	evt.Model.WeightPath = "qwen/v1"
-	got := svc.applyServingStorage(evt, &model.Version{Version: "v1", WeightPath: "qwen/v1"})
+	got, err := svc.applyServingStorage(evt, &model.Version{Version: "v1", WeightPath: "qwen/v1"})
+	assert.NoError(t, err, "a version without a backend keeps the legacy mount")
 	assert.Equal(t, "", got.Model.StorageBackend)
 	assert.Equal(t, "", got.Model.Delivery)
+}
+
+// TestApplyServingStorageRejectsUnconfiguredBackend pins the platform guard:
+// a version that names a backend the deployment no longer configures must be
+// rejected at deploy/start instead of publishing a plan-less event that makes
+// the serving pod mount empty weights.
+func TestApplyServingStorageRejectsUnconfiguredBackend(t *testing.T) {
+	svc := &Service{storageConfig: storage.Config{}.Normalize("", "", "")}
+	_, err := svc.applyServingStorage(changeEvent{}, &model.Version{
+		Version: "v1", WeightPath: "Qwen__Qwen/", StorageBackend: "minio",
+	})
+	require.Error(t, err)
+	var apiErr *apierrors.APIError
+	require.ErrorAs(t, err, &apiErr)
+	assert.Equal(t, apierrors.CodeInferStorageBackendUnavailable, apiErr.Code)
+
+	// With the backend configured the same version publishes normally.
+	cfg := storage.Config{
+		DefaultBackend: "minio",
+		Backends: map[string]storage.Backend{
+			"minio": {
+				Type: storage.TypeObjectStore,
+				ObjectStore: storage.ObjectStore{
+					Endpoint: "http://minio:9000", Bucket: "taas",
+					Credentials: storage.Credentials{ExistingSecret: "keys"},
+				},
+				Delivery: storage.Delivery{Default: storage.ModeCache, Allowed: []string{storage.ModeCache}},
+			},
+		},
+	}
+	okSvc := &Service{storageConfig: cfg.Normalize("", "", "")}
+	got, err := okSvc.applyServingStorage(changeEvent{}, &model.Version{
+		Version: "v1", WeightPath: "Qwen__Qwen/", StorageBackend: "minio",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "minio", got.Model.StorageBackend)
+	assert.Equal(t, storage.ModeCache, got.Model.Delivery)
 }

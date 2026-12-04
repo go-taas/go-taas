@@ -108,6 +108,7 @@ var messages = map[Code]string{
 	CodeInferSchedulingInvalid:   "invalid pod resource shape",
 	CodeInferRdmaInvalid:         "invalid RDMA device request",
 	CodeInferSharedGPUConstraint: "shared-GPU services must run one single-slice pod",
+	CodeInferStorageBackendUnavailable: "the model version's storage backend is not configured; the serving pod would mount empty weights",
 
 	// metering
 	CodeMeteringEventInvalid:    "metering event invalid",

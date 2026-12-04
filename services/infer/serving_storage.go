@@ -3,6 +3,7 @@ package infer
 import (
 	"strings"
 
+	apierrors "github.com/go-taas/go-taas/pkg/errors"
 	"github.com/go-taas/go-taas/pkg/storage"
 	"github.com/go-taas/go-taas/services/model"
 )
@@ -107,18 +108,26 @@ func servingStorageFor(cfg storage.Config, version *model.Version) servingStorag
 
 // applyServingStorage stamps the resolved storage plan onto a change event.
 // A nil version or a plan with no backend leaves the event untouched, which
-// is how delete and stop events and legacy unit tests keep working.
-func (s *Service) applyServingStorage(evt changeEvent, version *model.Version) changeEvent {
+// is how delete and stop events and legacy unit tests keep working. A version
+// that names a backend the platform does not configure is an error: silently
+// publishing a plan-less event makes the serving pod mount the legacy weights
+// claim (which may be empty) and fail deep inside the engine with a confusing
+// missing-weights error.
+func (s *Service) applyServingStorage(evt changeEvent, version *model.Version) (changeEvent, error) {
 	return applyServingStorage(evt, version, s.storageConfig)
 }
 
 // applyServingStorage stamps a delivery plan resolved against cfg onto a
 // change event. Keeping it package-level lets every publisher of a service's
 // desired state carry the same storage plan.
-func applyServingStorage(evt changeEvent, version *model.Version, cfg storage.Config) changeEvent {
+func applyServingStorage(evt changeEvent, version *model.Version, cfg storage.Config) (changeEvent, error) {
 	plan := servingStorageFor(cfg, version)
 	if plan.Backend == "" {
-		return evt
+		if name := namedStorageBackend(version); name != "" {
+			return evt, apierrors.Newf(apierrors.CodeInferStorageBackendUnavailable,
+				"infer: the model version's storage backend %q is not configured", name)
+		}
+		return evt, nil
 	}
 	evt.Model.StorageBackend = plan.Backend
 	evt.Model.Delivery = plan.Delivery
@@ -132,5 +141,15 @@ func applyServingStorage(evt changeEvent, version *model.Version, cfg storage.Co
 	evt.Model.CredentialsSecret = plan.CredentialsSecret
 	evt.Model.AccessKeyKey = plan.AccessKeyKey
 	evt.Model.SecretKeyKey = plan.SecretKeyKey
-	return evt
+	return evt, nil
+}
+
+// namedStorageBackend is the backend a version explicitly names, or "" for a
+// version that predates storage backends (the legacy shared-weights mount is
+// the documented behaviour for those).
+func namedStorageBackend(version *model.Version) string {
+	if version == nil {
+		return ""
+	}
+	return strings.TrimSpace(version.StorageBackend)
 }
