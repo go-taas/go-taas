@@ -128,6 +128,13 @@ or more actions stay compact and right-aligned next to each other; bare
 buttons as siblings of the title spread across the row because the header
 uses `space-between`. This applies to every page, list and detail alike.
 
+**Long values in a detail grid.** A `.detail-item` value can be an image
+reference or an id that is one long token. The grid item is `min-width: 0`
+and the value is `overflow-wrap: anywhere`, so it breaks inside its own cell;
+the column gap (28px) then separates it from the neighbour. Without this the
+token overflowed its track and printed over the next column's value (the
+service image ran into the accelerator cell).
+
 **Action rows.** A form's submit row uses `.deploy-actions`: right-aligned,
 with a rule above it and the "still empty" status on the left — the rhythm
 every storage/model upload panel uses. `.dialog-actions` is scoped to
@@ -182,6 +189,8 @@ numbered sections: numbering three fields would add ceremony, not clarity.
 - **AC11** Every inline panel or card form renders its submit row with
   `.deploy-actions`; `.dialog-actions` appears only inside a dialog. The
   template create panel matches the storage page's button row exactly.
+- **AC12** A long mono value in a `.detail-grid` wraps inside its own cell and
+  never overlaps the next column; the grid keeps a 28px column gap.
 
 ## 5. Implementation Notes
 

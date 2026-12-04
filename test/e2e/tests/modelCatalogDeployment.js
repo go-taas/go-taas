@@ -982,6 +982,25 @@ module.exports = {
             `detail: image id is not shown instead of the name (${text})`,
           );
         });
+        // Long mono values (the image reference) must wrap inside their own
+        // grid cell: the columns keep their gap and the value never prints
+        // over the accelerator column next to it.
+        browser.execute(function () {
+          const grid = document.querySelector('[data-testid="service-image"]').closest('.detail-grid');
+          const items = [...grid.querySelectorAll('.detail-item')];
+          const imageItem = document.querySelector('[data-testid="service-image"]').closest('.detail-item');
+          const accelItem = items.find((it) => it.textContent.includes('加速卡') || it.textContent.includes('Accelerator'));
+          const gap = parseFloat(getComputedStyle(grid).columnGap || '0');
+          const overlaps = accelItem && imageItem
+            ? imageItem.getBoundingClientRect().right > accelItem.getBoundingClientRect().left + 1
+            : true;
+          return { gap, overlaps, wrap: getComputedStyle(document.querySelector('[data-testid="service-image"]')).overflowWrap };
+        }, [], (res) => {
+          const v = res.value || {};
+          browser.assert.ok(v.gap >= 20, `detail: spec columns keep a real gap (${v.gap}px)`);
+          browser.assert.equal(v.overlaps, false, 'detail: the image value stays inside its column');
+          browser.assert.equal(v.wrap, 'anywhere', 'detail: long values break inside their cell');
+        });
         // Logs, metrics and the parameter editor sit in one group on the
         // right together with the lifecycle menu.
         browser.assert.elementPresent(

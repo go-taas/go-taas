@@ -2342,7 +2342,22 @@ button.primary:hover {
 .detail-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 14px;
+  /* Row gap stays tight; the column gap has to absorb long unbreakable
+     values (image references, ids) that wrap at a slash or hyphen but still
+     fill their cell edge to edge. */
+  gap: 14px 28px;
+}
+
+/* A grid item's automatic minimum size is its content's min-content width, so
+   one long mono value could widen its track past the other columns and print
+   over the neighbour (the image reference ran into the accelerator value).
+   Let the cell shrink and break the value inside itself instead. */
+.detail-item {
+  min-width: 0;
+}
+
+.detail-item .value {
+  overflow-wrap: anywhere;
 }
 
 .detail-item .label {

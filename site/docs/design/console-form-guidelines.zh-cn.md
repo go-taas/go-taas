@@ -107,6 +107,11 @@ i18n 键放在 `form.*` 下（`form.req.*`、`form.reqHint.*`、`form.reqDefault
 `toolbar`，多个按钮因此紧凑地并排在右侧；若把按钮作为标题的兄弟节点直接放在页头里，
 `space-between` 会把它们分散到整行。列表页与详情页一律适用。
 
+**详情网格中的长值。** `.detail-item` 的值可能是镜像引用或 ID 这类无法在空格处
+断行的长 token。网格项设置 `min-width: 0`、值设置 `overflow-wrap: anywhere`，
+让它在自己的单元格内换行；列间距 28px 再把它与相邻列分开。缺少这两条时，长 token
+会溢出轨道并压到下一列的值上（服务镜像压到加速卡内容）。
+
 **操作行。** 表单的提交行使用 `.deploy-actions`：右对齐、上方带分隔线、左侧显示
 "仍缺项"状态 —— 与存储/模型上传面板一致的节奏。`.dialog-actions` 的作用域是
 `.dialog`（其间距与吸底样式只在对话框内生效），因此内联面板或卡片不得借用，否则
@@ -153,6 +158,8 @@ i18n 键放在 `form.*` 下（`form.req.*`、`form.reqHint.*`、`form.reqDefault
   放在标题旁。
 - **AC11** 每个内联面板或卡片表单的提交行使用 `.deploy-actions`；`.dialog-actions`
   只出现在对话框内。参数模板创建面板的按钮行与存储页面完全一致。
+- **AC12** `.detail-grid` 中的长 mono 值在自己的单元格内换行，绝不与下一列内容重叠；
+  网格保持 28px 的列间距。
 
 ## 5. 实现说明
 
