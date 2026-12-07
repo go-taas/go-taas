@@ -71,6 +71,12 @@ type Options struct {
 	// UnaryInterceptors are chained in front of the built-in ones.
 	UnaryInterceptors []grpc.UnaryServerInterceptor
 
+	// EnablePprof serves /debug/pprof on the monitor port. Off by default:
+	// profiling exposes goroutine stacks, heap contents and, with the
+	// profile endpoint, a CPU sample of the process. It must be an explicit
+	// operator decision, never a shipped default.
+	EnablePprof bool
+
 	// GatewayPlugin configures the data-plane gateway plugin's internal
 	// API. Disabled by default; the inference gateway keeps working
 	// without it, unverified.

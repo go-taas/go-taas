@@ -84,6 +84,7 @@ func main() {
 		EnableComponentRedis: true,
 		EnableComponentMQ:    true,
 		ConfigPath:           args.ConfigPath,
+		EnablePprof:          args.EnablePprof,
 		// The data-plane gateway's Wasm plugin calls back into this process
 		// to verify keys and report usage (feature #54). Disabled unless
 		// configured: a fresh install must not start rejecting inference

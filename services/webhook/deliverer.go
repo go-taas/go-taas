@@ -49,13 +49,31 @@ type Deliverer struct {
 	timeout time.Duration
 }
 
-// NewDeliverer constructs a Deliverer with the given per-attempt timeout.
+// NewDeliverer constructs a Deliverer with the given per-attempt timeout. Its
+// transport refuses non-public destinations and does not follow redirects, so
+// a tenant cannot point a webhook at the cluster's own services or a cloud
+// metadata endpoint (SSRF).
 func NewDeliverer(timeout time.Duration) *Deliverer {
+	return buildDeliverer(timeout, false)
+}
+
+// NewDelivererForTest constructs a Deliverer that may reach loopback/private
+// addresses. It exists for tests and for on-prem deployments whose webhook
+// sink lives on the same host; production wiring must use NewDeliverer.
+func NewDelivererForTest(timeout time.Duration) *Deliverer {
+	return buildDeliverer(timeout, true)
+}
+
+func buildDeliverer(timeout time.Duration, allowPrivate bool) *Deliverer {
 	if timeout <= 0 {
 		timeout = 10 * time.Second
 	}
 	return &Deliverer{
-		client:  &http.Client{Timeout: timeout},
+		client: &http.Client{
+			Timeout:       timeout,
+			Transport:     safeTransport(allowPrivate),
+			CheckRedirect: noRedirects,
+		},
 		timeout: timeout,
 	}
 }

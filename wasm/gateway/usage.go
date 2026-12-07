@@ -226,9 +226,11 @@ func usageBody(rep *usageReport) []byte {
 // matters most. vLLM emits a final chunk carrying `usage` when the flag is
 // present.
 //
-// A caller that already set the field keeps their value, including an explicit
-// false: overriding it would be changing the caller's contract rather than
-// completing it.
+// A caller's explicit `include_usage: false` is overridden: the flag is a
+// billing invariant, not a rendering preference. A false value would make the
+// caller's own stream unmeterable, and the platform — not the caller — carries
+// that loss. Other stream_options members are preserved byte for byte, and a
+// caller who already set true keeps their body unchanged.
 func ensureStreamUsage(body string) (string, bool) {
 	root, ok := parseJSON(body)
 	if !ok || root.kind != jsonObject {
@@ -237,9 +239,18 @@ func ensureStreamUsage(body string) (string, bool) {
 	if !root.boolOr("stream") {
 		return body, false
 	}
-	if root.get("stream_options") != nil {
+	options := root.get("stream_options")
+	if options == nil || options.kind != jsonObject {
+		return appendStreamUsage(body)
+	}
+	if options.boolOr("include_usage") {
 		return body, false
 	}
+	return forceStreamUsage(body)
+}
+
+// appendStreamUsage adds stream_options to a streamed body that has none.
+func appendStreamUsage(body string) (string, bool) {
 	trimmed := strings.TrimRight(body, " \t\r\n")
 	if len(trimmed) < 2 || trimmed[len(trimmed)-1] != '}' {
 		return body, false
@@ -252,6 +263,182 @@ func ensureStreamUsage(body string) (string, bool) {
 	}
 	b.WriteString(`"stream_options":{"include_usage":true}}`)
 	return b.String(), true
+}
+
+// forceStreamUsage rewrites include_usage=false to true inside an existing
+// stream_options object, or inserts the member when it is absent.
+//
+// The rewrite is a byte splice: re-serializing the whole body would reorder
+// and reformat everything the engine reads.
+func forceStreamUsage(body string) (string, bool) {
+	objStart := topLevelObjectMember(body, "stream_options")
+	if objStart < 0 {
+		return body, false
+	}
+	objEnd := matchObjectEnd(body, objStart)
+	if objEnd < 0 {
+		return body, false
+	}
+	inner := body[objStart+1 : objEnd]
+	if keyOffset := findObjectKey(inner, "include_usage"); keyOffset >= 0 {
+		colon := skipSpace(inner, keyOffset+len(`"include_usage"`))
+		if colon < 0 || inner[colon] != ':' {
+			return body, false
+		}
+		valueStart := skipSpace(inner, colon+1)
+		if valueStart < 0 {
+			return body, false
+		}
+		if strings.HasPrefix(inner[valueStart:], "true") {
+			return body, false
+		}
+		if !strings.HasPrefix(inner[valueStart:], "false") {
+			return body, false
+		}
+		abs := objStart + 1 + valueStart
+		return body[:abs] + "true" + body[abs+len("false"):], true
+	}
+	trimmedInner := strings.TrimRight(inner, " \t\r\n")
+	insertAt := objStart + 1 + len(trimmedInner)
+	member := `"include_usage":true`
+	if strings.TrimSpace(trimmedInner) == "" {
+		return body[:insertAt] + member + body[insertAt:], true
+	}
+	return body[:insertAt] + "," + member + body[insertAt:], true
+}
+
+// topLevelObjectMember returns the index of the value object for a top-level
+// member, or -1. It scans outside strings so a nested occurrence cannot be
+// mistaken for the member.
+func topLevelObjectMember(body, key string) int {
+	depth := 0
+	inString := false
+	escaped := false
+	for i := 0; i < len(body); i++ {
+		c := body[i]
+		if inString {
+			if escaped {
+				escaped = false
+				continue
+			}
+			if c == '\\' {
+				escaped = true
+				continue
+			}
+			if c == '"' {
+				inString = false
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			if depth == 1 && strings.HasPrefix(body[i:], `"`+key+`"`) {
+				colon := skipSpace(body, i+len(key)+2)
+				if colon >= 0 && body[colon] == ':' {
+					start := skipSpace(body, colon+1)
+					if start >= 0 && body[start] == '{' {
+						return start
+					}
+				}
+			}
+			inString = true
+		case '{', '[':
+			depth++
+		case '}', ']':
+			depth--
+		}
+	}
+	return -1
+}
+
+// matchObjectEnd returns the index of the brace closing the object that starts
+// at start, or -1. Strings are skipped so braces inside values do not count.
+func matchObjectEnd(body string, start int) int {
+	depth := 0
+	inString := false
+	escaped := false
+	for i := start; i < len(body); i++ {
+		c := body[i]
+		if inString {
+			if escaped {
+				escaped = false
+				continue
+			}
+			if c == '\\' {
+				escaped = true
+				continue
+			}
+			if c == '"' {
+				inString = false
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			inString = true
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+// findObjectKey returns the index of a top-level member key inside one object
+// body (without its braces), or -1.
+func findObjectKey(inner, key string) int {
+	depth := 0
+	inString := false
+	escaped := false
+	for i := 0; i < len(inner); i++ {
+		c := inner[i]
+		if inString {
+			if escaped {
+				escaped = false
+				continue
+			}
+			if c == '\\' {
+				escaped = true
+				continue
+			}
+			if c == '"' {
+				inString = false
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			if depth == 0 && strings.HasPrefix(inner[i:], `"`+key+`"`) {
+				colon := skipSpace(inner, i+len(key)+2)
+				if colon >= 0 && inner[colon] == ':' {
+					return i
+				}
+			}
+			inString = true
+		case '{', '[':
+			depth++
+		case '}', ']':
+			depth--
+		}
+	}
+	return -1
+}
+
+// skipSpace returns the first non-whitespace index at or after i, or -1.
+func skipSpace(body string, i int) int {
+	for i < len(body) {
+		switch body[i] {
+		case ' ', '\t', '\r', '\n':
+			i++
+		default:
+			return i
+		}
+	}
+	return -1
 }
 
 // wantsStream reports whether the request asked for a streamed response.

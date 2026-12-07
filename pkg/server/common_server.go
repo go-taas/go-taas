@@ -285,9 +285,11 @@ func (s *commonServer) initMonitor() {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
 	})
-	s.monitorMux.HandleFunc("/debug/pprof/", pprof.Index)
-	s.monitorMux.HandleFunc("/debug/pprof/profile", pprof.Profile)
-	s.monitorMux.HandleFunc("/debug/pprof/trace", pprof.Trace)
+	if s.opts.EnablePprof {
+		s.monitorMux.HandleFunc("/debug/pprof/", pprof.Index)
+		s.monitorMux.HandleFunc("/debug/pprof/profile", pprof.Profile)
+		s.monitorMux.HandleFunc("/debug/pprof/trace", pprof.Trace)
+	}
 }
 
 // Serve implements Server. It runs the gRPC server, the gateway and the

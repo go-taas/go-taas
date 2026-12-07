@@ -20,6 +20,7 @@ package main
 // not a reimplementation of it.
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -133,7 +134,7 @@ func TestRejectsANonKeyCredential(t *testing.T) {
 // that cannot present a key must still be able to reach the gateway, or
 // Kubernetes would restart a healthy pod forever.
 func TestIgnoresUnprotectedPaths(t *testing.T) {
-	host, reset := newHost(t, pluginConfigJSON(""))
+	host, reset := newHost(t, pluginConfigJSON(`"protected_prefixes":["/v1/"]`))
 	defer reset()
 
 	for _, path := range []string{"/healthz", "/readyz", "/", "/metrics"} {
@@ -547,14 +548,31 @@ func TestRequestsUsageOnAStreamedResponse(t *testing.T) {
 	assert.Contains(t, body, `"stream":true`, "and the stream flag must survive")
 }
 
-// TestKeepsTheCallersStreamOptions proves the plugin completes the request
-// rather than overriding it: a caller who set the flag keeps their value.
-func TestKeepsTheCallersStreamOptions(t *testing.T) {
+// TestForcesTheUsageFlag proves the billing invariant: a caller cannot make
+// their own stream unmeterable by setting include_usage to false.
+func TestForcesTheUsageFlag(t *testing.T) {
 	host, reset := newHost(t, pluginConfigJSON(""))
 	defer reset()
 	id := host.InitializeHttpContext()
 
-	original := `{"model":"m","stream":true,"stream_options":{"include_usage":false}}`
+	host.CallOnRequestHeaders(id, requestHeaders("/v1/chat/completions", "Bearer "+testKey), false)
+	host.CallOnRequestBody(id, []byte(`{"model":"m","stream":true,"stream_options":{"include_usage":false}}`), true)
+	callouts := host.GetCalloutAttributesFromContext(id)
+	require.Len(t, callouts, 1)
+	host.CallOnHttpCallResponse(callouts[0].CalloutID, [][2]string{{":status", "200"}}, nil, verifyOK(""))
+
+	assert.Contains(t, string(host.GetCurrentRequestBody(id)), `"include_usage":true`,
+		"include_usage=false must be overridden: usage is what bills the call")
+}
+
+// TestKeepsTheCallersStreamOptionsWhenAlreadyTrue leaves a compliant body
+// alone: the plugin only overrides the unsafe value.
+func TestKeepsTheCallersStreamOptionsWhenAlreadyTrue(t *testing.T) {
+	host, reset := newHost(t, pluginConfigJSON(""))
+	defer reset()
+	id := host.InitializeHttpContext()
+
+	original := `{"model":"m","stream":true,"stream_options":{"include_usage":true,"foo":1}}`
 	host.CallOnRequestHeaders(id, requestHeaders("/v1/chat/completions", "Bearer "+testKey), false)
 	host.CallOnRequestBody(id, []byte(original), true)
 	callouts := host.GetCalloutAttributesFromContext(id)
@@ -562,7 +580,7 @@ func TestKeepsTheCallersStreamOptions(t *testing.T) {
 	host.CallOnHttpCallResponse(callouts[0].CalloutID, [][2]string{{":status", "200"}}, nil, verifyOK(""))
 
 	assert.Equal(t, original, string(host.GetCurrentRequestBody(id)),
-		"an explicit stream_options must be left alone")
+		"a body that already asks for usage keeps its bytes and its other options")
 }
 
 // TestLeavesANonStreamingRequestAlone keeps a plain completion untouched.
@@ -583,6 +601,22 @@ func TestLeavesANonStreamingRequestAlone(t *testing.T) {
 
 // TestEnsureStreamUsageFormatting covers the splice on differently formatted
 // bodies, including the empty-object case that must not gain a leading comma.
+// TestForceStreamUsageFormatting covers the in-place rewrite: an explicit
+// false flips, a missing member is inserted, and other options survive.
+func TestForceStreamUsageFormatting(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{`{"stream":true,"stream_options":{"include_usage":false}}`, `{"stream":true,"stream_options":{"include_usage":true}}`},
+		{`{"stream":true,"stream_options":{}}`, `{"stream":true,"stream_options":{"include_usage":true}}`},
+		{`{"stream":true,"stream_options":{"foo":1}}`, `{"stream":true,"stream_options":{"foo":1,"include_usage":true}}`},
+		{`{"stream":true,"stream_options":{"foo":1,"include_usage":true}}`, `{"stream":true,"stream_options":{"foo":1,"include_usage":true}}`},
+		{`{"stream":false,"stream_options":{"include_usage":false}}`, `{"stream":false,"stream_options":{"include_usage":false}}`},
+	} {
+		got, changed := ensureStreamUsage(tc.in)
+		assert.Equal(t, tc.want, got, "input %q", tc.in)
+		assert.Equal(t, tc.in != tc.want, changed, "input %q", tc.in)
+	}
+}
+
 func TestEnsureStreamUsageFormatting(t *testing.T) {
 	for _, tc := range []struct{ in, want string }{
 		{`{"stream":true}`, `{"stream":true,"stream_options":{"include_usage":true}}`},
@@ -595,6 +629,34 @@ func TestEnsureStreamUsageFormatting(t *testing.T) {
 		assert.Equal(t, tc.want, got, "input %q", tc.in)
 		assert.Equal(t, tc.in != tc.want, changed, "input %q", tc.in)
 	}
+}
+
+// TestRejectsABodyItCannotInspect is the fix for the oversized-body
+// authorization bypass: a body larger than the inspection budget cannot yield
+// the model name, so it must be refused rather than authenticated and
+// forwarded to the engine without model authorization or a token cap.
+func TestRejectsABodyItCannotInspect(t *testing.T) {
+	host, reset := newHost(t, pluginConfigJSON(`"max_body_bytes":8`))
+	defer reset()
+	id := host.InitializeHttpContext()
+
+	// The proxy-wasm emulator truncates an oversized read instead of failing,
+	// so the real host's error is injected through the seam.
+	originalRead := readRequestBody
+	readRequestBody = func(int) ([]byte, error) {
+		return nil, errors.New("body exceeds buffer limit")
+	}
+	t.Cleanup(func() { readRequestBody = originalRead })
+
+	host.CallOnRequestHeaders(id, requestHeaders("/v1/chat/completions", "Bearer "+testKey), false)
+	action := host.CallOnRequestBody(id, []byte(`{"model":"m"}`), true)
+	assert.Equal(t, types.ActionContinue, action)
+
+	status, body := localResponse(t, host, id)
+	assert.Equal(t, 413, status, "an uninspectable body must not be authorized")
+	assert.Contains(t, body, `"code":"request_too_large"`)
+	assert.Empty(t, host.GetCalloutAttributesFromContext(id),
+		"no verification round trip should happen for a request that cannot be authorized")
 }
 
 // TestReadsTheBodyOnce is the regression this was written from.

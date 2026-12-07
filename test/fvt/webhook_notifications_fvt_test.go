@@ -259,7 +259,7 @@ func TestFVTWebhookEventDelivery(t *testing.T) {
 	require.NoError(t, repo.UpdateDelivery(context.Background(), deliveries[0]))
 
 	// The delivery runner delivers it.
-	runner := webhook.NewDeliveryRunner(repo, webhook.NewDeliverer(5*time.Second), "dev-webhook-key-fvt", time.Second, 1)
+	runner := webhook.NewDeliveryRunner(repo, webhook.NewDelivererForTest(5*time.Second), "dev-webhook-key-fvt", time.Second, 1)
 	runner.DeliverOnce(context.Background())
 
 	// The delivery is delivered with a signature.

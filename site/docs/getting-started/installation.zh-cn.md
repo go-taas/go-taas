@@ -441,6 +441,8 @@ curl -s http://127.0.0.1:9091/api/v1/auth/login \
 > 所有路径都返回 SPA 页面。检查健康状态请用 `kubectl -n taas port-forward svc/taas-go-taas-server 9092:9092`
 > 后 `curl -s http://127.0.0.1:9092/healthz`，或直接依赖 Chart 的就绪探针（它做的就是这件事）。
 
+> **Profiling 默认关闭。** 只有设置 `taasServer.service.monitor.pprof=true`（容器随之带上 `--enable-pprof`）才会注册 `/debug/pprof/`。开启时请保持监控 Service 为 `ClusterIP`（默认）或用 NetworkPolicy 限制来源——pprof 会暴露调用栈与堆内容，不应放在公网地址上。监控端口同时承载网关插件的内部 API，因此暴露方式必须仍允许 Envoy 数据面 Pod 访问。
+
 ## 6. 步骤 5 —— 暴露控制台
 
 三选一。参考部署使用方案 B。

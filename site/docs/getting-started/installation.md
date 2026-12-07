@@ -459,6 +459,8 @@ curl -s http://127.0.0.1:9091/api/v1/auth/login \
 Getting a `sessionToken` back means the database, the seeded administrator and the auth path all work — the console will log in.
 
 > `/healthz` and `/metrics` live on the **monitor port 9092**, not on the console port: on 9091 the console route answers every path (including `/healthz`) with the SPA. Probe health with `kubectl -n taas port-forward svc/taas-go-taas-server 9092:9092` and `curl -s http://127.0.0.1:9092/healthz`, or rely on the chart's readiness probe, which does exactly that.
+>
+> **Profiling is off by default.** `/debug/pprof/` is not registered unless `taasServer.service.monitor.pprof=true` (the container then gets `--enable-pprof`). When you enable it, keep the monitor Service `ClusterIP` (the default) or restrict it with a NetworkPolicy — pprof exposes stacks and heap contents and is not meant for a public address. The monitor port also carries the gateway plugin's internal API, so whatever exposes it must still let the Envoy data-plane pods reach it.
 
 ## 6. Step 5 — Expose the console
 

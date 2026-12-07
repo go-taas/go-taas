@@ -6,7 +6,6 @@ package webhook
 import (
 	"context"
 	"math"
-	"net/url"
 	"strings"
 	"time"
 
@@ -97,6 +96,11 @@ type Service struct {
 	// encryption (AD3).
 	secretKey string
 
+	// allowPrivateDestinations relaxes the SSRF guard so a test or on-prem
+	// deployment can deliver to a private/loopback sink. Production wiring
+	// leaves it false; the default deliverer refuses non-public addresses.
+	allowPrivateDestinations bool
+
 	// sessionOrgResolver resolves the session's active organization for
 	// the admin-realm reads (feature-17 AD6). Nil until wired: the
 	// transitional X-Organization-Id header is used.
@@ -156,9 +160,10 @@ func (s *Service) SetAuditRecorder(r AuditRecorder) { s.auditRecorder = r }
 //nolint:gosec // G101: dev-only test key, never a production secret
 func NewForFVT(db *gorm.DB) *Service {
 	return &Service{
-		repo:      NewRepository(db),
-		deliverer: NewDeliverer(10 * time.Second),
-		secretKey: "dev-webhook-key-fvt",
+		repo:                     NewRepository(db),
+		deliverer:                NewDelivererForTest(10 * time.Second),
+		secretKey:                "dev-webhook-key-fvt",
+		allowPrivateDestinations: true,
 	}
 }
 
@@ -330,7 +335,7 @@ func eventTypesForSurface(surface string) []string {
 }
 
 // validateConfig validates the create/update config (AC2).
-func validateConfig(name, endpointURL string, eventTypes []string, maxAttempts, backoffSeconds int) error {
+func validateConfig(name, endpointURL string, eventTypes []string, maxAttempts, backoffSeconds int, allowPrivate bool) error {
 	name = strings.TrimSpace(name)
 	if name == "" || len(name) > maxNameLen {
 		return apierrors.New(apierrors.CodeWebhookConfigInvalid)
@@ -338,8 +343,11 @@ func validateConfig(name, endpointURL string, eventTypes []string, maxAttempts, 
 	if len(endpointURL) > maxURLLen {
 		return apierrors.New(apierrors.CodeWebhookConfigInvalid)
 	}
-	u, err := url.Parse(endpointURL)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+	if !allowPrivate {
+		if err := validateWebhookURL(endpointURL); err != nil {
+			return apierrors.New(apierrors.CodeWebhookConfigInvalid)
+		}
+	} else if _, err := validateWebhookURLSyntax(endpointURL); err != nil {
 		return apierrors.New(apierrors.CodeWebhookConfigInvalid)
 	}
 	if len(eventTypes) == 0 {
@@ -478,7 +486,7 @@ func (s *Service) CreateWebhook(ctx context.Context, req *webhookv1.CreateWebhoo
 	if backoff == 0 {
 		backoff = 60
 	}
-	if err := validateConfig(req.GetName(), req.GetUrl(), req.GetEnabledEventTypes(), maxAttempts, backoff); err != nil {
+	if err := validateConfig(req.GetName(), req.GetUrl(), req.GetEnabledEventTypes(), maxAttempts, backoff, s.allowPrivateDestinations); err != nil {
 		return nil, err
 	}
 	if err := validateEventTypes(surface, req.GetEnabledEventTypes()); err != nil {
@@ -636,7 +644,7 @@ func (s *Service) UpdateWebhook(ctx context.Context, req *webhookv1.UpdateWebhoo
 	if len(eventTypes) == 0 {
 		eventTypes, _ = wh.EventTypes()
 	}
-	if err := validateConfig(name, endpointURL, eventTypes, maxAttempts, backoff); err != nil {
+	if err := validateConfig(name, endpointURL, eventTypes, maxAttempts, backoff, s.allowPrivateDestinations); err != nil {
 		return nil, err
 	}
 	if err := validateEventTypes(wh.Surface, eventTypes); err != nil {

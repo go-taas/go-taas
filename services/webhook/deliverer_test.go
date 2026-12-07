@@ -22,7 +22,7 @@ func TestDelivererSuccess(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	d := NewDeliverer(5 * time.Second)
+	d := NewDelivererForTest(5 * time.Second)
 	wh := &Webhook{URL: srv.URL}
 	ev := &webhookEvent{ID: "evt-1", Type: EventDeploymentStatusChanged, CreatedAt: time.Now().Unix(), Data: json.RawMessage(`{}`)}
 	res := d.Deliver(context.Background(), wh, "whsec_secret", ev)
@@ -38,7 +38,7 @@ func TestDelivererNon2xx(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	d := NewDeliverer(5 * time.Second)
+	d := NewDelivererForTest(5 * time.Second)
 	wh := &Webhook{URL: srv.URL}
 	ev := &webhookEvent{ID: "evt-1", Type: EventDeploymentStatusChanged, CreatedAt: time.Now().Unix(), Data: json.RawMessage(`{}`)}
 	res := d.Deliver(context.Background(), wh, "whsec_secret", ev)
@@ -54,7 +54,7 @@ func TestDelivererNetworkError(t *testing.T) {
 	url := srv.URL
 	srv.Close()
 
-	d := NewDeliverer(5 * time.Second)
+	d := NewDelivererForTest(5 * time.Second)
 	wh := &Webhook{URL: url}
 	ev := &webhookEvent{ID: "evt-1", Type: EventDeploymentStatusChanged, CreatedAt: time.Now().Unix(), Data: json.RawMessage(`{}`)}
 	res := d.Deliver(context.Background(), wh, "whsec_secret", ev)

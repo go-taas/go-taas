@@ -675,7 +675,7 @@ The `webhook` config block is new in `pkg/config` (`WebhookConfig` + `WebhookDel
 - **Required secret**: every webhook has a signing secret; there is no optional-secret path (design D1's pitfall avoided).
 - **Bounded retry**: the retry policy is bounded (`max_attempts` 1–10, `backoff_seconds` 1–3600), so a misbehaving endpoint cannot cause unbounded outbound traffic (design D2's pitfall avoided).
 - **Audit trail**: webhook mutations are audited (AD12) — create, update, enable/disable, delete, roll-secret, test, and resend each write an audit event, so who changed a security-sensitive endpoint is recorded.
-- **No SSRF hardening in v1**: the endpoint URL is validated as a syntactically valid `https://`/`http://` URL but not allowlisted; SSRF hardening (IP allowlisting) is a documented non-goal (design §8).
+- **SSRF guard (delivery is outbound to a tenant-supplied URL)**: create/update rejects an endpoint whose shape cannot be a public webhook (non-http(s), userinfo, literal loopback/RFC1918/link-local/CGNAT/multicast/ULA address). The delivery transport additionally checks the **resolved** IP in the dialer's `Control` hook, which stops DNS rebinding and a hostname that later points at an internal service; the HTTP proxy is disabled and redirects are never followed (a public 302 to an internal address is the classic bypass). `NewDelivererForTest` is the only relaxed path (tests/on-prem sink) and must not be wired in production.
 
 ---
 
@@ -767,7 +767,7 @@ The `webhook` config block is new in `pkg/config` (`WebhookConfig` + `WebhookDel
 | Question | Leaning |
 | --- | --- |
 | Webhook event versioning | Deferred (design §8) — v1 ships a fixed event schema |
-| IP allowlisting of delivery sources | Deferred (design §8) — SSRF hardening is a follow-up |
+| Cross-tenant delivery IP allowlisting (which *source* addresses a receiver trusts) | Deferred (design §8) — destination SSRF hardening is implemented; source allowlisting remains a receiver-side concern |
 | A 3-day retry window | Deliberately absent — v1 uses a bounded configurable policy (AD4) |
 | Delivery to non-HTTP sinks (EventBridge / Event Grid) | Future integration |
 | A webhook event replay API beyond manual resend | Future refinement |

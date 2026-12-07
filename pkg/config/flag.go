@@ -22,6 +22,8 @@ type Arguments struct {
 	DisableAuth bool `json:"disableAuth"`
 	// NoDatabase disables the database component (development only).
 	NoDatabase bool `json:"noDatabase"`
+	// EnablePprof serves /debug/pprof on the monitor port (operator opt-in).
+	EnablePprof bool `json:"enablePprof"`
 	// LogLevel is the initial zap log level (-1..5).
 	LogLevel int `json:"logLevel"`
 }
@@ -55,6 +57,8 @@ func (args *Arguments) define() {
 	pflag.BoolVar(&args.DisableAuth, name, args.DisableAuth, usage)
 	name, usage = "no-database", "Start without the database component (development only)."
 	pflag.BoolVar(&args.NoDatabase, name, args.NoDatabase, usage)
+	name, usage = "enable-pprof", "Serve /debug/pprof on the monitor port (off by default)."
+	pflag.BoolVar(&args.EnablePprof, name, args.EnablePprof, usage)
 	name, usage = "log-level", "Initial log level, -1 (debug) to 5 (fatal)."
 	pflag.IntVar(&args.LogLevel, name, args.LogLevel, usage)
 }

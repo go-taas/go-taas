@@ -44,6 +44,9 @@ spec:
             - --service-port={{ .Values.taasServer.service.grpc.port }}
             - --gateway-port={{ .Values.taasServer.service.gateway.port }}
             - --monitor-port={{ .Values.taasServer.service.monitor.port }}
+            {{- if .Values.taasServer.service.monitor.pprof }}
+            - --enable-pprof
+            {{- end }}
             {{- range .Values.taasServer.args }}
             - {{ . }}
             {{- end }}

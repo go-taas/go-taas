@@ -624,6 +624,11 @@ taasServer:
       enabled: true
       # -- Metrics, health and pprof port.
       port: 9092
+      # -- Serve /debug/pprof on the monitor port. Off by default: the
+      # profile exposes stacks/heap and can be sampled as a CPU profile, so
+      # it is an operator opt-in, not a shipped default. Keep the monitor
+      # port off a public Service (or behind a NetworkPolicy) when enabling.
+      pprof: false
   # -- Extra annotations for the server pod.
   podAnnotations: {}
   # -- Extra labels for the server pod.

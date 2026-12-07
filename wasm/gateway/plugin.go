@@ -95,9 +95,6 @@ type httpContext struct {
 	verifyPending bool
 	// requestBody accumulates the request body while it is being inspected.
 	requestBody []byte
-	// bodyTooLarge reports that the body exceeded the inspection budget; the
-	// request is still authenticated, just without the model name.
-	bodyTooLarge bool
 	// responseTail keeps the end of the response, where usage lives.
 	responseTail []byte
 	// usageEmitted guards against reporting the same request twice.
@@ -247,26 +244,29 @@ func (h *httpContext) OnHttpRequestBody(bodySize int, endOfStream bool) types.Ac
 	// ones. A duplicated body is invalid JSON — the rewrites silently stopped
 	// applying, and a body the plugin had "rewritten" reached the engine
 	// malformed.
-	body, err := proxywasm.GetHttpRequestBody(0, h.plugin.cfg.MaxBodyBytes)
+	body, err := readRequestBody(h.plugin.cfg.MaxBodyBytes)
 	if err != nil {
-		// Unreadable body: the request is still authenticated, but without the
-		// model name the per-key scope and the output-token cap cannot be
-		// applied, and a streamed answer will not be asked for usage. That
-		// degrades three protections at once, so it is a warning.
-		proxywasm.LogWarnf("go-taas gateway plugin: read request body (end=%v): %v", endOfStream, err)
-		h.bodyTooLarge = true
-	} else {
-		h.requestBody = body
+		// A body larger than the inspection budget cannot be authorized:
+		// the model name is what keys the per-key model scope and the
+		// per-tenant model authorization, and max_tokens is what the output
+		// cap and the funds reservation are sized from. Verifying without
+		// them would authenticate a request and then let the engine run a
+		// model the key was not allowed to use, so it is refused instead of
+		// forwarded blind (finding: oversized-body authorization bypass).
+		proxywasm.LogWarnf("go-taas gateway plugin: request body exceeds the inspection budget (end=%v): %v",
+			endOfStream, err)
+		h.rejectLocal(413, "request body is too large to authorize",
+			"invalid_request_error", "request_too_large")
+		return types.ActionContinue
 	}
-	if !h.bodyTooLarge {
-		if model, maxTokens, ok := requestIdentity(string(h.requestBody)); ok {
-			h.model = model
-			// The cap is what the platform reserves against at admission:
-			// the output is the only part of the request whose size is
-			// known before it runs.
-			if maxTokens > 0 {
-				h.maxTokens = maxTokens
-			}
+	h.requestBody = body
+	if model, maxTokens, ok := requestIdentity(string(body)); ok {
+		h.model = model
+		// The cap is what the platform reserves against at admission:
+		// the output is the only part of the request whose size is
+		// known before it runs.
+		if maxTokens > 0 {
+			h.maxTokens = maxTokens
 		}
 	}
 	h.dispatchVerify()
@@ -346,7 +346,7 @@ func (h *httpContext) applyVerdict(v *verdict) {
 	// and the usage flag that makes a streamed response report its tokens at
 	// all. Anything unreadable is left alone — a request that cannot be
 	// rewritten is still authenticated and routed.
-	if !h.bodyTooLarge && len(h.requestBody) > 0 {
+	if len(h.requestBody) > 0 {
 		body := string(h.requestBody)
 		changed := false
 		if v.maxOutputTokensPerRequest > 0 {
@@ -370,6 +370,8 @@ func (h *httpContext) applyVerdict(v *verdict) {
 		if changed {
 			if err := proxywasm.ReplaceHttpRequestBody([]byte(body)); err != nil {
 				proxywasm.LogWarnf("go-taas gateway plugin: rewrite request body: %v", err)
+				h.rejectLocal(503, "request could not be prepared for metering",
+					"server_error", "service_unavailable")
 				return
 			}
 		}
@@ -444,6 +446,14 @@ func (h *httpContext) dispatchVerify() {
 // onVerifyResponse bridges the SDK callback into the context.
 func (h *httpContext) onVerifyResponse(numHeaders, bodySize, numTrailers int) {
 	h.OnHttpCallResponse(h.verifyCallID, numHeaders, bodySize, numTrailers)
+}
+
+// readRequestBody reads the buffered request body up to the inspection
+// budget. It is a variable so a test can exercise the oversized-body path:
+// the proxy-wasm host emulator truncates rather than failing, while a real
+// Envoy returns an error when the body exceeds the requested size.
+var readRequestBody = func(limit int) ([]byte, error) {
+	return proxywasm.GetHttpRequestBody(0, limit)
 }
 
 // rejectLocal answers the request itself, in the OpenAI error shape.

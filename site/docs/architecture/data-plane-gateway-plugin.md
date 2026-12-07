@@ -245,6 +245,26 @@ Chart (`values.yaml` → `gatewayPlugin`): the same values plus `internalHostnam
 
 ---
 
+## 9.1 Enforcement boundary (what the gateway actually enforces)
+
+The verdict the platform returns is only useful where the gateway can act on
+it. The exact boundary:
+
+| Control | Enforcement | Boundary |
+| --- | --- | --- |
+| API-key validity | yes | every protected path (`verify` callout, fail closed) |
+| Per-key model scope | yes | requires the request's top-level `model`; a body larger than `max_body_bytes` is now **rejected with 413** instead of being authorized without it |
+| Per-organization model authorization | yes | same; resolved from the same `model` field |
+| Max output tokens per request | yes (clamped) | `max_tokens` is rewritten down; an unrewritable body is rejected rather than passed through |
+| RPM | yes, approximate | per-worker token bucket (Envoy gives the filter no cross-worker state), so N workers may allow up to N×, plus one bucket per replica |
+| TPM | **no** | parsed and reported by the control plane, but the gateway has no tokenizer; a rolling token window needs a shared counter and a pre-request estimate, which is a follow-up |
+| Max concurrent requests | **no** | the value rides the verdict but no in-flight lease is acquired yet; a follow-up (Redis lease released by the usage event) |
+| Max input tokens | **no** | not bounded by the data plane |
+| Streaming usage | yes | `stream_options.include_usage` is forced to `true`; a client cannot disable its own metering. If the stream ends before the engine's final usage chunk (client disconnect or upstream abort) the request is logged as unmetered; there is no gateway tokenizer fallback |
+
+Values shown in the console that are not in this table's "yes" rows are
+configuration, not an enforcement promise.
+
 ## 10. Security considerations
 
 - **The plaintext key never leaves the gateway.** Only its SHA-256 is sent, and it is never logged. A test asserts the digest is forwarded, the plaintext is not, and no log line contains it.

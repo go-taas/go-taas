@@ -57,7 +57,7 @@ func TestDeliveryRunnerDelivers(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	runner := NewDeliveryRunner(repo, NewDeliverer(5*time.Second), "dev-webhook-key-fvt", time.Second, 1)
+	runner := NewDeliveryRunner(repo, NewDelivererForTest(5*time.Second), "dev-webhook-key-fvt", time.Second, 1)
 	runner.DeliverOnce(ctx)
 
 	deliveries, _, err := repo.ListDeliveries(ctx, DeliveryFilter{OrganizationID: "org-1", WebhookID: whID, Limit: 10})
@@ -94,7 +94,7 @@ func TestDeliveryRunnerRetriesThenFails(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	runner := NewDeliveryRunner(repo, NewDeliverer(5*time.Second), "dev-webhook-key-fvt", time.Second, 1)
+	runner := NewDeliveryRunner(repo, NewDelivererForTest(5*time.Second), "dev-webhook-key-fvt", time.Second, 1)
 	// First pass: attempt 1, stays pending (attempt < max).
 	runner.DeliverOnce(ctx)
 	deliveries, _, err := repo.ListDeliveries(ctx, DeliveryFilter{OrganizationID: "org-1", WebhookID: whID, Limit: 10})
@@ -178,7 +178,7 @@ func TestRunnerRunCancels(t *testing.T) {
 	repo := NewRepository(db)
 	ctx, cancel := context.WithCancel(context.Background())
 
-	dr := NewDeliveryRunner(repo, NewDeliverer(time.Second), "dev-webhook-key-fvt", time.Millisecond, 1)
+	dr := NewDeliveryRunner(repo, NewDelivererForTest(time.Second), "dev-webhook-key-fvt", time.Millisecond, 1)
 	done := make(chan error, 1)
 	go func() { done <- dr.Run(ctx) }()
 	cancel()
