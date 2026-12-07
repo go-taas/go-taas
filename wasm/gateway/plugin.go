@@ -437,7 +437,8 @@ func (h *httpContext) dispatchVerify() {
 	payload := []byte(`{"key_digest":"` + jsonEscape(h.lastDigest) +
 		`","model":"` + jsonEscape(h.model) +
 		`","request_id":"` + jsonEscape(h.requestID) +
-		`","max_tokens":` + formatInt(h.maxTokens) + `}`)
+		`","max_tokens":` + formatInt(h.maxTokens) +
+		`,"input_tokens":` + formatInt(estimatePromptTokens(string(h.requestBody))) + `}`)
 	headers := h.plugin.callHeaders(h.plugin.cfg.VerifyPath)
 	// A local verdict cache (below) already served the common case; reaching
 	// here means the platform must be asked.

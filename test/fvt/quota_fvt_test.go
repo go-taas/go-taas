@@ -336,10 +336,13 @@ func TestFVTQuotaVerdictExtension(t *testing.T) {
 	key := body["apiKey"].(string)
 	digest := auth.KeyDigest(key)
 
-	// Set the hot-path caps.
+	// Set the hot-path caps, including the two data-plane admission
+	// dimensions added with the Redis quota limiter.
 	code, body = env.call(t, http.MethodPatch, "/api/v1/admin/quotas/org-fvt", map[string]any{
 		"maxConcurrentRequests":     50,
 		"maxOutputTokensPerRequest": 8192,
+		"maxTokensPerMinute":        100000,
+		"maxInputTokens":            4096,
 	}, true)
 	require.Equal(t, http.StatusOK, code, "update: %v", body)
 
@@ -349,4 +352,6 @@ func TestFVTQuotaVerdictExtension(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(50), verdict.GetMaxConcurrentRequests())
 	assert.Equal(t, int64(8192), verdict.GetMaxOutputTokensPerRequest())
+	assert.Equal(t, int64(100000), verdict.GetMaxTokensPerMinute())
+	assert.Equal(t, int64(4096), verdict.GetMaxInputTokens())
 }

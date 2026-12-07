@@ -492,8 +492,12 @@ const (
 	CodeQuotaServiceCountExceeded Code = 13302 // QUOTA_SERVICE_COUNT_EXCEEDED
 	CodeQuotaBatchJobsExceeded    Code = 13303 // QUOTA_BATCH_JOBS_EXCEEDED
 	CodeQuotaOutputTokensExceeded Code = 13304 // QUOTA_OUTPUT_TOKENS_EXCEEDED
-	CodeQuotaInvalid              Code = 13305 // QUOTA_INVALID
-	CodeQuotaNotFound             Code = 13306 // QUOTA_NOT_FOUND
+	// CodeQuotaInputTokensExceeded is the data-plane prompt-size denial:
+	// the gateway's estimated prompt tokens exceed the effective
+	// max_input_tokens of the organization, project, user or member tier.
+	CodeQuotaInputTokensExceeded Code = 13307 // QUOTA_INPUT_TOKENS_EXCEEDED
+	CodeQuotaInvalid             Code = 13305 // QUOTA_INVALID
+	CodeQuotaNotFound            Code = 13306 // QUOTA_NOT_FOUND
 )
 
 // vgpu module error codes (feature #52, design D4). The block holds

@@ -179,6 +179,8 @@ func (s *Service) UpdateUserQuota(ctx context.Context, req *tenancyv1.UpdateUser
 		{"max_concurrent_requests", req.MaxConcurrentRequests},
 		{"max_batch_jobs_per_day", req.MaxBatchJobsPerDay},
 		{"max_output_tokens_per_request", req.MaxOutputTokensPerRequest},
+		{"max_tokens_per_minute", req.MaxTokensPerMinute},
+		{"max_input_tokens", req.MaxInputTokens},
 		{"monthly_spend_limit_cents", req.MonthlySpendLimitCents},
 	} {
 		if dim.value == nil {
@@ -346,6 +348,12 @@ func applyUserQuotaPatch(row *UserQuota, patch map[string]int64) {
 	if v, ok := patch["max_output_tokens_per_request"]; ok {
 		row.MaxOutputTokensPerRequest = v
 	}
+	if v, ok := patch["max_tokens_per_minute"]; ok {
+		row.MaxTokensPerMinute = v
+	}
+	if v, ok := patch["max_input_tokens"]; ok {
+		row.MaxInputTokens = v
+	}
 	if v, ok := patch["monthly_spend_limit_cents"]; ok {
 		row.MonthlySpendLimitCents = v
 	}
@@ -367,6 +375,8 @@ func summarizeUserQuota(row *UserQuota, orgID, userID, role string, labels map[s
 		q.MaxConcurrentRequests = row.MaxConcurrentRequests
 		q.MaxBatchJobsPerDay = row.MaxBatchJobsPerDay
 		q.MaxOutputTokensPerRequest = row.MaxOutputTokensPerRequest
+		q.MaxTokensPerMinute = row.MaxTokensPerMinute
+		q.MaxInputTokens = row.MaxInputTokens
 		q.MonthlySpendLimitCents = row.MonthlySpendLimitCents
 		q.UpdatedBy = row.QuotaUpdatedBy
 		q.UpdatedByDisplayName = labels[row.QuotaUpdatedBy]
@@ -384,6 +394,8 @@ func effectiveQuotaProto(q EffectiveQuota) *tenancyv1.EffectiveQuota {
 		MaxBatchJobsPerDay:        q.MaxBatchJobsPerDay,
 		MaxOutputTokensPerRequest: q.MaxOutputTokensPerRequest,
 		MonthlySpendLimitCents:    q.MonthlySpendLimitCents,
+		MaxTokensPerMinute:        q.MaxTokensPerMinute,
+		MaxInputTokens:            q.MaxInputTokens,
 	}
 }
 

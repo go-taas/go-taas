@@ -177,6 +177,8 @@ func quotaProto(org *Organization, updatedByName string) *tenancyv1.Organization
 		MaxConcurrentRequests:     org.MaxConcurrentRequests,
 		MaxBatchJobsPerDay:        org.MaxBatchJobsPerDay,
 		MaxOutputTokensPerRequest: org.MaxOutputTokensPerRequest,
+		MaxTokensPerMinute:        org.MaxTokensPerMinute,
+		MaxInputTokens:            org.MaxInputTokens,
 		UpdatedBy:                 org.QuotaUpdatedBy,
 		UpdatedByDisplayName:      updatedByName,
 	}
@@ -332,6 +334,12 @@ func (s *Service) UpdateOrganizationQuota(ctx context.Context, req *tenancyv1.Up
 	if err := apply("max_output_tokens_per_request", req.MaxOutputTokensPerRequest != nil, req.GetMaxOutputTokensPerRequest(), org.MaxOutputTokensPerRequest); err != nil {
 		return nil, err
 	}
+	if err := apply("max_tokens_per_minute", req.MaxTokensPerMinute != nil, req.GetMaxTokensPerMinute(), org.MaxTokensPerMinute); err != nil {
+		return nil, err
+	}
+	if err := apply("max_input_tokens", req.MaxInputTokens != nil, req.GetMaxInputTokens(), org.MaxInputTokens); err != nil {
+		return nil, err
+	}
 
 	if len(patch) == 0 {
 		// No-op: return the current quota + usage, no write, no audit.
@@ -482,6 +490,8 @@ func orgQuotaLimits(org *Organization) QuotaLimits {
 		MaxConcurrentRequests:     org.MaxConcurrentRequests,
 		MaxBatchJobsPerDay:        org.MaxBatchJobsPerDay,
 		MaxOutputTokensPerRequest: org.MaxOutputTokensPerRequest,
+		MaxTokensPerMinute:        org.MaxTokensPerMinute,
+		MaxInputTokens:            org.MaxInputTokens,
 	}
 }
 

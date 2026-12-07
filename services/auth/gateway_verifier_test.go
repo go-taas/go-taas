@@ -140,13 +140,16 @@ func TestIsVerdictCode(t *testing.T) {
 		apierrors.CodeAPIKeyModelNotAllowed,
 		apierrors.CodeModelNotFound,
 		apierrors.CodeModelUnauthorized,
+		apierrors.CodeRateLimitExceeded,
+		apierrors.CodeQuotaConcurrencyExceeded,
+		apierrors.CodeQuotaInputTokensExceeded,
+		apierrors.CodeInsufficientFunds,
 	} {
 		assert.True(t, isVerdictCode(code), "%v must be a verdict", code)
 	}
 	for _, code := range []apierrors.Code{
 		apierrors.CodeInternal,
 		apierrors.CodeOK,
-		apierrors.CodeRateLimitExceeded,
 		apierrors.CodeForbidden,
 		apierrors.CodeUnauthorized,
 	} {

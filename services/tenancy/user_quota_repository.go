@@ -120,6 +120,8 @@ func (r *Repository) ProjectQuotaLimits(ctx context.Context, projectID string) (
 		MaxBatchJobsPerDay:        row.MaxBatchJobsPerDay,
 		MaxOutputTokensPerRequest: row.MaxOutputTokensPerRequest,
 		MonthlySpendLimitCents:    row.MonthlySpendLimitCents,
+		MaxTokensPerMinute:        row.MaxTokensPerMinute,
+		MaxInputTokens:            row.MaxInputTokens,
 	}, nil
 }
 
@@ -146,5 +148,7 @@ func (r *Repository) ProjectMemberQuotaLimits(ctx context.Context, projectID, us
 		MaxBatchJobsPerDay:        row.MaxBatchJobsPerDay,
 		MaxOutputTokensPerRequest: row.MaxOutputTokensPerRequest,
 		MonthlySpendLimitCents:    row.MonthlySpendLimitCents,
+		MaxTokensPerMinute:        row.MaxTokensPerMinute,
+		MaxInputTokens:            row.MaxInputTokens,
 	}, nil
 }

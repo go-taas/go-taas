@@ -116,6 +116,12 @@ func (s *Service) UpdateProjectMemberQuota(ctx context.Context, req *tenancyv1.U
 	if v, ok := optionalQuota(req.MaxOutputTokensPerRequest); ok {
 		member.MaxOutputTokensPerRequest = v
 	}
+	if v, ok := optionalQuota(req.MaxTokensPerMinute); ok {
+		member.MaxTokensPerMinute = v
+	}
+	if v, ok := optionalQuota(req.MaxInputTokens); ok {
+		member.MaxInputTokens = v
+	}
 	if v, ok := optionalQuota(req.MonthlySpendLimitCents); ok {
 		member.MonthlySpendLimitCents = v
 	}
@@ -168,6 +174,8 @@ func summarizeMemberQuota(m *ProjectMember, p *Project, labels map[string]string
 		MaxConcurrentRequests:     m.MaxConcurrentRequests,
 		MaxBatchJobsPerDay:        m.MaxBatchJobsPerDay,
 		MaxOutputTokensPerRequest: m.MaxOutputTokensPerRequest,
+		MaxTokensPerMinute:        m.MaxTokensPerMinute,
+		MaxInputTokens:            m.MaxInputTokens,
 		MonthlySpendLimitCents:    m.MonthlySpendLimitCents,
 		UpdatedBy:                 m.QuotaUpdatedBy,
 		UpdatedByDisplayName:      labels[m.QuotaUpdatedBy],

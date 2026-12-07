@@ -114,6 +114,11 @@ type GatewayVerifyRequest struct {
 	// clamp). It sizes that reservation; 0 means the body did not say or
 	// could not be read.
 	MaxTokens int64 `json:"max_tokens,omitempty"`
+	// InputTokens is the gateway's conservative estimate of the prompt
+	// tokens in the body. The control plane never sees the body, so the
+	// per-request input cap and the token-per-minute reservation are sized
+	// from this estimate.
+	InputTokens int64 `json:"input_tokens,omitempty"`
 }
 
 // GatewayVerifyResponse is the verdict plus the limits the gateway
@@ -209,6 +214,15 @@ type GatewayUsageSink interface {
 	RecordGatewayUsage(ctx context.Context, req *GatewayUsageRequest) (string, error)
 }
 
+// GatewayUsageSettler is the admission half of the usage event: it releases
+// the request's concurrency lease and reconciles its token reservation with
+// the engine's actual usage. It is implemented by the auth service alongside
+// the verifier. A settlement failure must never fail the inference request;
+// the lease TTL is the safety net.
+type GatewayUsageSettler interface {
+	SettleGatewayUsage(ctx context.Context, req *GatewayUsageRequest) error
+}
+
 // GatewayPluginOptions configures the internal gateway API.
 type GatewayPluginOptions struct {
 	// Enabled turns the endpoints on. When false they are not registered
@@ -237,6 +251,7 @@ func (s *commonServer) initGatewayAPI() {
 	var verifier GatewayVerifier
 	var sink GatewayUsageSink
 	var access GatewayModelAccessChecker
+	var settler GatewayUsageSettler
 	for _, svc := range s.services {
 		if v, ok := svc.(GatewayVerifier); ok && verifier == nil {
 			verifier = v
@@ -246,6 +261,9 @@ func (s *commonServer) initGatewayAPI() {
 		}
 		if a, ok := svc.(GatewayModelAccessChecker); ok && access == nil {
 			access = a
+		}
+		if st, ok := svc.(GatewayUsageSettler); ok && settler == nil {
+			settler = st
 		}
 	}
 	if verifier == nil {
@@ -275,7 +293,7 @@ func (s *commonServer) initGatewayAPI() {
 	s.initExternalModels(guard)
 	s.initServingModels(guard)
 	if sink != nil {
-		s.monitorMux.HandleFunc(gatewayUsagePath, guard(s.usageHandler(sink)))
+		s.monitorMux.HandleFunc(gatewayUsagePath, guard(s.usageHandler(sink, settler)))
 	}
 	// The artifact is served without the token on purpose: Envoy's Wasm code
 	// source has no way to send a header, and the artifact is not a secret —
@@ -361,7 +379,7 @@ func (s *commonServer) verifyHandler(verifier GatewayVerifier, access GatewayMod
 // it and the operator can see the reconciliation gap. It is still never a
 // reason to fail the inference request (architecture Section 3.2.1), which
 // is why this endpoint's status is advisory to the plugin.
-func (s *commonServer) usageHandler(sink GatewayUsageSink) http.HandlerFunc {
+func (s *commonServer) usageHandler(sink GatewayUsageSink, settler GatewayUsageSettler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !requirePOST(w, r) {
 			return
@@ -383,6 +401,13 @@ func (s *commonServer) usageHandler(sink GatewayUsageSink) http.HandlerFunc {
 		ctx, cancel := context.WithTimeout(r.Context(), gatewayUsageDeadline)
 		defer cancel()
 		voucherID, err := sink.RecordGatewayUsage(ctx, &req)
+		// Release the admission lease even when recording failed: the
+		// request is over, and holding its concurrency slot until the TTL
+		// would punish the caller for a metering outage. Settlement is
+		// idempotent, so a redelivered usage event is safe.
+		if settler != nil {
+			_ = settler.SettleGatewayUsage(ctx, &req)
+		}
 		if err != nil {
 			gatewayUsageDropped.Inc()
 			logger.S().Warnw("gateway plugin: usage event not recorded",

@@ -174,5 +174,7 @@ func (r *Repository) OrgQuota(ctx context.Context, orgID string) (OrgQuota, erro
 		MaxConcurrentRequests:     row.MaxConcurrentRequests,
 		MaxBatchJobsPerDay:        row.MaxBatchJobsPerDay,
 		MaxOutputTokensPerRequest: row.MaxOutputTokensPerRequest,
+		MaxTokensPerMinute:        row.MaxTokensPerMinute,
+		MaxInputTokens:            row.MaxInputTokens,
 	}, nil
 }

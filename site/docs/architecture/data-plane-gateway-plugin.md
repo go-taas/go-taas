@@ -257,13 +257,46 @@ it. The exact boundary:
 | Per-organization model authorization | yes | same; resolved from the same `model` field |
 | Max output tokens per request | yes (clamped) | `max_tokens` is rewritten down; an unrewritable body is rejected rather than passed through |
 | RPM | yes, approximate | per-worker token bucket (Envoy gives the filter no cross-worker state), so N workers may allow up to N×, plus one bucket per replica |
-| TPM | **no** | parsed and reported by the control plane, but the gateway has no tokenizer; a rolling token window needs a shared counter and a pre-request estimate, which is a follow-up |
-| Max concurrent requests | **no** | the value rides the verdict but no in-flight lease is acquired yet; a follow-up (Redis lease released by the usage event) |
-| Max input tokens | **no** | not bounded by the data plane |
+| TPM | yes | Redis rolling-minute reservation per organization / project / user scope plus the key's own TPM; the reservation is sized from the prompt estimate + `max_tokens` and reconciled to the engine's actual usage by the usage event. A denial is 429 |
+| Max concurrent requests | yes | Redis lease per organization / project / user scope, acquired during verification and released by the usage event (TTL 900 s when the event is lost). A denial is 429 `concurrency_limit_exceeded` |
+| Max input tokens | yes | the gateway sends a conservative prompt estimate (content bytes / 3) in the verify call; the control plane compares it to the effective limit. A denial is 400 `input_tokens_exceeded` |
 | Streaming usage | yes | `stream_options.include_usage` is completed to `true` when absent; a body that sets it `false` is rejected with 400 `invalid_stream_options` rather than served unmetered, so a client cannot opt out of billing. If the stream ends before the engine's final usage chunk (client disconnect or upstream abort) the request is logged as unmetered; there is no gateway tokenizer fallback |
 
 Values shown in the console that are not in this table's "yes" rows are
 configuration, not an enforcement promise.
+
+### 9.2 Admission control (quota leases in Redis)
+
+The cross-request limits are enforced by the auth service during the gateway's
+`verify` call, after the key, model and funds checks:
+
+- **Scopes.** Organization, project, user (the key owner) and, for tokens per
+  minute, the API key itself. Each tier keeps its own counter with its own
+  limit, and a request must fit every configured tier, so the effective limit
+  is the strictest tier without weakening any other.
+- **Concurrency.** A Redis sorted set per scope holds the in-flight request ids
+  scored by lease expiry. Admission is one Lua script: prune expired leases,
+  check every scope, then write the lease and the token reservations; a denial
+  writes nothing. The usage event releases the lease (the `request_id` the
+  gateway already propagates); a lost event frees the slot when the 900 s TTL
+  expires.
+- **TPM.** A fixed 60 s window counter per scope. Admission reserves
+  `prompt estimate + max_tokens`; the usage event replaces the reservation with
+  the engine's actual `prompt + completion` tokens, giving back the unused
+  part. Two instances can straddle a window boundary and briefly overshoot by
+  one request's reservation — the documented approximation of a fixed window.
+- **Input tokens.** `max_input_tokens` is compared with the gateway's
+  conservative byte-based estimate (`content bytes / 3`). The estimate never
+  under-counts ordinary BPE prompts; the engine's own context limit remains the
+  authoritative check.
+- **Failure semantics.** If Redis cannot answer while any of these limits is
+  configured, the verify call returns an error and the gateway fails closed
+  (503). Unlike the funds gate (AD4, fail open on billing unavailability), a
+  quota cap that silently read "unlimited" during an outage is not a cap.
+- **Cache safety.** A reserved admission is per-request, so the verdict tells
+  the plugin not to serve a later request from its local verdict cache. The
+  control-plane verdict cache stores the resolved limits for at most one cache
+  TTL, which bounds how long a quota edit takes to propagate.
 
 ## 10. Security considerations
 

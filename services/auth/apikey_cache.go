@@ -29,6 +29,13 @@ type keyVerdict struct {
 	// MaxOutputTokensPerRequest is the org's per-request output token
 	// cap; 0 = unlimited (feature #51, design D3).
 	MaxOutputTokensPerRequest int64 `json:"max_output_tokens_per_request"`
+	// MaxTokensPerMinute is the effective (minimum of the organization,
+	// project, user and member tiers) rolling-minute token budget; 0 =
+	// unlimited. Enforced by the Redis admission controller.
+	MaxTokensPerMinute int64 `json:"max_tokens_per_minute"`
+	// MaxInputTokens is the effective per-request prompt token cap; 0 =
+	// unlimited.
+	MaxInputTokens int64 `json:"max_input_tokens"`
 	// Models is the key's model allow-list (feature #46, AD2): empty or
 	// nil = all org-granted models. Carried so the data plane enforces
 	// the scope from the cache without a DB hit per request, on both
@@ -51,7 +58,7 @@ type keyVerdict struct {
 // depends on: an entry written by an older build would otherwise decode
 // with a zero value (e.g. is_system=false) and change behaviour. A fresh
 // prefix makes the upgrade a cold cache instead of a misread.
-const cacheKeyPrefix = "taas:auth:apikey:v3:"
+const cacheKeyPrefix = "taas:auth:apikey:v4:"
 
 // cacheKey returns the Redis key of a digest's verdict entry.
 func cacheKey(digest string) string { return cacheKeyPrefix + digest }

@@ -745,6 +745,15 @@ message VerifyAPIKeyResponse {
   string owner_user_id = 9;
   // project_id is the key's project; empty when unassigned.
   string project_id = 10;
+  // max_tokens_per_minute is the effective rolling-minute token budget
+  // (minimum of the organization, project, user and member tiers); 0 =
+  // unlimited. The gateway forwards it to the admission controller, which
+  // enforces it in Redis.
+  int64 max_tokens_per_minute = 11;
+  // max_input_tokens is the effective per-request prompt token cap; 0 =
+  // unlimited. The gateway compares its conservative prompt estimate
+  // against it before dispatch.
+  int64 max_input_tokens = 12;
 }
 
 // ---- SSO federation (feature #7) ----

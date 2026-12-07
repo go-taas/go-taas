@@ -80,6 +80,11 @@ type ProjectMember struct {
 	MaxConcurrentRequests     int64 `gorm:"not null;default:0"`
 	MaxBatchJobsPerDay        int64 `gorm:"not null;default:0"`
 	MaxOutputTokensPerRequest int64 `gorm:"not null;default:0"`
+	// MaxTokensPerMinute is the member's rolling-minute token budget in
+	// this project.
+	MaxTokensPerMinute int64 `gorm:"not null;default:0"`
+	// MaxInputTokens caps one request's estimated prompt tokens.
+	MaxInputTokens int64 `gorm:"not null;default:0"`
 	// MonthlySpendLimitCents caps this member's spend inside the project per
 	// UTC month; 0 = unlimited.
 	MonthlySpendLimitCents int64     `gorm:"not null;default:0"`

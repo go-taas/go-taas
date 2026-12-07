@@ -167,6 +167,8 @@ func (r *Repository) UpdateProjectQuotas(ctx context.Context, p *Project) error 
 			"max_concurrent_requests":       p.MaxConcurrentRequests,
 			"max_batch_jobs_per_day":        p.MaxBatchJobsPerDay,
 			"max_output_tokens_per_request": p.MaxOutputTokensPerRequest,
+			"max_tokens_per_minute":         p.MaxTokensPerMinute,
+			"max_input_tokens":              p.MaxInputTokens,
 			"monthly_spend_limit_cents":     p.MonthlySpendLimitCents,
 			"quota_updated_by":              p.QuotaUpdatedBy,
 			"quota_updated_at":              p.QuotaUpdatedAt,

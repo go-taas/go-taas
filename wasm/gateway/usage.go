@@ -107,6 +107,67 @@ func requestIdentity(body string) (model string, maxTokens int64, ok bool) {
 	return root.stringOr("model"), root.intOr("max_tokens"), true
 }
 
+// estimatePromptTokens sizes the token-per-minute reservation and the input
+// cap from the request body. The gateway has no tokenizer (and adding one
+// would drift from the engine's chat template), so it uses a conservative
+// byte-based bound: for UTF-8 BPE tokenizers a token spans at least three
+// bytes on average, so bytes/3 is at least the real count for normal prompts.
+//
+// The estimate only ever over-charges the caller's budget, never under-charges
+// it, which is the safe direction for an admission control: the engine's own
+// context limit remains the authoritative prompt-size check.
+func estimatePromptTokens(body string) int64 {
+	root, ok := parseJSON(body)
+	if !ok || root.kind != jsonObject {
+		return 0
+	}
+	bytes := 0
+	if prompt := root.stringOr("prompt"); prompt != "" {
+		bytes += len(prompt)
+	}
+	if messages := root.get("messages"); messages != nil {
+		if messages.kind == jsonArray {
+			for _, message := range messages.array {
+				if message.kind != jsonObject {
+					continue
+				}
+				bytes += contentBytes(message.get("content"))
+			}
+		}
+	}
+	if bytes == 0 {
+		return 0
+	}
+	return int64((bytes + 2) / 3)
+}
+
+// contentBytes sums the UTF-8 bytes of message content: a plain string, or a
+// multimodal array whose text parts count. Roles and type tags are framing, not
+// prompt tokens, so they are deliberately excluded (the byte/3 bound already
+// leaves headroom).
+func contentBytes(v *jsonValue) int {
+	if v == nil {
+		return 0
+	}
+	switch v.kind {
+	case jsonString:
+		return len(v.str)
+	case jsonArray:
+		total := 0
+		for _, item := range v.array {
+			if item.kind == jsonObject {
+				if text := item.get("text"); text != nil && text.kind == jsonString {
+					total += len(text.str)
+				}
+				continue
+			}
+			total += contentBytes(item)
+		}
+		return total
+	}
+	return 0
+}
+
 // clampMaxTokens rewrites max_tokens down to cap, returning the new body.
 //
 // The cap is the organization's per-request output limit. Clamping rather

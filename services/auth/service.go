@@ -72,6 +72,11 @@ type Service struct {
 	// supersedes orgQuotaReader; nil keeps the organization-only rule.
 	quotaResolver tenancy.QuotaResolver
 
+	// limiter enforces the cross-request data-plane budgets (concurrency,
+	// tokens per minute) in Redis. Nil until lazily wired from the shared
+	// components; a nil limiter with no configured limits is a no-op.
+	limiter dataPlaneLimiter
+
 	// projectLookup resolves project facts for API key ownership
 	// validation and display. Nil until wired: project assignment is
 	// validated for shape only.
@@ -1010,7 +1015,11 @@ func (s *Service) VerifyAPIKey(ctx context.Context, req *authv1.VerifyAPIKeyRequ
 		// read error logs a warning and degrades to the organization-only
 		// rule (fail-open): an auth outage over a quota-display hiccup
 		// would stop all inference.
-		verdict.MaxConcurrentRequests, verdict.MaxOutputTokensPerRequest = s.effectiveHotPathCaps(ctx, row)
+		hotPath := s.effectiveHotPathLimits(ctx, row)
+		verdict.MaxConcurrentRequests = hotPath.MaxConcurrentRequests
+		verdict.MaxOutputTokensPerRequest = hotPath.MaxOutputTokensPerRequest
+		verdict.MaxTokensPerMinute = hotPath.MaxTokensPerMinute
+		verdict.MaxInputTokens = hotPath.MaxInputTokens
 		if err := cache.Set(ctx, digest, verdict, s.apiKeyCacheTTL()); err != nil {
 			// A cache write failure only costs performance, not security.
 			logger.S().Warnw("auth: cache verdict write failed", "key_id", row.ID, "err", err)
@@ -1071,35 +1080,57 @@ func (s *Service) VerifyAPIKey(ctx context.Context, req *authv1.VerifyAPIKeyRequ
 		RateLimitTpm:              verdict.RateLimitTPM,
 		MaxConcurrentRequests:     verdict.MaxConcurrentRequests,
 		MaxOutputTokensPerRequest: verdict.MaxOutputTokensPerRequest,
+		MaxTokensPerMinute:        verdict.MaxTokensPerMinute,
+		MaxInputTokens:            verdict.MaxInputTokens,
 		OwnerUserId:               verdict.OwnerUserID,
 		ProjectId:                 verdict.ProjectID,
 	}, nil
 }
 
-// effectiveHotPathCaps resolves the two caps the data plane enforces
-// locally (in-flight requests and per-request output tokens). The
-// three-level resolver wins when wired; the organization-only reader is
-// the fallback; both degrade to unlimited on a read error.
-func (s *Service) effectiveHotPathCaps(ctx context.Context, row *APIKey) (int64, int64) {
+// hotPathLimits are the limits that ride the key verdict and are enforced on
+// the data plane. Zero means unlimited for that dimension.
+type hotPathLimits struct {
+	MaxConcurrentRequests     int64
+	MaxOutputTokensPerRequest int64
+	MaxTokensPerMinute        int64
+	MaxInputTokens            int64
+}
+
+// effectiveHotPathLimits resolves the caps the data plane enforces. The
+// three-level resolver wins when wired; the organization-only reader is the
+// fallback; both degrade to unlimited on a read error (a quota read must not
+// stop authentication; the Redis admission controller still fails closed when
+// it cannot answer).
+func (s *Service) effectiveHotPathLimits(ctx context.Context, row *APIKey) hotPathLimits {
 	if s.quotaResolver != nil {
 		q, err := s.quotaResolver.EffectiveQuota(ctx, row.OrganizationID,
 			derefString(row.ProjectID), derefString(row.OwnerUserID))
 		if err == nil {
-			return q.MaxConcurrentRequests, q.MaxOutputTokensPerRequest
+			return hotPathLimits{
+				MaxConcurrentRequests:     q.MaxConcurrentRequests,
+				MaxOutputTokensPerRequest: q.MaxOutputTokensPerRequest,
+				MaxTokensPerMinute:        q.MaxTokensPerMinute,
+				MaxInputTokens:            q.MaxInputTokens,
+			}
 		}
 		logger.S().Warnw("auth: effective quota read failed, degrading to the organization rule",
 			"org", row.OrganizationID, "key", row.ID, "err", err)
 	}
 	if s.orgQuotaReader == nil {
-		return 0, 0
+		return hotPathLimits{}
 	}
 	q, err := s.orgQuotaReader.OrgQuota(ctx, row.OrganizationID)
 	if err != nil {
 		logger.S().Warnw("auth: org quota read failed, degrading to unlimited",
 			"org", row.OrganizationID, "err", err)
-		return 0, 0
+		return hotPathLimits{}
 	}
-	return q.MaxConcurrentRequests, q.MaxOutputTokensPerRequest
+	return hotPathLimits{
+		MaxConcurrentRequests:     q.MaxConcurrentRequests,
+		MaxOutputTokensPerRequest: q.MaxOutputTokensPerRequest,
+		MaxTokensPerMinute:        q.MaxTokensPerMinute,
+		MaxInputTokens:            q.MaxInputTokens,
+	}
 }
 
 // derefString returns "" for a nil pointer and the value otherwise.

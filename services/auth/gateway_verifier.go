@@ -73,6 +73,44 @@ func (s *Service) VerifyGatewayKey(ctx context.Context, req *server.GatewayVerif
 			"code", code, "model", req.Model, "err", err)
 		return nil, err
 	}
+	// Admission: the cross-request budgets (concurrency, tokens per minute,
+	// prompt size) are enforced here in Redis, after the key and model checks
+	// and before the request is released to the engine. The funds gate may
+	// fail open by design (AD4); a quota cap may not, so a limiter error is
+	// returned as an error and the gateway fails closed.
+	admission := admissionRequest{
+		RequestID:    req.RequestID,
+		Organization: verdict.GetOrganizationId(),
+		Project:      verdict.GetProjectId(),
+		User:         verdict.GetOwnerUserId(),
+		Key:          verdict.GetKeyId(),
+		KeyTPM:       verdict.GetRateLimitTpm(),
+		InputTokens:  req.InputTokens,
+		MaxOutput:    req.MaxTokens,
+		Limits: dataPlaneLimits{
+			MaxConcurrentRequests: verdict.GetMaxConcurrentRequests(),
+			MaxTokensPerMinute:    verdict.GetMaxTokensPerMinute(),
+			MaxInputTokens:        verdict.GetMaxInputTokens(),
+		},
+	}
+	reserved := s.fundsGate != nil && s.fundsGate.ReservationActive()
+	if admission.desired() {
+		decision, err := s.adjudicate(ctx, admission)
+		if err != nil {
+			return nil, err
+		}
+		if !decision.Allowed {
+			return &server.GatewayVerifyResponse{
+				Allowed: false,
+				Code:    int(decision.Code),
+				Message: decision.Message,
+			}, nil
+		}
+		// A reserved admission is per-request: tell the plugin so it does
+		// not answer the next request from its local cache (which would skip
+		// both the funds reservation and the quota lease).
+		reserved = true
+	}
 	return &server.GatewayVerifyResponse{
 		Allowed:                   true,
 		OrganizationID:            verdict.GetOrganizationId(),
@@ -84,10 +122,21 @@ func (s *Service) VerifyGatewayKey(ctx context.Context, req *server.GatewayVerif
 		MaxOutputTokensPerRequest: verdict.GetMaxOutputTokensPerRequest(),
 		OwnerUserID:               verdict.GetOwnerUserId(),
 		ProjectID:                 verdict.GetProjectId(),
-		// A reserved admission is per-request: tell the plugin so it does
-		// not answer the next request from its local cache.
-		Reserve: s.fundsGate != nil && s.fundsGate.ReservationActive(),
+		Reserve:                   reserved,
 	}, nil
+}
+
+// SettleGatewayUsage implements server.GatewayUsageSettler: the usage event
+// releases the request's concurrency lease and replaces its token reservation
+// with the engine's actual usage. Best effort — the lease TTL covers a lost
+// event.
+func (s *Service) SettleGatewayUsage(ctx context.Context, req *server.GatewayUsageRequest) error {
+	if req == nil {
+		return nil
+	}
+	tokens := req.Usage.PromptTokens + req.Usage.CompletionTokens
+	s.settleUsage(ctx, req.RequestID, tokens)
+	return nil
 }
 
 // rejectWith builds a "bad key" verdict carrying the business code and the
@@ -114,6 +163,12 @@ func isVerdictCode(code apierrors.Code) bool {
 		apierrors.CodeAPIKeyModelNotAllowed,
 		apierrors.CodeModelNotFound,
 		apierrors.CodeModelUnauthorized,
+		// Quota denials describe the caller's request or current budget,
+		// not the platform's health: the gateway must answer 429/400 so the
+		// caller can back off, instead of a 503 that hides the reason.
+		apierrors.CodeRateLimitExceeded,
+		apierrors.CodeQuotaConcurrencyExceeded,
+		apierrors.CodeQuotaInputTokensExceeded,
 		// The credential is valid; the account behind it cannot pay for
 		// the call. That is a verdict about the caller, not a platform
 		// fault, so the gateway must return 402 instead of failing closed

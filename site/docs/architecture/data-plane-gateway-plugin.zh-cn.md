@@ -256,12 +256,23 @@ Chart（`values.yaml` → `gatewayPlugin`）：同样的值，外加 `internalHo
 | 按组织的模型授权 | 是 | 同上，来自同一个 `model` 字段 |
 | 单请求最大输出 token | 是（截断） | 将 `max_tokens` 改写为上限；无法改写的请求被拒绝而不是放行 |
 | RPM | 是（近似） | 每 worker 独立的令牌桶（Envoy 不给 Wasm 跨 worker 状态），N 个 worker 最多可放行 N 倍，且每个副本各有一套 |
-| TPM | **否** | 控制面解析并展示，但网关没有 tokenizer；滚动 token 窗口需要共享计数与预请求估算，属后续工作 |
-| 最大并发请求 | **否** | 值随 verdict 下发，但尚未获取在途租约；后续以 Redis 租约 + usage 事件释放实现 |
-| 最大输入 token | **否** | 数据面未做限制 |
+| TPM | 是 | 按组织 / 项目 / 用户作用域（及 Key 自身 TPM）在 Redis 做滚动一分钟预留：预留 = prompt 估算 + `max_tokens`，usage 事件按引擎实际用量结算；超限返回 429 |
+| 最大并发请求 | 是 | 按组织 / 项目 / 用户作用域在 Redis 获取在途租约，usage 事件释放（丢事件时 900s TTL 兜底）；超限返回 429 `concurrency_limit_exceeded` |
+| 最大输入 token | 是 | 网关在 verify 请求中上报保守的 prompt 估算（内容字节 / 3），控制面与生效上限比较；超限返回 400 `input_tokens_exceeded` |
 | 流式用量 | 是 | 缺省时补全 `stream_options.include_usage=true`；显式设为 `false` 的请求被 400 `invalid_stream_options` 拒绝而不是按未计量放行，客户端无法选择不计费；若流在引擎最终 usage 块之前结束（客户端断开/上游中断），该请求记为 unmetered，网关没有 tokenizer 兜底 |
 
 控制台中不在此表"是"行的数值是配置，不是强制承诺。
+
+### 9.2 准入控制（Redis 配额租约）
+
+跨请求限制由 auth 服务在网关 `verify` 调用中执行（在 Key、模型与资金校验之后）：
+
+- **作用域。** 组织、项目、用户（Key 所属人）以及 TPM 维度上的 API Key 自身。每一层各自计数、各自上限，请求必须同时满足所有已配置层级，因此生效上限是最严层级且不削弱任何一层。
+- **并发。** 每个作用域一个 Redis ZSET，成员为在途 request id，分数为租约到期时间。准入是一个 Lua 脚本：清理过期租约 → 检查所有作用域 → 写入租约与 token 预留；被拒时不写任何状态。usage 事件按网关已透传的 `request_id` 释放租约；事件丢失时 900s TTL 自动释放。
+- **TPM。** 每个作用域一个 60s 固定窗口计数。准入预留 `prompt 估算 + max_tokens`，usage 事件用引擎实际 `prompt + completion` 替换预留并退回未用部分。跨窗口边界时最多多放行一个请求的预留量——这是固定窗口的已文档化近似。
+- **输入 token。** `max_input_tokens` 与网关的保守字节估算（内容字节 / 3）比较；估算不会低估常见 BPE 提示，引擎自身上下文限制仍是最终权威。
+- **失败语义。** 若配置了上述任一限制而 Redis 无法应答，verify 返回错误、网关 fail-closed（503）。与资金门（AD4 允许 fail-open）不同：配额上限在故障时静默变成"不限"就不是上限。
+- **缓存安全。** 已预留的准入是逐请求的，verdict 会告知插件不得让后续请求复用本地 verdict 缓存；控制面 verdict 缓存最多保存一个 TTL 的生效限制，因此配额修改的传播有界。
 
 ## 10. 安全考量
 

@@ -41,6 +41,8 @@ type Organization struct {
 	MaxConcurrentRequests     int64     `gorm:"not null;default:0"`
 	MaxBatchJobsPerDay        int64     `gorm:"not null;default:0"`
 	MaxOutputTokensPerRequest int64     `gorm:"not null;default:0"`
+	MaxTokensPerMinute        int64     `gorm:"not null;default:0"`
+	MaxInputTokens            int64     `gorm:"not null;default:0"`
 	QuotaUpdatedBy            string    `gorm:"size:64;not null;default:''"`
 	QuotaUpdatedAt            time.Time `gorm:"default:null"`
 }
@@ -66,6 +68,10 @@ type Project struct {
 	MaxConcurrentRequests     int64 `gorm:"not null;default:0"`
 	MaxBatchJobsPerDay        int64 `gorm:"not null;default:0"`
 	MaxOutputTokensPerRequest int64 `gorm:"not null;default:0"`
+	// MaxTokensPerMinute is the project-wide rolling-minute token budget.
+	MaxTokensPerMinute int64 `gorm:"not null;default:0"`
+	// MaxInputTokens caps one request's estimated prompt tokens.
+	MaxInputTokens int64 `gorm:"not null;default:0"`
 	// MonthlySpendLimitCents caps the project's monthly spend over its
 	// API keys; 0 = unlimited.
 	MonthlySpendLimitCents int64     `gorm:"not null;default:0"`

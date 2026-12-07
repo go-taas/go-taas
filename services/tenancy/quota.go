@@ -20,6 +20,12 @@ const (
 	// MaxOutputTokensPerRequestMax is the upper bound for the
 	// per-request output-token cap.
 	MaxOutputTokensPerRequestMax = 32768
+	// MaxTokensPerMinuteMax is the upper bound for the rolling-minute
+	// token budget.
+	MaxTokensPerMinuteMax = 10_000_000
+	// MaxInputTokensMax is the upper bound for the per-request prompt
+	// token cap.
+	MaxInputTokensMax = 1_000_000
 )
 
 // OrgQuota is the four-dimension org resource quota (feature #51,
@@ -31,6 +37,11 @@ type OrgQuota struct {
 	// MonthlySpendLimitCents is the organization account's cross-mode
 	// monthly spend cap; 0 = unlimited.
 	MonthlySpendLimitCents int64
+	// MaxTokensPerMinute is the organization-wide rolling-minute token
+	// budget; 0 = unlimited.
+	MaxTokensPerMinute int64
+	// MaxInputTokens is the per-request prompt token cap; 0 = unlimited.
+	MaxInputTokens int64
 }
 
 // Limits projects the org quota onto the three-tier tuple.
@@ -72,6 +83,14 @@ func ValidateQuota(dimension string, value int64) error {
 	case "monthly_spend_limit_cents":
 		if value < 0 {
 			return apierrors.Newf(apierrors.CodeQuotaInvalid, "monthly_spend_limit_cents must be 0 (unlimited) or positive")
+		}
+	case "max_tokens_per_minute":
+		if value < 0 || value > MaxTokensPerMinuteMax {
+			return apierrors.Newf(apierrors.CodeQuotaInvalid, "max_tokens_per_minute must be 0 (unlimited) or 1-10000000")
+		}
+	case "max_input_tokens":
+		if value < 0 || value > MaxInputTokensMax {
+			return apierrors.Newf(apierrors.CodeQuotaInvalid, "max_input_tokens must be 0 (unlimited) or 1-1000000")
 		}
 	default:
 		return apierrors.Newf(apierrors.CodeQuotaInvalid, "unknown quota dimension")

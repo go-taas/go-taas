@@ -53,7 +53,8 @@ func TestCombineLimitsZeroIsUnlimited(t *testing.T) {
 func TestOrgQuotaLimitsProjection(t *testing.T) {
 	q := OrgQuota{MaxConcurrentRequests: 1, MaxBatchJobsPerDay: 3,
 		MaxOutputTokensPerRequest: 4, MonthlySpendLimitCents: 5}
-	assert.Equal(t, QuotaLimits{1, 3, 4, 5}, q.Limits())
+	assert.Equal(t, QuotaLimits{MaxConcurrentRequests: 1, MaxBatchJobsPerDay: 3,
+		MaxOutputTokensPerRequest: 4, MonthlySpendLimitCents: 5}, q.Limits())
 	assert.Equal(t, QuotaLimits{}, (*UserQuota)(nil).Limits())
 }
 

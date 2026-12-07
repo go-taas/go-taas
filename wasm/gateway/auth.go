@@ -100,7 +100,9 @@ const (
 	codeModelNotFound          = 10101
 	codeModelUnauthorized      = 10105
 	codeInsufficientFunds      = 10502
+	codeQuotaConcurrencyLimit  = 13301
 	codeQuotaOutputTokensLimit = 13304
+	codeQuotaInputTokensLimit  = 13307
 )
 
 // rejection maps a business code to the HTTP status and OpenAI-compatible
@@ -121,6 +123,10 @@ func rejection(code int, message string) (status int, errType, errCode string) {
 		return 429, "rate_limit_error", "rate_limit_exceeded"
 	case codeForbidden, codeAPIKeyModelNotAllowed, codeModelNotFound, codeModelUnauthorized:
 		return 403, "permission_error", "model_not_allowed"
+	case codeQuotaConcurrencyLimit:
+		return 429, "rate_limit_error", "concurrency_limit_exceeded"
+	case codeQuotaInputTokensLimit:
+		return 400, "invalid_request_error", "input_tokens_exceeded"
 	case codeQuotaOutputTokensLimit:
 		return 400, "invalid_request_error", "max_tokens_exceeded"
 	case codeInsufficientFunds:

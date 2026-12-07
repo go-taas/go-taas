@@ -12,6 +12,13 @@ type QuotaLimits struct {
 	MaxBatchJobsPerDay        int64
 	MaxOutputTokensPerRequest int64
 	MonthlySpendLimitCents    int64
+	// MaxTokensPerMinute is the shared rolling-minute token budget
+	// (prompt + completion) across every key in the scope; 0 = unlimited.
+	MaxTokensPerMinute int64
+	// MaxInputTokens caps one request's estimated prompt size; 0 =
+	// unlimited. The estimate is produced by the gateway because the
+	// control plane never sees the prompt body.
+	MaxInputTokens int64
 }
 
 // CombineLimits merges the tiers into the effective limits the platform
@@ -28,6 +35,8 @@ func CombineLimits(limits ...QuotaLimits) QuotaLimits {
 		out.MaxBatchJobsPerDay = minNonZero(out.MaxBatchJobsPerDay, l.MaxBatchJobsPerDay)
 		out.MaxOutputTokensPerRequest = minNonZero(out.MaxOutputTokensPerRequest, l.MaxOutputTokensPerRequest)
 		out.MonthlySpendLimitCents = minNonZero(out.MonthlySpendLimitCents, l.MonthlySpendLimitCents)
+		out.MaxTokensPerMinute = minNonZero(out.MaxTokensPerMinute, l.MaxTokensPerMinute)
+		out.MaxInputTokens = minNonZero(out.MaxInputTokens, l.MaxInputTokens)
 	}
 	return out
 }

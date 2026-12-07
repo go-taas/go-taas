@@ -818,6 +818,11 @@ message OrganizationQuota {
   string updated_by = 8; // "" = never updated
   // updated_by_display_name is the editor's display name (else username),
   // resolved for display; empty when unknown.
+  // max_tokens_per_minute caps prompt+completion tokens per rolling minute
+  // across all of the organization's keys; 0 = unlimited.
+  int64 max_tokens_per_minute = 10;
+  // max_input_tokens caps one request's estimated prompt size; 0 = unlimited.
+  int64 max_input_tokens = 11;
   string updated_by_display_name = 9;
 }
 
@@ -879,6 +884,11 @@ message UpdateOrganizationQuotaRequest {
   reserved 3;
   reserved "max_inference_services";
   optional int64 max_batch_jobs_per_day = 4;
+  // max_tokens_per_minute is the shared token budget per rolling minute;
+  // 0 = unlimited. Omitted leaves the stored value unchanged.
+  optional int64 max_tokens_per_minute = 6;
+  // max_input_tokens caps one request's estimated prompt size; 0 = unlimited.
+  optional int64 max_input_tokens = 7;
   optional int64 max_output_tokens_per_request = 5;
 }
 
@@ -943,6 +953,11 @@ message EffectiveQuota {
   reserved "max_inference_services";
   int64 max_batch_jobs_per_day = 3;
   int64 max_output_tokens_per_request = 4;
+  // max_tokens_per_minute is the shared rolling-minute token budget;
+  // 0 = unlimited.
+  int64 max_tokens_per_minute = 6;
+  // max_input_tokens caps one request's estimated prompt size; 0 = unlimited.
+  int64 max_input_tokens = 7;
   int64 monthly_spend_limit_cents = 5;
 }
 
@@ -974,6 +989,11 @@ message UserQuota {
   int64 spent_this_cycle_cents = 13;
   // remaining_cents is the personal budget left: the cap minus the spend;
   // 0 when the cap is unlimited.
+  // max_tokens_per_minute caps this user's token budget per rolling minute;
+  // 0 = unlimited.
+  int64 max_tokens_per_minute = 15;
+  // max_input_tokens caps one request's estimated prompt size; 0 = unlimited.
+  int64 max_input_tokens = 16;
   int64 remaining_cents = 14;
 }
 
@@ -1013,6 +1033,8 @@ message UpdateUserQuotaRequest {
   reserved "max_inference_services";
   optional int64 max_batch_jobs_per_day = 5;
   optional int64 max_output_tokens_per_request = 6;
+  optional int64 max_tokens_per_minute = 8;
+  optional int64 max_input_tokens = 9;
   optional int64 monthly_spend_limit_cents = 7;
 }
 
@@ -1202,6 +1224,11 @@ message ProjectQuota {
   // remaining_cents is the budget left this cycle: the cap minus the
   // spend; 0 when the cap is unlimited (compare against
   // monthly_spend_limit_cents to tell the two apart).
+  // max_tokens_per_minute caps this project's token budget per rolling
+  // minute; 0 = unlimited.
+  int64 max_tokens_per_minute = 14;
+  // max_input_tokens caps one request's estimated prompt size; 0 = unlimited.
+  int64 max_input_tokens = 15;
   int64 remaining_cents = 13;
 }
 
@@ -1221,6 +1248,8 @@ message UpdateProjectQuotaRequest {
   reserved "max_inference_services";
   optional int64 max_batch_jobs_per_day = 4;
   optional int64 max_output_tokens_per_request = 5;
+  optional int64 max_tokens_per_minute = 7;
+  optional int64 max_input_tokens = 8;
   optional int64 monthly_spend_limit_cents = 6;
 }
 
@@ -1271,6 +1300,11 @@ message ProjectMemberQuota {
   // remaining_cents is the member's budget left in this project: the cap
   // minus the spend; 0 when the cap is unlimited.
   int64 remaining_cents = 16;
+  // max_tokens_per_minute caps this member's token budget in the project
+  // per rolling minute; 0 = unlimited.
+  int64 max_tokens_per_minute = 17;
+  // max_input_tokens caps one request's estimated prompt size; 0 = unlimited.
+  int64 max_input_tokens = 18;
 }
 
 message ListProjectMemberQuotasRequest {
@@ -1293,6 +1327,8 @@ message UpdateProjectMemberQuotaRequest {
   // monthly_spend_limit_cents is the member's monthly cap inside the
   // project; 0 = unlimited. Omitted leaves the stored value unchanged.
   optional int64 monthly_spend_limit_cents = 7;
+  optional int64 max_tokens_per_minute = 8;
+  optional int64 max_input_tokens = 9;
 }
 
 message UpdateProjectMemberQuotaResponse {
