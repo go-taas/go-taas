@@ -259,7 +259,7 @@ Chart（`values.yaml` → `gatewayPlugin`）：同样的值，外加 `internalHo
 | TPM | **否** | 控制面解析并展示，但网关没有 tokenizer；滚动 token 窗口需要共享计数与预请求估算，属后续工作 |
 | 最大并发请求 | **否** | 值随 verdict 下发，但尚未获取在途租约；后续以 Redis 租约 + usage 事件释放实现 |
 | 最大输入 token | **否** | 数据面未做限制 |
-| 流式用量 | 是 | 强制 `stream_options.include_usage=true`，客户端无法关闭自己的计量；若流在引擎最终 usage 块之前结束（客户端断开/上游中断），该请求记为 unmetered，网关没有 tokenizer 兜底 |
+| 流式用量 | 是 | 缺省时补全 `stream_options.include_usage=true`；显式设为 `false` 的请求被 400 `invalid_stream_options` 拒绝而不是按未计量放行，客户端无法选择不计费；若流在引擎最终 usage 块之前结束（客户端断开/上游中断），该请求记为 unmetered，网关没有 tokenizer 兜底 |
 
 控制台中不在此表"是"行的数值是配置，不是强制承诺。
 

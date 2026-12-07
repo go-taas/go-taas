@@ -260,7 +260,7 @@ it. The exact boundary:
 | TPM | **no** | parsed and reported by the control plane, but the gateway has no tokenizer; a rolling token window needs a shared counter and a pre-request estimate, which is a follow-up |
 | Max concurrent requests | **no** | the value rides the verdict but no in-flight lease is acquired yet; a follow-up (Redis lease released by the usage event) |
 | Max input tokens | **no** | not bounded by the data plane |
-| Streaming usage | yes | `stream_options.include_usage` is forced to `true`; a client cannot disable its own metering. If the stream ends before the engine's final usage chunk (client disconnect or upstream abort) the request is logged as unmetered; there is no gateway tokenizer fallback |
+| Streaming usage | yes | `stream_options.include_usage` is completed to `true` when absent; a body that sets it `false` is rejected with 400 `invalid_stream_options` rather than served unmetered, so a client cannot opt out of billing. If the stream ends before the engine's final usage chunk (client disconnect or upstream abort) the request is logged as unmetered; there is no gateway tokenizer fallback |
 
 Values shown in the console that are not in this table's "yes" rows are
 configuration, not an enforcement promise.

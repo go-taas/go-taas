@@ -360,10 +360,20 @@ func (h *httpContext) applyVerdict(v *verdict) {
 		if rewritten, injected := ensureStreamUsage(body); injected {
 			body, changed = rewritten, true
 			proxywasm.LogDebugf("go-taas gateway plugin: requested usage on a streamed response")
+		} else if streamed && streamUsageDisabled(body) {
+			// The caller explicitly asked not to be metered. Honouring that
+			// would silently bill zero tokens for a call that consumes them,
+			// so the request is refused: omit stream_options or set
+			// include_usage true.
+			proxywasm.LogWarnf("go-taas gateway plugin: streamed request disabled usage reporting (body_bytes=%d)",
+				len(h.requestBody))
+			h.rejectLocal(400, "stream_options.include_usage must not be false",
+				"invalid_request_error", "invalid_stream_options")
+			return
 		} else if streamed {
-			// A streamed request that could not be completed with the usage
-			// flag will be served but not metered. That is a billing gap, so
-			// it is a warning rather than a debug line.
+			// A streamed request whose usage flag could not be set will be
+			// served but not metered. That is a billing gap, so it is a
+			// warning rather than a debug line.
 			proxywasm.LogWarnf("go-taas gateway plugin: streamed request left without a usage request (body_bytes=%d)",
 				len(h.requestBody))
 		}

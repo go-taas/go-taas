@@ -548,9 +548,11 @@ func TestRequestsUsageOnAStreamedResponse(t *testing.T) {
 	assert.Contains(t, body, `"stream":true`, "and the stream flag must survive")
 }
 
-// TestForcesTheUsageFlag proves the billing invariant: a caller cannot make
-// their own stream unmeterable by setting include_usage to false.
-func TestForcesTheUsageFlag(t *testing.T) {
+// TestRejectsDisabledUsageFlag proves the billing invariant: a caller cannot
+// make their own stream unmeterable by setting include_usage to false. The
+// request is refused rather than rewritten, because the flag is the caller's
+// contract and silently overriding (or honouring) it both lose.
+func TestRejectsDisabledUsageFlag(t *testing.T) {
 	host, reset := newHost(t, pluginConfigJSON(""))
 	defer reset()
 	id := host.InitializeHttpContext()
@@ -561,8 +563,9 @@ func TestForcesTheUsageFlag(t *testing.T) {
 	require.Len(t, callouts, 1)
 	host.CallOnHttpCallResponse(callouts[0].CalloutID, [][2]string{{":status", "200"}}, nil, verifyOK(""))
 
-	assert.Contains(t, string(host.GetCurrentRequestBody(id)), `"include_usage":true`,
-		"include_usage=false must be overridden: usage is what bills the call")
+	status, body := localResponse(t, host, id)
+	assert.Equal(t, 400, status, "a stream that opts out of metering must be refused")
+	assert.Contains(t, body, `"code":"invalid_stream_options"`)
 }
 
 // TestKeepsTheCallersStreamOptionsWhenAlreadyTrue leaves a compliant body
@@ -601,22 +604,6 @@ func TestLeavesANonStreamingRequestAlone(t *testing.T) {
 
 // TestEnsureStreamUsageFormatting covers the splice on differently formatted
 // bodies, including the empty-object case that must not gain a leading comma.
-// TestForceStreamUsageFormatting covers the in-place rewrite: an explicit
-// false flips, a missing member is inserted, and other options survive.
-func TestForceStreamUsageFormatting(t *testing.T) {
-	for _, tc := range []struct{ in, want string }{
-		{`{"stream":true,"stream_options":{"include_usage":false}}`, `{"stream":true,"stream_options":{"include_usage":true}}`},
-		{`{"stream":true,"stream_options":{}}`, `{"stream":true,"stream_options":{"include_usage":true}}`},
-		{`{"stream":true,"stream_options":{"foo":1}}`, `{"stream":true,"stream_options":{"foo":1,"include_usage":true}}`},
-		{`{"stream":true,"stream_options":{"foo":1,"include_usage":true}}`, `{"stream":true,"stream_options":{"foo":1,"include_usage":true}}`},
-		{`{"stream":false,"stream_options":{"include_usage":false}}`, `{"stream":false,"stream_options":{"include_usage":false}}`},
-	} {
-		got, changed := ensureStreamUsage(tc.in)
-		assert.Equal(t, tc.want, got, "input %q", tc.in)
-		assert.Equal(t, tc.in != tc.want, changed, "input %q", tc.in)
-	}
-}
-
 func TestEnsureStreamUsageFormatting(t *testing.T) {
 	for _, tc := range []struct{ in, want string }{
 		{`{"stream":true}`, `{"stream":true,"stream_options":{"include_usage":true}}`},
