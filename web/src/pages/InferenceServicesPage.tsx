@@ -148,20 +148,37 @@ export default function InferenceServicesPage() {
             {t('services.empty')}
           </div>
         ) : (
-          <table className="data" data-testid="services-table">
-            <thead>
-              <tr>
-                <th>{t('services.colName')}</th>
-                <th>{t('services.colAccess')}</th>
-                <th>{t('services.colModel')}</th>
-                <th>{t('services.colReplicas')}</th>
-                <th>{t('services.colTopology')}</th>
-                <th>{t('services.colState')}</th>
-                <th>{t('services.colAutoscaling')}</th>
-                <th>{t('services.colUpdated')}</th>
-                <th className="col-actions">{t('common.actions')}</th>
-              </tr>
-            </thead>
+          <div className="table-scroll">
+            <table className="data service-table" data-testid="services-table">
+              {/* Fixed widths keep the header and every row aligned; a column
+                  count mismatch used to shift every cell after the mode badge
+                  by one column. */}
+              <colgroup>
+                <col style={{ width: '13%' }} />
+                <col style={{ width: '9%' }} />
+                <col style={{ width: '16%' }} />
+                <col style={{ width: '8%' }} />
+                <col style={{ width: '6%' }} />
+                <col style={{ width: '18%' }} />
+                <col style={{ width: '7%' }} />
+                <col style={{ width: '8%' }} />
+                <col style={{ width: '11%' }} />
+                <col style={{ width: '4%' }} />
+              </colgroup>
+              <thead>
+                <tr>
+                  <th>{t('services.colName')}</th>
+                  <th>{t('services.colAccess')}</th>
+                  <th>{t('services.colModel')}</th>
+                  <th>{t('services.colMode')}</th>
+                  <th>{t('services.colReplicas')}</th>
+                  <th>{t('services.colTopology')}</th>
+                  <th>{t('services.colState')}</th>
+                  <th>{t('services.colAutoscaling')}</th>
+                  <th>{t('services.colUpdated')}</th>
+                  <th className="col-actions">{t('common.actions')}</th>
+                </tr>
+              </thead>
             <tbody>
               {services.map((s) => (
                 <tr
@@ -182,7 +199,12 @@ export default function InferenceServicesPage() {
                     )}
                   </td>
                   <td className="mono muted">
-                    {s.modelId.slice(0, 8)}… @ {s.modelVersion}
+                    <span
+                      className="cell-ellipsis"
+                      title={`${s.modelId} @ ${s.modelVersion}`}
+                    >
+                      {s.modelId.slice(0, 8)}… @ {s.modelVersion}
+                    </span>
                   </td>
                   <td>
                     <span
@@ -192,7 +214,7 @@ export default function InferenceServicesPage() {
                       {s.sharedGpu ? t('services.modeVgpu') : t('services.modeWholeCard')}
                     </span>
                   </td>
-                  <td>{s.replicas}</td>
+                  <td className="nowrap">{s.replicas}</td>
                   <td data-testid={`service-topology-${s.name}`}>
                     <TopologyCell service={s} />
                   </td>
@@ -202,7 +224,7 @@ export default function InferenceServicesPage() {
                   <td>
                     <AutoscalingBadge service={s} />
                   </td>
-                  <td>{formatTime(s.updatedAt)}</td>
+                  <td className="nowrap">{formatTime(s.updatedAt)}</td>
                   <td onClick={(e) => e.stopPropagation()}>
                     <RowActionsMenu
                       label={t('common.actionsFor', { name: s.name })}
@@ -264,8 +286,9 @@ export default function InferenceServicesPage() {
                   </td>
                 </tr>
               ))}
-            </tbody>
-          </table>
+              </tbody>
+            </table>
+          </div>
         )}
         {total > PAGE_SIZE && (
           <Pagination
@@ -350,28 +373,45 @@ export default function InferenceServicesPage() {
   );
 }
 
-// TopologyCell renders the serving layout: the mode plus the parallelism
-// that shapes each replica (a PD service also shows its role counts).
+// TopologyCell renders the serving layout compactly: the table column is
+// narrow, so it shows the short mode name and world size, and the full
+// description lives in the cell's tooltip.
 function TopologyCell({ service }: { service: InferenceServiceSummary }) {
   const { t } = useI18n();
   const mode = normalizeTopology(service.topology);
-  const label =
+  const longLabel =
     mode === 'multinode'
       ? t('deploy.topologyMultiNode')
       : mode === 'pd'
         ? t('deploy.topologyPd')
         : t('deploy.topologySingle');
+  const shortLabel =
+    mode === 'multinode'
+      ? t('services.topologyMultiShort')
+      : mode === 'pd'
+        ? t('services.topologyPdShort')
+        : t('services.topologySingleShort');
   const tp = service.tensorParallelSize || 1;
   const pp = service.pipelineParallelSize || 1;
-  return (
-    <span className="muted">
-      {label}
-      {mode !== 'single' && ` · TP ${tp} / PP ${pp}`}
-      {mode === 'pd' &&
-        ` · ${t('service.pdRolesShort', {
+  const roles =
+    mode === 'pd'
+      ? t('service.pdRolesShort', {
           prefill: String(service.prefillReplicas || 1),
           decode: String(service.decodeReplicas || 1),
-        })}`}
+        })
+      : '';
+  const detail = [
+    longLabel,
+    mode !== 'single' ? `TP ${tp} / PP ${pp}` : '',
+    roles,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  return (
+    <span className="muted nowrap" title={detail} data-testid={`service-topology-text-${service.name}`}>
+      {shortLabel}
+      {mode !== 'single' && ` · TP${tp}×PP${pp}`}
+      {roles && ` · ${roles}`}
     </span>
   );
 }

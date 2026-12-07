@@ -683,6 +683,29 @@ module.exports = {
           browser.execute(`localStorage.setItem('go-taas.admin.org-id', '${org}')`);
           browser.url(browser.globals.baseUrl + '/admin/inference-services');
           browser.waitForElementPresent('[data-testid="service-row-' + serviceName + '"]', 15000, 'AC16: service row');
+          // The table header and the row must line up column by column, and no
+          // header may wrap onto a second line (a column count mismatch once
+          // shifted every cell after the mode badge by one column).
+          browser.execute(function () {
+            const table = document.querySelector('[data-testid="services-table"]');
+            const heads = [...table.querySelectorAll('thead th')];
+            const cells = [...table.querySelectorAll('tbody tr:first-child td')];
+            const misaligned = heads
+              .map((h, i) => Math.abs(h.getBoundingClientRect().left - cells[i].getBoundingClientRect().left))
+              .filter((d) => d > 1.5);
+            const wrapped = heads.filter((h) => h.getBoundingClientRect().height > 34);
+            return {
+              headCount: heads.length,
+              cellCount: cells.length,
+              misaligned: misaligned.length,
+              wrapped: wrapped.length,
+            };
+          }, [], (res) => {
+            const v = res.value || {};
+            browser.assert.equal(v.headCount, v.cellCount, 'AC16: header and row column counts match');
+            browser.assert.equal(v.misaligned, 0, 'AC16: every column is aligned');
+            browser.assert.equal(v.wrapped, 0, 'AC16: headers stay on one line');
+          });
           browser.assert.containsText(
             '[data-testid="service-mode-' + serviceName + '"]',
             'vGPU',

@@ -1332,6 +1332,44 @@ table.table tbody tr:hover {
   word-break: break-word;
 }
 
+/* The inference-services table has ten columns: fixed widths keep the header
+   and every row aligned, and no-wrap headers stop a narrow column from
+   splitting a two-character label across two lines. The scroll container
+   keeps the table readable on a narrow window instead of squeezing it. */
+.table-scroll .service-table {
+  table-layout: fixed;
+  min-width: 1080px;
+}
+
+.service-table th {
+  white-space: nowrap;
+}
+
+.service-table td {
+  word-break: break-word;
+}
+
+.service-table .nowrap {
+  white-space: nowrap;
+}
+
+.service-table .cell-ellipsis {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.service-table .badge {
+  white-space: nowrap;
+}
+
+/* The actions cell opens a popover; clipping it to the cell width would cut
+   the menu off, so only the data cells get the ellipsis treatment. */
+.service-table .col-actions {
+  overflow: visible;
+}
+
 /* Secondary line inside a table cell or a form field. */
 .small {
   font-size: 12px;

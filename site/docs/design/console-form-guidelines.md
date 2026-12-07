@@ -135,6 +135,15 @@ the column gap (28px) then separates it from the neighbour. Without this the
 token overflowed its track and printed over the next column's value (the
 service image ran into the accelerator cell).
 
+**Data tables.** A list table declares its column widths (`table-layout:
+fixed` inside a `.table-scroll` wrapper) and its headers never wrap: a
+two-character label split across two lines is the symptom of a column count
+that does not match the rows, and of auto-layout squeezing every cell. The
+header and every row must line up column by column; content that does not fit
+is truncated with a tooltip (`cell-ellipsis`, `title`) instead of pushing the
+grid. A compact cell (topology mode + world size) keeps its full description in
+the tooltip.
+
 **Floating surfaces carry their own contrast.** A popover or dropdown floats
 over arbitrary page content, so its surface token is explicit and opaque
 (`--panel-solid`, never a translucent fallback: an undefined token fell back to
@@ -212,6 +221,9 @@ numbered sections: numbering three fields would add ceremony, not clarity.
   its option name/text keep at least 4.5:1 contrast against that surface both
   idle and hovered (the hover row must not inherit the global button's white
   text).
+- **AC15** A list table renders the same number of header and body columns,
+  keeps every column aligned within 1.5px, and no header wraps to a second
+  line at the baseline viewport (narrow windows scroll horizontally instead).
 
 ## 5. Implementation Notes
 
