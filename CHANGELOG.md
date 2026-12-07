@@ -1,3 +1,10 @@
+## [1.142.2](https://github.com/go-taas/go-taas/compare/v1.142.1...v1.142.2) (2026-12-07)
+
+
+### Bug Fixes
+
+* **nano:** refuse XNO amounts above the 128-bit raw ceiling ([75b4ecb](https://github.com/go-taas/go-taas/commit/75b4ecbb82570b273dca47bfab335e1362836fca))
+
 ## [1.142.1](https://github.com/go-taas/go-taas/compare/v1.142.0...v1.142.1) (2026-12-04)
 
 
