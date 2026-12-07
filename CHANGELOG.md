@@ -1,3 +1,15 @@
+# [1.144.0](https://github.com/go-taas/go-taas/compare/v1.143.2...v1.144.0) (2026-12-07)
+
+
+### Bug Fixes
+
+* **web:** keep the deployment-history actor on one line ([28cb481](https://github.com/go-taas/go-taas/commit/28cb4818c0eb65824b3a0d9838bf6b868c907b18))
+
+
+### Features
+
+* **web:** localize, widen and line-split the deployment history table ([a66815a](https://github.com/go-taas/go-taas/commit/a66815a8c181d590c06dff9834038ad728cb1693))
+
 ## [1.143.2](https://github.com/go-taas/go-taas/compare/v1.143.1...v1.143.2) (2026-12-07)
 
 
