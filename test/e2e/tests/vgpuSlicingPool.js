@@ -713,6 +713,27 @@ module.exports = {
           );
           browser.click('[data-testid="service-actions-' + serviceName + '"]');
           browser.waitForElementPresent('[data-testid="scale-' + serviceName + '"]', 10000, 'AC16: scale entry');
+          // The menu lives in a portal, so the table's scroll container can
+          // neither clip it nor grow a scrollbar for it.
+          browser.execute(function (name) {
+            const menu = document.querySelector(`[data-testid="service-actions-${name}-menu"]`);
+            const rect = menu.getBoundingClientRect();
+            const table = document.querySelector('[data-testid="services-table"]');
+            return {
+              portaled: menu.parentElement === document.body,
+              insideViewport:
+                rect.top >= 0 &&
+                rect.left >= 0 &&
+                rect.bottom <= window.innerHeight &&
+                rect.right <= window.innerWidth,
+              insideTable: table ? table.contains(menu) : false,
+            };
+          }, [serviceName], (res) => {
+            const v = res.value || {};
+            browser.assert.equal(v.portaled, true, 'AC16: actions menu is portaled to body');
+            browser.assert.equal(v.insideViewport, true, 'AC16: actions menu stays inside the viewport');
+            browser.assert.equal(v.insideTable, false, 'AC16: actions menu is not clipped by the table');
+          });
           browser.getAttribute('[data-testid="scale-' + serviceName + '"]', 'disabled', (res4) => {
             browser.assert.ok(res4.value !== null, 'AC16: scale disabled for a vGPU service');
           });

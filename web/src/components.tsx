@@ -1,6 +1,15 @@
 // Shared presentational components used across console pages.
 
-import { Component, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from 'react';
+import {
+  Component,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ErrorInfo,
+  type ReactNode,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { Check, Copy, DotsThreeVertical, WarningCircle, X } from '@phosphor-icons/react';
 import { navigate } from './router';
@@ -270,31 +279,69 @@ export function RowActionsMenu({
   testId?: string;
 }) {
   const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
+  const [position, setPosition] = useState<{ top: number; left: number } | null>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLUListElement>(null);
 
-  // Close on an outside click or Escape, like the language switcher; the menu
-  // therefore needs no "close" entry of its own.
+  // place computes the menu's viewport coordinates from the trigger. The menu
+  // is rendered in a portal on document.body, so no ancestor's overflow can
+  // clip it: a scroll container (a wide table, a panel) would otherwise cut
+  // the popover off and, worse, make its scroll box grow a scrollbar.
+  const place = useCallback(() => {
+    const button = trigger.current;
+    if (!button) return;
+    const rect = button.getBoundingClientRect();
+    const gap = 6;
+    const viewportPadding = 8;
+    const menuWidth = menu.current?.offsetWidth ?? 200;
+    const menuHeight = menu.current?.offsetHeight ?? 0;
+    const right = Math.min(
+      Math.max(viewportPadding, rect.right - menuWidth),
+      window.innerWidth - menuWidth - viewportPadding,
+    );
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const openUp = menuHeight > 0 && spaceBelow < menuHeight + gap && rect.top > menuHeight + gap;
+    const top = openUp ? rect.top - menuHeight - gap : rect.bottom + gap;
+    setPosition({ top: Math.max(viewportPadding, top), left: Math.max(viewportPadding, right) });
+  }, []);
+
+  // Position after the menu exists: offsetWidth/offsetHeight are only known
+  // once it is in the DOM, and a layout effect avoids a visible jump.
+  useLayoutEffect(() => {
+    if (open) place();
+  }, [open, place]);
+
   useEffect(() => {
     if (!open) return;
+    // Close on an outside click or Escape; reposition on scroll/resize so the
+    // menu keeps pointing at its trigger.
     const onPointerDown = (e: PointerEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+      const target = e.target as Node;
+      if (trigger.current?.contains(target) || menu.current?.contains(target)) return;
+      setOpen(false);
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setOpen(false);
     };
+    const reposition = () => place();
     document.addEventListener('pointerdown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
+    window.addEventListener('scroll', reposition, true);
+    window.addEventListener('resize', reposition);
     return () => {
       document.removeEventListener('pointerdown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('scroll', reposition, true);
+      window.removeEventListener('resize', reposition);
     };
-  }, [open]);
+  }, [open, place]);
 
   if (actions.length === 0) return null;
 
   return (
-    <div className="row-actions" ref={ref}>
+    <div className="row-actions">
       <button
+        ref={trigger}
         type="button"
         className="icon-button"
         data-testid={testId ?? 'row-actions'}
@@ -306,32 +353,44 @@ export function RowActionsMenu({
       >
         <DotsThreeVertical size={18} weight="bold" aria-hidden="true" />
       </button>
-      {open && (
-        <ul className="row-actions-menu" role="menu" data-testid={testId ? `${testId}-menu` : 'row-actions-menu'}>
-          {actions.map((action, i) => {
-            const previous = i > 0 ? actions[i - 1].group : undefined;
-            const separator = i > 0 && action.group !== previous;
-            return (
-              <li key={action.key} role="none" className={separator ? 'row-actions-separator' : undefined}>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className={action.danger ? 'row-actions-item danger' : 'row-actions-item'}
-                  data-testid={`${action.key}`}
-                  disabled={action.disabled}
-                  title={action.title}
-                  onClick={() => {
-                    setOpen(false);
-                    action.onClick();
-                  }}
-                >
-                  {action.label}
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      )}
+      {open &&
+        createPortal(
+          <ul
+            ref={menu}
+            className="row-actions-menu"
+            role="menu"
+            data-testid={testId ? `${testId}-menu` : 'row-actions-menu'}
+            style={
+              position
+                ? { position: 'fixed', top: position.top, left: position.left, right: 'auto' }
+                : { position: 'fixed', visibility: 'hidden' }
+            }
+          >
+            {actions.map((action, i) => {
+              const previous = i > 0 ? actions[i - 1].group : undefined;
+              const separator = i > 0 && action.group !== previous;
+              return (
+                <li key={action.key} role="none" className={separator ? 'row-actions-separator' : undefined}>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={action.danger ? 'row-actions-item danger' : 'row-actions-item'}
+                    data-testid={`${action.key}`}
+                    disabled={action.disabled}
+                    title={action.title}
+                    onClick={() => {
+                      setOpen(false);
+                      action.onClick();
+                    }}
+                  >
+                    {action.label}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>,
+          document.body,
+        )}
     </div>
   );
 }
