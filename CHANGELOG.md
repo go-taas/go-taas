@@ -1,3 +1,10 @@
+## [1.143.2](https://github.com/go-taas/go-taas/compare/v1.143.1...v1.143.2) (2026-12-07)
+
+
+### Bug Fixes
+
+* **infer:** record the operator, not the organization, in deployment history ([51f11b3](https://github.com/go-taas/go-taas/commit/51f11b38fb2adb6a3b416b4bf505a5d48a13ff53))
+
 ## [1.143.1](https://github.com/go-taas/go-taas/compare/v1.143.0...v1.143.1) (2026-12-07)
 
 
