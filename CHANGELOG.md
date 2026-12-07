@@ -1,3 +1,10 @@
+# [1.145.0](https://github.com/go-taas/go-taas/compare/v1.144.2...v1.145.0) (2026-12-07)
+
+
+### Features
+
+* **quota:** enforce TPM, concurrency and input-token limits in the data plane ([9598789](https://github.com/go-taas/go-taas/commit/9598789b13ecbfe3910658106ce3c2eedddcf4a0))
+
 ## [1.144.2](https://github.com/go-taas/go-taas/compare/v1.144.1...v1.144.2) (2026-12-07)
 
 
