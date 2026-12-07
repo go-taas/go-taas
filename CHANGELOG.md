@@ -1,3 +1,11 @@
+## [1.144.1](https://github.com/go-taas/go-taas/compare/v1.144.0...v1.144.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* **gateway:** reject streams that opt out of usage metering ([0ec3602](https://github.com/go-taas/go-taas/commit/0ec360292bf44b4a8deaa6f73822f367455fa627))
+* **security:** close gateway authz and metering bypasses, guard webhook SSRF ([a22b9b8](https://github.com/go-taas/go-taas/commit/a22b9b86cd560a1d7bbc44de82ed13f80e9d92dc))
+
 # [1.144.0](https://github.com/go-taas/go-taas/compare/v1.143.2...v1.144.0) (2026-12-07)
 
 
