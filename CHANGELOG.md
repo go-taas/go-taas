@@ -1,3 +1,10 @@
+# [1.146.0](https://github.com/go-taas/go-taas/compare/v1.145.0...v1.146.0) (2026-12-07)
+
+
+### Features
+
+* **console:** expose TPM and input-token quota dimensions ([4f29b29](https://github.com/go-taas/go-taas/commit/4f29b2924949c270f3de9b465f55bae694f33c5b))
+
 # [1.145.0](https://github.com/go-taas/go-taas/compare/v1.144.2...v1.145.0) (2026-12-07)
 
 
