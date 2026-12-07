@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -142,6 +143,33 @@ func TestCreateProviderValidation(t *testing.T) {
 			_, err := svc.CreateProvider(ctx, tc.req)
 			require.Error(t, err)
 			assert.Equal(t, tc.code, apierrors.CodeOf(err))
+		})
+	}
+}
+
+// TestCreateProviderAcceptsPresetTypes pins the provider catalogue: every
+// named provider the console offers (Kimi, Qwen, GLM, Doubao, MiniMax,
+// Baichuan, Yi, StepFun, SiliconFlow, Groq) is a valid type, because each one
+// exposes an OpenAI-compatible endpoint the proxy can forward to unchanged.
+func TestCreateProviderAcceptsPresetTypes(t *testing.T) {
+	svc, _ := newProviderSvc(t)
+	ctx := context.Background()
+
+	types := []string{
+		TypeDeepSeek, TypeOpenAI, TypeKimi, TypeQwen, TypeZhipu, TypeDoubao,
+		TypeMiniMax, TypeBaichuan, TypeYi, TypeStepFun, TypeSiliconFl, TypeGroq,
+		TypeOpenAICompatible,
+	}
+	for _, providerType := range types {
+		t.Run(providerType, func(t *testing.T) {
+			resp, err := svc.CreateProvider(ctx, &providerv1.CreateProviderRequest{
+				Name:    "preset-" + strings.ReplaceAll(providerType, "_", "-"),
+				Type:    providerType,
+				BaseUrl: "https://api.example.com/v1",
+				ApiKey:  "sk-abcdef123456",
+			})
+			require.NoError(t, err)
+			assert.Equal(t, providerType, resp.GetProvider().GetType())
 		})
 	}
 }

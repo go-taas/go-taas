@@ -104,13 +104,15 @@ go-taas 的目录今天**只描述自托管模型**。`RegisterModelRequest`（`
 
 ### FR1 — 提供方注册表
 
-- **FR1.1** `ListProviders`（`GET /api/v1/admin/providers`）返回已注册提供方，每个带 `provider_id`、`name`、`type`（`deepseek` / `openai` / `openai_compatible`）、`base_url`、`enabled`、`request_timeout_seconds`、`extra_header_names[]`（仅名称）、`api_key_hint`（掩码，如 `••••3f9a`）、`last_probe`（FR3.5）、`upstream_model_count`、`published_model_count` 与 `created_at` / `updated_at`。支持 `page_size` / `page_token` 分页、`name` 搜索，以及 `type` / `enabled` / `probe_status` 过滤。
-- **FR1.2** `CreateProvider`（`POST /api/v1/admin/providers`）创建提供方，字段为 **名称**（必填）、**类型**（必填，∈ `{deepseek, openai, openai_compatible}`）、**Base URL**（必填）、**API Key**（创建时必填）、**启用**（可选，默认 `false`）、**请求超时**（可选，秒，默认 `10`，范围 `1`–`120`），以及可选 **额外请求头**（字符串 map）。返回创建的提供方（带掩码提示，绝不返回 Key）。
+- **FR1.1** `ListProviders`（`GET /api/v1/admin/providers`）返回已注册提供方，每个带 `provider_id`、`name`、`type`（`deepseek`、`openai`、`kimi`、`qwen`、`zhipu`、`doubao`、`minimax`、`baichuan`、`yi`、`stepfun`、`siliconflow`、`groq` 或 `openai_compatible`）、`base_url`、`enabled`、`request_timeout_seconds`、`extra_header_names[]`（仅名称）、`api_key_hint`（掩码，如 `••••3f9a`）、`last_probe`（FR3.5）、`upstream_model_count`、`published_model_count` 与 `created_at` / `updated_at`。支持 `page_size` / `page_token` 分页、`name` 搜索，以及 `type` / `enabled` / `probe_status` 过滤。
+- **FR1.2** `CreateProvider`（`POST /api/v1/admin/providers`）创建提供方，字段为 **名称**（必填）、**类型**（必填，∈ `{deepseek, openai, kimi, qwen, zhipu, doubao, minimax, baichuan, yi, stepfun, siliconflow, groq, openai_compatible}`）、**Base URL**（必填）、**API Key**（创建时必填）、**启用**（可选，默认 `false`）、**请求超时**（可选，秒，默认 `10`，范围 `1`–`120`），以及可选 **额外请求头**（字符串 map）。返回创建的提供方（带掩码提示，绝不返回 Key）。
 - **FR1.3** `GetProvider`（`GET /api/v1/admin/providers/{provider_id}`）返回一个提供方，掩码字段同 FR1.1。未知 id 返回 **13001 `CodeProviderNotFound`**。
 - **FR1.4** `UpdateProvider`（`PATCH /api/v1/admin/providers/{provider_id}`）编辑可变字段（**名称**、**类型**、**Base URL**、**启用**、**请求超时**、**额外请求头**）。**API Key 可选**：省略或为空表示**保留既有凭据**；非空则**轮换**它（FR2.3）。
 - **FR1.5** `DeleteProvider`（`DELETE /api/v1/admin/providers/{provider_id}`）移除提供方及其策展的上游模型。当任一模型已发布时**被阻止** —— 调用返回 **13016 `CodeProviderInUse`**，且 UI 禁用该操作（FR7.4）。
 - **FR1.6** 校验：**名称**必填，1–64 字符，模式 `^[a-z0-9][a-z0-9-]*$`，且在提供方间唯一 —— 非法值返回 **13003 `CodeProviderNameInvalid`**，重复返回 **13002 `CodeProviderNameConflict`**。**类型**超出三个取值返回 **13005 `CodeProviderTypeInvalid`**。**Base URL** 必须是带 host 的绝对 `http(s)` URL —— 否则 **13004 `CodeProviderBaseURLInvalid`**。**请求超时**超出 `1`–`120` 返回 **13010 `CodeProviderModelInvalid`**（非 Key 标量字段复用通用字段校验码；逐字段精确代码由架构师选择）。创建时缺失 **API Key** 返回 **13006 `CodeProviderAPIKeyRequired`**。
-- **FR1.7** 所有提供方变更均审计（`provider.created`、`provider.updated`、`provider.deleted`、`provider.key_rotated`、`provider.enabled`、`provider.disabled`），带操作者。API Key 绝不写入任何审计记录。
+- **FR1.7** 具名类型是控制台与校验层的便利，不是逐提供方协议：所有类型都使用同一套 OpenAI chat-completions 契约 + Bearer Key，代理原样转发请求；因此新增一个常见提供方 = 增加一条预设 + 对应类型，无需翻译层。
+- **FR1.8** 控制台创建对话框按分组（国内厂商 / 国际厂商 / 自定义）列出常见提供方；选中后自动填入该提供方官方公布的 OpenAI 兼容端点、显示 Key 形态提示并链接官方文档。操作者手工修改过的端点不会被后续切换类型覆盖。
+- **FR1.9** 所有提供方变更均审计（`provider.created`、`provider.updated`、`provider.deleted`、`provider.key_rotated`、`provider.enabled`、`provider.disabled`），带操作者。API Key 绝不写入任何审计记录。
 
 ### FR2 — API Key 处理
 
@@ -238,7 +240,7 @@ go-taas 的目录今天**只描述自托管模型**。`RegisterModelRequest`（`
 | 字段 | 类型 | 必填 | 校验 | 错误文案 |
 | --- | --- | --- | --- | --- |
 | 名称 | 文本 | 是 | 1–64 字符，`^[a-z0-9][a-z0-9-]*$`，唯一 | "Enter a lowercase name (letters, digits, `-`)." (13003) / "A provider with this name already exists." (13002) |
-| 类型 | 选择（`deepseek`、`openai`、`openai_compatible`） | 是 | 三者之一 | "Select a supported provider type." (13005) |
+| 类型 | 分组下拉（`deepseek`、`openai`、`kimi`、`qwen`、`zhipu`、`doubao`、`minimax`、`baichuan`、`yi`、`stepfun`、`siliconflow`、`groq`、`openai_compatible`） | 是 | 预设之一 | "Select a supported provider type." (13005) |
 | Base URL | 文本 | 是 | 带 host 的绝对 `http(s)` URL | "Enter a valid absolute URL (https://…)." (13004) |
 | API Key | 密码（只写） | 创建时是，编辑时否 | 创建时非空 | "Enter the provider API key." (13006) |
 | 启用 | 开关 | 否 | — | 探测警告："Credentials were rejected — fix or rotate the key, then test again."（阻止启用，FR7.1） |
@@ -466,6 +468,7 @@ sequenceDiagram
 | --- | --- | --- |
 | AC1 | `/admin/providers` 渲染提供方表，含名称、类型、Base URL、状态、启用、模型与最近检查列，并支持搜索、类型/状态/启用过滤、排序与分页 | Nightwatch E2E |
 | AC2 | 创建对话框校验名称格式 + 唯一性、类型、绝对 base URL、必填 API Key、超时范围与请求头名称，显示指定错误文案；合法提交新增一行，带掩码 Key 提示与状态 **Not checked** | Nightwatch E2E |
+| AC2b | 创建对话框分组列出常见提供方（Kimi、通义千问、智谱 GLM、豆包、MiniMax、百川、零一万物、阶跃星辰、硅基流动、Groq），选中后自动填入官方 OpenAI 兼容端点并给出文档链接，再次切换类型不会覆盖手工输入的端点；服务端接受全部预设类型，未知类型仍返回 **13005** | 单测 + Nightwatch E2E |
 | AC3 | API Key 只写：创建后与轮换后 Key 从不返回或显示 —— 只显示掩码提示（`••••xxxx`）；以空 Key 编辑保留凭据且提示不变 | FVT + Nightwatch E2E |
 | AC4 | **探测状态**：测试一个可达但拒绝凭据的端点（真实 DeepSeek 端点，或返回 `401` 的 mock）渲染 **`Credentials rejected`**（`unauthorized`）与 HTTP 401 —— **绝不** 为 `Unreachable`。可用的 OpenAI 兼容端点渲染 **`Reachable`**（`ok`）与 HTTP 200 及延迟。指向不可路由主机的提供方渲染 **`Unreachable`**（`unreachable`）与 HTTP 0。对从未测试过的提供方调用 `TestProvider` 存储 `unknown` | FVT + Nightwatch E2E |
 | AC5 | 上游模型表支持添加（校验上游 id 必填、唯一与上下文窗口边界）、编辑与移除；重复上游 id 以指定文案拒绝；**已发布**行不可移除（操作禁用 + API 以 **13016** 拒绝） | Nightwatch E2E + FVT |

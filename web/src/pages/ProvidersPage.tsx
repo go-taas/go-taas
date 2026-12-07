@@ -50,12 +50,134 @@ interface ProviderListResponse {
 
 const PAGE_SIZE = 20;
 const POLL_MS = 30_000;
-const PROVIDER_TYPES = ['deepseek', 'openai', 'openai_compatible'];
-const TYPE_LABELS: Record<string, string> = {
-  deepseek: 'DeepSeek',
-  openai: 'OpenAI',
-  openai_compatible: 'OpenAI-compatible',
+
+// ProviderPreset is what the console knows about a common provider before the
+// operator types anything: its display name, the OpenAI-compatible endpoint
+// its docs publish, where those docs live, and the key shape. Every preset
+// speaks the same chat-completions contract, so the proxy needs no per-provider
+// translation — a new common provider is one entry here plus the type in
+// services/provider.
+interface ProviderPreset {
+  label: string;
+  baseUrl: string;
+  docsUrl: string;
+  keyHint: string;
+  group: 'domestic' | 'global' | 'custom';
+}
+
+export const PROVIDER_PRESETS: Record<string, ProviderPreset> = {
+  deepseek: {
+    label: 'DeepSeek',
+    baseUrl: 'https://api.deepseek.com/v1',
+    docsUrl: 'https://api-docs.deepseek.com',
+    keyHint: 'sk-…',
+    group: 'domestic',
+  },
+  kimi: {
+    label: 'Kimi（月之暗面）',
+    baseUrl: 'https://api.moonshot.cn/v1',
+    docsUrl: 'https://platform.moonshot.cn/docs',
+    keyHint: 'sk-…',
+    group: 'domestic',
+  },
+  qwen: {
+    label: '通义千问（阿里云百炼）',
+    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    docsUrl: 'https://help.aliyun.com/zh/model-studio/',
+    keyHint: 'sk-…',
+    group: 'domestic',
+  },
+  zhipu: {
+    label: '智谱 GLM',
+    baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+    docsUrl: 'https://open.bigmodel.cn/dev/api',
+    keyHint: '…',
+    group: 'domestic',
+  },
+  doubao: {
+    label: '豆包（火山方舟）',
+    baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
+    docsUrl: 'https://www.volcengine.com/docs/82379',
+    keyHint: 'ARK API Key',
+    group: 'domestic',
+  },
+  minimax: {
+    label: 'MiniMax',
+    baseUrl: 'https://api.minimax.chat/v1',
+    docsUrl: 'https://platform.minimaxi.com/document',
+    keyHint: 'eyJ…',
+    group: 'domestic',
+  },
+  baichuan: {
+    label: '百川智能',
+    baseUrl: 'https://api.baichuan-ai.com/v1',
+    docsUrl: 'https://platform.baichuan-ai.com/docs',
+    keyHint: 'sk-…',
+    group: 'domestic',
+  },
+  yi: {
+    label: '零一万物 (Yi)',
+    baseUrl: 'https://api.lingyiwanwu.com/v1',
+    docsUrl: 'https://platform.lingyiwanwu.com/docs',
+    keyHint: 'sk-…',
+    group: 'domestic',
+  },
+  stepfun: {
+    label: '阶跃星辰 (StepFun)',
+    baseUrl: 'https://api.stepfun.com/v1',
+    docsUrl: 'https://platform.stepfun.com/docs',
+    keyHint: 'sk-…',
+    group: 'domestic',
+  },
+  siliconflow: {
+    label: '硅基流动 (SiliconFlow)',
+    baseUrl: 'https://api.siliconflow.cn/v1',
+    docsUrl: 'https://docs.siliconflow.cn',
+    keyHint: 'sk-…',
+    group: 'domestic',
+  },
+  openai: {
+    label: 'OpenAI',
+    baseUrl: 'https://api.openai.com/v1',
+    docsUrl: 'https://platform.openai.com/docs',
+    keyHint: 'sk-…',
+    group: 'global',
+  },
+  groq: {
+    label: 'Groq',
+    baseUrl: 'https://api.groq.com/openai/v1',
+    docsUrl: 'https://console.groq.com/docs',
+    keyHint: 'gsk_…',
+    group: 'global',
+  },
+  openai_compatible: {
+    label: 'OpenAI-compatible',
+    baseUrl: '',
+    docsUrl: '',
+    keyHint: 'sk-…',
+    group: 'custom',
+  },
 };
+
+const PROVIDER_TYPES = Object.keys(PROVIDER_PRESETS);
+const TYPE_LABELS: Record<string, string> = Object.fromEntries(
+  PROVIDER_TYPES.map((key) => [key, PROVIDER_PRESETS[key].label]),
+);
+// The create form groups the options so the common providers are findable
+// instead of one long alphabetical list.
+const PROVIDER_GROUPS: Array<{
+  key: ProviderPreset['group'];
+  labelKey: string;
+  types: string[];
+}> = [
+  { key: 'domestic', labelKey: 'providers.groupDomestic', types: [] },
+  { key: 'global', labelKey: 'providers.groupGlobal', types: [] },
+  { key: 'custom', labelKey: 'providers.groupCustom', types: [] },
+];
+for (const key of PROVIDER_TYPES) {
+  const group = PROVIDER_GROUPS.find((g) => g.key === PROVIDER_PRESETS[key].group);
+  group?.types.push(key);
+}
 const PROBE_STATUSES = ['unknown', 'ok', 'unauthorized', 'unreachable', 'error'];
 const PROBE_LABEL_KEYS: Record<string, string> = {
   unknown: 'providers.status.unknown',
@@ -594,12 +716,32 @@ export default function ProvidersPage() {
                   id="provider-form-type"
                   data-testid="provider-form-type"
                   value={form.type}
-                  onChange={(e) => setForm({ ...form, type: e.target.value })}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    // Choosing a known provider defaults the endpoint to its
+                    // published OpenAI-compatible URL. A base URL the
+                    // operator typed (or a custom provider's) is never
+                    // overwritten.
+                    const nextPreset = PROVIDER_PRESETS[next];
+                    const previousPreset = PROVIDER_PRESETS[form.type];
+                    const current = form.baseUrl.trim();
+                    const autoFill =
+                      !current || (previousPreset !== undefined && current === previousPreset.baseUrl);
+                    setForm({
+                      ...form,
+                      type: next,
+                      baseUrl: autoFill ? nextPreset?.baseUrl || '' : form.baseUrl,
+                    });
+                  }}
                 >
-                  {PROVIDER_TYPES.map((v) => (
-                    <option key={v} value={v}>
-                      {TYPE_LABELS[v]}
-                    </option>
+                  {PROVIDER_GROUPS.filter((group) => group.types.length > 0).map((group) => (
+                    <optgroup key={group.key} label={t(group.labelKey)}>
+                      {group.types.map((v) => (
+                        <option key={v} value={v}>
+                          {TYPE_LABELS[v]}
+                        </option>
+                      ))}
+                    </optgroup>
                   ))}
                 </select>
               </div>
@@ -616,6 +758,19 @@ export default function ProvidersPage() {
                   placeholder={t('providers.placeholderBaseUrl')}
                   onChange={(e) => setForm({ ...form, baseUrl: e.target.value })}
                 />
+                {PROVIDER_PRESETS[form.type]?.baseUrl && (
+                  <div className="field-hint" data-testid="provider-endpoint-hint">
+                    {t('providers.presetEndpointHint')}{' '}
+                    <a
+                      href={PROVIDER_PRESETS[form.type].docsUrl}
+                      target="_blank"
+                      rel="noreferrer noopener"
+                      data-testid="provider-docs-link"
+                    >
+                      {t('providers.officialDocs')}
+                    </a>
+                  </div>
+                )}
               </div>
               <div className="form-field full">
                 <FieldLabel
@@ -628,7 +783,11 @@ export default function ProvidersPage() {
                   type="password"
                   data-testid="provider-form-api-key"
                   value={form.apiKey}
-                  placeholder={editing ? t('providers.placeholderApiKeyKeep') : 'sk-…'}
+                  placeholder={
+                    editing
+                      ? t('providers.placeholderApiKeyKeep')
+                      : PROVIDER_PRESETS[form.type]?.keyHint || 'sk-…'
+                  }
                   onChange={(e) => setForm({ ...form, apiKey: e.target.value })}
                 />
                 {editing && (

@@ -458,6 +458,45 @@ module.exports = {
     });
   },
 
+  // ---- AC2: the create dialog offers the common providers ----
+
+  'AC2: the create dialog offers common providers and prefills their endpoint': function (browser) {
+    const org = browser.globals.orgA;
+    setOrgKeys(browser, org);
+    browser.url(browser.globals.baseUrl + '/admin/providers');
+    browser.waitForElementPresent('[data-testid="provider-add"]', 20000, 'AC2p: Add provider action');
+    browser.click('[data-testid="provider-add"]');
+    browser.waitForElementPresent('[data-testid="provider-dialog"]', 10000, 'AC2p: create dialog');
+
+    // The common providers are offered, each with its own option.
+    browser.execute(function () {
+      const select = document.querySelector('[data-testid="provider-form-type"]');
+      return [...select.options].map((o) => o.value);
+    }, [], (res) => {
+      const values = res.value || [];
+      for (const type of ['kimi', 'qwen', 'zhipu', 'doubao', 'minimax', 'baichuan', 'yi', 'stepfun', 'siliconflow', 'groq']) {
+        browser.assert.ok(values.includes(type), `AC2p: provider type ${type} is offered`);
+      }
+    });
+
+    // Choosing Kimi prefills its published OpenAI-compatible endpoint and
+    // points at the official docs.
+    browser.setValue('[data-testid="provider-form-type"]', 'kimi');
+    browser.getValue('[data-testid="provider-form-base-url"]', (res) => {
+      browser.assert.equal(res.value, 'https://api.moonshot.cn/v1', 'AC2p: Kimi endpoint prefilled');
+    });
+    browser.assert.elementPresent('[data-testid="provider-docs-link"]', 'AC2p: official docs link');
+    browser.assert.elementPresent('[data-testid="provider-endpoint-hint"]', 'AC2p: preset hint');
+
+    // An operator-edited endpoint is never overwritten by a later type change.
+    browser.setValue('[data-testid="provider-form-base-url"]', 'https://custom.example.com/v1');
+    browser.setValue('[data-testid="provider-form-type"]', 'qwen');
+    browser.getValue('[data-testid="provider-form-base-url"]', (res) => {
+      browser.assert.equal(res.value, 'https://custom.example.com/v1', 'AC2p: custom endpoint preserved');
+    });
+    browser.click('[data-testid="provider-form-cancel"]');
+  },
+
   // ---- AC2 / AC3: create dialog validation + masked, write-only key ----
 
   'AC2/AC3: the create dialog validates fields and creates a masked provider': function (browser) {

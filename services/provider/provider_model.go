@@ -15,9 +15,28 @@ import (
 )
 
 // Provider type values (design FR1.2).
+//
+// Every type speaks the OpenAI chat-completions contract with a bearer key:
+// the platform's proxy forwards the request unchanged, so a provider is
+// "supported" by naming it and defaulting the console to its OpenAI-compatible
+// endpoint. The named types exist so the console can offer the common
+// providers with their own endpoint and documentation instead of asking the
+// operator to look them up.
 const (
-	TypeDeepSeek         = "deepseek"
-	TypeOpenAI           = "openai"
+	TypeDeepSeek  = "deepseek"
+	TypeOpenAI    = "openai"
+	TypeKimi      = "kimi"
+	TypeQwen      = "qwen"
+	TypeZhipu     = "zhipu"
+	TypeDoubao    = "doubao"
+	TypeMiniMax   = "minimax"
+	TypeBaichuan  = "baichuan"
+	TypeYi        = "yi"
+	TypeStepFun   = "stepfun"
+	TypeSiliconFl = "siliconflow"
+	TypeGroq      = "groq"
+	// TypeOpenAICompatible is the catch-all for any other OpenAI-compatible
+	// endpoint.
 	TypeOpenAICompatible = "openai_compatible"
 )
 
@@ -147,10 +166,12 @@ func (m *StringMap) Scan(src any) error {
 	}
 }
 
-// validProviderType reports whether t is one of the three supported types.
+// validProviderType reports whether t is a supported provider type.
 func validProviderType(t string) bool {
 	switch t {
-	case TypeDeepSeek, TypeOpenAI, TypeOpenAICompatible:
+	case TypeDeepSeek, TypeOpenAI, TypeKimi, TypeQwen, TypeZhipu, TypeDoubao,
+		TypeMiniMax, TypeBaichuan, TypeYi, TypeStepFun, TypeSiliconFl, TypeGroq,
+		TypeOpenAICompatible:
 		return true
 	default:
 		return false
