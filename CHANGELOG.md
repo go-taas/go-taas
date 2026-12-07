@@ -1,3 +1,10 @@
+## [1.144.2](https://github.com/go-taas/go-taas/compare/v1.144.1...v1.144.2) (2026-12-07)
+
+
+### Bug Fixes
+
+* **helm:** cache-bust the gateway plugin artifact URL ([4d409e7](https://github.com/go-taas/go-taas/commit/4d409e781467c582382595bbe427ad73e8233486))
+
 ## [1.144.1](https://github.com/go-taas/go-taas/compare/v1.144.0...v1.144.1) (2026-12-07)
 
 
