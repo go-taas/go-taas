@@ -15,13 +15,19 @@ const PAGE_SIZE = 20;
 
 // The tier presets (feature #51, AD17): UI constants, not a data model.
 const PRESETS: Record<string, { label: string; values: Record<string, string> }> = {
-  default: { label: 'quota.preset.default', values: { maxConcurrentRequests: '0', maxBatchJobsPerDay: '0', maxOutputTokensPerRequest: '0' } },
-  starter: { label: 'quota.preset.starter', values: { maxConcurrentRequests: '10', maxBatchJobsPerDay: '5', maxOutputTokensPerRequest: '4096' } },
-  growth: { label: 'quota.preset.growth', values: { maxConcurrentRequests: '50', maxBatchJobsPerDay: '50', maxOutputTokensPerRequest: '8192' } },
-  enterprise: { label: 'quota.preset.enterprise', values: { maxConcurrentRequests: '200', maxBatchJobsPerDay: '500', maxOutputTokensPerRequest: '16384' } },
+  default: { label: 'quota.preset.default', values: { maxConcurrentRequests: '0', maxBatchJobsPerDay: '0', maxOutputTokensPerRequest: '0', maxTokensPerMinute: '0', maxInputTokens: '0' } },
+  starter: { label: 'quota.preset.starter', values: { maxConcurrentRequests: '10', maxBatchJobsPerDay: '5', maxOutputTokensPerRequest: '4096', maxTokensPerMinute: '200000', maxInputTokens: '4096' } },
+  growth: { label: 'quota.preset.growth', values: { maxConcurrentRequests: '50', maxBatchJobsPerDay: '50', maxOutputTokensPerRequest: '8192', maxTokensPerMinute: '1000000', maxInputTokens: '8192' } },
+  enterprise: { label: 'quota.preset.enterprise', values: { maxConcurrentRequests: '200', maxBatchJobsPerDay: '500', maxOutputTokensPerRequest: '16384', maxTokensPerMinute: '5000000', maxInputTokens: '16384' } },
 };
 
-const DIMENSIONS = ['maxConcurrentRequests', 'maxBatchJobsPerDay', 'maxOutputTokensPerRequest'] as const;
+const DIMENSIONS = [
+  'maxConcurrentRequests',
+  'maxBatchJobsPerDay',
+  'maxOutputTokensPerRequest',
+  'maxTokensPerMinute',
+  'maxInputTokens',
+] as const;
 
 export default function QuotasPage() {
   const api = useApi();
@@ -125,6 +131,8 @@ export default function QuotasPage() {
               <th>{t('quota.colConcurrency')}</th>
               <th>{t('quota.colBatch')}</th>
               <th>{t('quota.colTokenCap')}</th>
+              <th>{t('quota.colTpm')}</th>
+              <th>{t('quota.colInput')}</th>
               <th>{t('quota.colUpdated')}</th>
               <th>{t('quota.colUpdatedBy')}</th>
               <th className="col-actions">{t('common.actions')}</th>
@@ -148,6 +156,12 @@ export default function QuotasPage() {
                   </td>
                   <td data-testid={`quota-token-cap-${q.organizationId}`}>
                     {limitOrUnlimited(q.maxOutputTokensPerRequest, t('common.unlimited'))}
+                  </td>
+                  <td data-testid={`quota-tpm-${q.organizationId}`}>
+                    {limitOrUnlimited(q.maxTokensPerMinute, t('common.unlimited'))}
+                  </td>
+                  <td data-testid={`quota-input-${q.organizationId}`}>
+                    {limitOrUnlimited(q.maxInputTokens, t('common.unlimited'))}
                   </td>
                   <td data-testid={`quota-updated-${q.organizationId}`}>
                     {q.updatedAt && q.updatedAt !== '0' ? formatTime(q.updatedAt) : '—'}
@@ -227,6 +241,8 @@ function QuotaEditDialog({
     maxConcurrentRequests: row.quota.maxConcurrentRequests,
     maxBatchJobsPerDay: row.quota.maxBatchJobsPerDay,
     maxOutputTokensPerRequest: row.quota.maxOutputTokensPerRequest,
+    maxTokensPerMinute: row.quota.maxTokensPerMinute,
+    maxInputTokens: row.quota.maxInputTokens,
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
@@ -242,6 +258,8 @@ function QuotaEditDialog({
       maxConcurrentRequests: [1, 10000],
         maxBatchJobsPerDay: [1, 10000],
       maxOutputTokensPerRequest: [64, 32768],
+      maxTokensPerMinute: [1, 10000000],
+      maxInputTokens: [1, 1000000],
     };
     for (const dim of DIMENSIONS) {
       const v = parseInt(values[dim], 10);

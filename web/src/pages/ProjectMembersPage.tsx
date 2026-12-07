@@ -344,6 +344,8 @@ export function MemberQuotaDialog({
   const [maxConcurrent, setMaxConcurrent] = useState('0');
   const [maxBatch, setMaxBatch] = useState('0');
   const [maxTokens, setMaxTokens] = useState('0');
+  const [maxTpm, setMaxTpm] = useState('0');
+  const [maxInput, setMaxInput] = useState('0');
   const [maxSpend, setMaxSpend] = useState('0');
   const [effective, setEffective] = useState<Record<string, string> | null>(null);
   // spent/remaining is the member's consumption in this project, so a budget
@@ -367,6 +369,8 @@ export function MemberQuotaDialog({
         setMaxConcurrent(String(row.maxConcurrentRequests || '0'));
         setMaxBatch(String(row.maxBatchJobsPerDay || '0'));
         setMaxTokens(String(row.maxOutputTokensPerRequest || '0'));
+        setMaxTpm(String(row.maxTokensPerMinute || '0'));
+        setMaxInput(String(row.maxInputTokens || '0'));
         setMaxSpend(String(row.monthlySpendLimitCents || '0'));
         setSpent(String(row.spentThisCycleCents || '0'));
         const eff = row.effective as unknown as Record<string, string> | undefined;
@@ -392,6 +396,8 @@ export function MemberQuotaDialog({
           maxConcurrentRequests: Number(maxConcurrent || 0),
           maxBatchJobsPerDay: Number(maxBatch || 0),
           maxOutputTokensPerRequest: Number(maxTokens || 0),
+          maxTokensPerMinute: Number(maxTpm || 0),
+          maxInputTokens: Number(maxInput || 0),
           monthlySpendLimitCents: Number(maxSpend || 0),
         },
       );
@@ -434,6 +440,16 @@ export function MemberQuotaDialog({
             disabled={loading} onChange={(e) => setMaxTokens(e.target.value)} />
         </label>
         <label>
+          {t('memberQuota.tpm')}
+          <input data-testid="member-quota-tpm" value={maxTpm}
+            disabled={loading} onChange={(e) => setMaxTpm(e.target.value)} />
+        </label>
+        <label>
+          {t('memberQuota.input')}
+          <input data-testid="member-quota-input" value={maxInput}
+            disabled={loading} onChange={(e) => setMaxInput(e.target.value)} />
+        </label>
+        <label>
           {t('memberQuota.spend')}
           <input data-testid="member-quota-spend" value={maxSpend}
             disabled={loading} onChange={(e) => setMaxSpend(e.target.value)} />
@@ -451,6 +467,8 @@ export function MemberQuotaDialog({
           <p className="muted" data-testid="member-quota-effective">
             {t('memberQuota.effective', {
               concurrent: effective.maxConcurrentRequests || '0',
+              tpm: effective.maxTokensPerMinute || '0',
+              input: effective.maxInputTokens || '0',
               spend: effective.monthlySpendLimitCents || '0',
             })}
           </p>

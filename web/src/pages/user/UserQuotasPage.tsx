@@ -49,7 +49,9 @@ export default function UserQuotasPage() {
     !quota ||
     (parseInt(quota.maxConcurrentRequests, 10) === 0 &&
       parseInt(quota.maxBatchJobsPerDay, 10) === 0 &&
-      parseInt(quota.maxOutputTokensPerRequest, 10) === 0);
+      parseInt(quota.maxOutputTokensPerRequest, 10) === 0 &&
+      parseInt(quota.maxTokensPerMinute || '0', 10) === 0 &&
+      parseInt(quota.maxInputTokens || '0', 10) === 0);
   const allUnlimited = q && effectiveUnlimited(effective) && effectiveUnlimited(q);
 
   // A project budget the member did not set themselves inherits the value the
@@ -97,6 +99,8 @@ export default function UserQuotasPage() {
             <QuotaDimensionCard dimension="concurrent_requests" quota={q} usage={u!} />
             <QuotaDimensionCard dimension="batch_jobs_today" quota={q} usage={u!} />
             <QuotaDimensionCard dimension="output_tokens_per_request" quota={q} usage={u!} />
+            <QuotaDimensionCard dimension="tokens_per_minute" quota={q} usage={u!} />
+            <QuotaDimensionCard dimension="input_tokens" quota={q} usage={u!} />
           </div>
           {mailto && (
             <a className="button" data-testid="quota-request-increase" href={mailto}>
@@ -119,6 +123,8 @@ export default function UserQuotasPage() {
                 <QuotaDimensionCard dimension="concurrent_requests" quota={personal} label={t('quota.personalLabel')} />
                 <QuotaDimensionCard dimension="batch_jobs_today" quota={personal} label={t('quota.personalLabel')} />
                 <QuotaDimensionCard dimension="output_tokens_per_request" quota={personal} label={t('quota.personalLabel')} />
+                <QuotaDimensionCard dimension="tokens_per_minute" quota={personal} label={t('quota.personalLabel')} />
+                <QuotaDimensionCard dimension="input_tokens" quota={personal} label={t('quota.personalLabel')} />
               </div>
             </>
           )}
@@ -129,6 +135,8 @@ export default function UserQuotasPage() {
                 <QuotaDimensionCard dimension="concurrent_requests" quota={effective} label={t('quota.effectiveLabel')} />
                 <QuotaDimensionCard dimension="batch_jobs_today" quota={effective} label={t('quota.effectiveLabel')} />
                 <QuotaDimensionCard dimension="output_tokens_per_request" quota={effective} label={t('quota.effectiveLabel')} />
+                <QuotaDimensionCard dimension="tokens_per_minute" quota={effective} label={t('quota.effectiveLabel')} />
+                <QuotaDimensionCard dimension="input_tokens" quota={effective} label={t('quota.effectiveLabel')} />
               </div>
             </>
           )}
@@ -141,6 +149,8 @@ export default function UserQuotasPage() {
                   <tr>
                     <th>{t('quota.colProject')}</th>
                     <th>{t('quota.colConcurrent')}</th>
+                    <th>{t('quota.colTpm')}</th>
+                    <th>{t('quota.colInput')}</th>
                     <th>{t('quota.colSpend')}</th>
                     <th>{t('quota.colSpent')}</th>
                     <th>{t('quota.colRemaining')}</th>
@@ -155,6 +165,8 @@ export default function UserQuotasPage() {
                         <div className="muted mono">{row.role}</div>
                       </td>
                       <td>{t('quota.limitOrUnlimited', { n: row.quota.maxConcurrentRequests })}</td>
+                      <td>{t('quota.limitOrUnlimited', { n: row.quota.maxTokensPerMinute || '0' })}</td>
+                      <td>{t('quota.limitOrUnlimited', { n: row.quota.maxInputTokens || '0' })}</td>
                       <td>{t('quota.limitOrUnlimited', { n: row.quota.monthlySpendLimitCents })}</td>
                       <td data-testid={`project-spent-${row.projectId}`}>
                         {formatMoney(row.spentThisCycleCents, data.currency)}
@@ -165,6 +177,8 @@ export default function UserQuotasPage() {
                       <td data-testid={`project-effective-${row.projectId}`}>
                         {t('quota.effectiveValue', {
                           concurrent: row.effective.maxConcurrentRequests,
+                          tpm: row.effective.maxTokensPerMinute || '0',
+                          input: row.effective.maxInputTokens || '0',
                           spend: row.effective.monthlySpendLimitCents,
                         })}
                       </td>

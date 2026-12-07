@@ -917,6 +917,8 @@ function ProjectQuotaDialog({
   const [maxConcurrent, setMaxConcurrent] = useState('');
   const [maxBatch, setMaxBatch] = useState('');
   const [maxTokens, setMaxTokens] = useState('');
+  const [maxTpm, setMaxTpm] = useState('');
+  const [maxInput, setMaxInput] = useState('');
   const [maxSpend, setMaxSpend] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -932,6 +934,8 @@ function ProjectQuotaDialog({
         setMaxConcurrent(String(d.quota.maxConcurrentRequests || '0'));
         setMaxBatch(String(d.quota.maxBatchJobsPerDay || '0'));
         setMaxTokens(String(d.quota.maxOutputTokensPerRequest || '0'));
+        setMaxTpm(String(d.quota.maxTokensPerMinute || '0'));
+        setMaxInput(String(d.quota.maxInputTokens || '0'));
         setMaxSpend(String(d.quota.monthlySpendLimitCents || '0'));
       })
       .catch((e) => setError(e instanceof Error ? e.message : t('projects.quotaLoadFailed')))
@@ -946,6 +950,8 @@ function ProjectQuotaDialog({
         maxConcurrentRequests: maxConcurrent || '0',
         maxBatchJobsPerDay: maxBatch || '0',
         maxOutputTokensPerRequest: maxTokens || '0',
+        maxTokensPerMinute: maxTpm || '0',
+        maxInputTokens: maxInput || '0',
         monthlySpendLimitCents: maxSpend || '0',
       });
       onDone?.(project.displayName || project.projectId);
@@ -982,6 +988,16 @@ function ProjectQuotaDialog({
             {t('projects.quotaTokens')}
             <input data-testid="quota-tokens" value={maxTokens}
               onChange={(e) => setMaxTokens(e.target.value)} />
+          </label>
+          <label>
+            {t('projects.quotaTpm')}
+            <input data-testid="quota-tpm" value={maxTpm}
+              onChange={(e) => setMaxTpm(e.target.value)} />
+          </label>
+          <label>
+            {t('projects.quotaInput')}
+            <input data-testid="quota-input" value={maxInput}
+              onChange={(e) => setMaxInput(e.target.value)} />
           </label>
           <label>
             {t('projects.quotaSpend')}

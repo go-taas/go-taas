@@ -12,12 +12,16 @@ export interface QuotaLimits {
   maxConcurrentRequests: string;
   maxBatchJobsPerDay: string;
   maxOutputTokensPerRequest: string;
+  maxTokensPerMinute: string;
+  maxInputTokens: string;
 }
 
 export type QuotaDimension =
   | 'concurrent_requests'
   | 'batch_jobs_today'
-  | 'output_tokens_per_request';
+  | 'output_tokens_per_request'
+  | 'tokens_per_minute'
+  | 'input_tokens';
 
 export default function QuotaDimensionCard({
   dimension,
@@ -35,22 +39,29 @@ export default function QuotaDimensionCard({
   const limit = parseInt(
     dimension === 'concurrent_requests'
       ? quota.maxConcurrentRequests
-        : dimension === 'batch_jobs_today'
-          ? quota.maxBatchJobsPerDay
-          : quota.maxOutputTokensPerRequest,
+      : dimension === 'batch_jobs_today'
+        ? quota.maxBatchJobsPerDay
+        : dimension === 'output_tokens_per_request'
+          ? quota.maxOutputTokensPerRequest
+          : dimension === 'tokens_per_minute'
+            ? quota.maxTokensPerMinute
+            : quota.maxInputTokens,
     10,
   );
+  // Only the two live dimensions have a "current" reading; the constant caps
+  // (output / minute / input) render their limit alone.
+  const live = dimension === 'concurrent_requests' || dimension === 'batch_jobs_today';
   const current = parseInt(
     dimension === 'concurrent_requests'
       ? usage?.concurrentRequests || '0'
-        : dimension === 'batch_jobs_today'
-          ? usage?.batchJobsToday || '0'
-          : '0',
+      : dimension === 'batch_jobs_today'
+        ? usage?.batchJobsToday || '0'
+        : '0',
     10,
   );
 
   const unlimited = limit === 0;
-  const hasUsage = Boolean(usage);
+  const hasUsage = Boolean(usage) && live;
   const pct = unlimited || !hasUsage ? 0 : Math.min(100, Math.round((current / limit) * 100));
   const barClass = pct >= 100 ? 'quota-bar-full' : pct >= 80 ? 'quota-bar-warn' : '';
 

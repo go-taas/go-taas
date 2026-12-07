@@ -40,7 +40,9 @@ export default function QuotaBar() {
   const allUnlimited =
     parseInt(q.maxConcurrentRequests, 10) === 0 &&
     parseInt(q.maxBatchJobsPerDay, 10) === 0 &&
-    parseInt(q.maxOutputTokensPerRequest, 10) === 0;
+    parseInt(q.maxOutputTokensPerRequest, 10) === 0 &&
+    parseInt(q.maxTokensPerMinute || '0', 10) === 0 &&
+    parseInt(q.maxInputTokens || '0', 10) === 0;
   if (allUnlimited) return null;
 
   const chips: { dim: string; label: string; current: number; limit: number; token?: boolean }[] = [
@@ -61,6 +63,20 @@ export default function QuotaBar() {
       label: t('quota.barTokens'),
       current: 0,
       limit: parseInt(q.maxOutputTokensPerRequest, 10),
+      token: true,
+    },
+    {
+      dim: 'tokens_per_minute',
+      label: t('quota.barTpm'),
+      current: 0,
+      limit: parseInt(q.maxTokensPerMinute || '0', 10),
+      token: true,
+    },
+    {
+      dim: 'input_tokens',
+      label: t('quota.barInput'),
+      current: 0,
+      limit: parseInt(q.maxInputTokens || '0', 10),
       token: true,
     },
   ];

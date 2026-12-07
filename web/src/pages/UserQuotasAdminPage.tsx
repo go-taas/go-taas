@@ -21,6 +21,8 @@ const dims = [
   { field: 'maxConcurrentRequests', label: 'quotas.maxConcurrent' },
   { field: 'maxBatchJobsPerDay', label: 'quotas.maxBatch' },
   { field: 'maxOutputTokensPerRequest', label: 'quotas.maxTokens' },
+  { field: 'maxTokensPerMinute', label: 'quotas.maxTpm' },
+  { field: 'maxInputTokens', label: 'quotas.maxInput' },
   { field: 'monthlySpendLimitCents', label: 'quotas.maxSpend' },
 ] as const;
 
@@ -95,6 +97,8 @@ export default function UserQuotasPage() {
                 <th>{t('quotas.maxConcurrent')}</th>
                 <th>{t('quotas.maxBatch')}</th>
                 <th>{t('quotas.maxTokens')}</th>
+                <th>{t('quotas.maxTpm')}</th>
+                <th>{t('quotas.maxInput')}</th>
                 <th>{t('quotas.maxSpend')}</th>
                 <th>{t('common.actions')}</th>
               </tr>
@@ -107,6 +111,8 @@ export default function UserQuotasPage() {
                   <td>{unlimitedOr(t, row.maxConcurrentRequests)}</td>
                   <td>{unlimitedOr(t, row.maxBatchJobsPerDay)}</td>
                   <td>{unlimitedOr(t, row.maxOutputTokensPerRequest)}</td>
+                  <td>{unlimitedOr(t, row.maxTokensPerMinute)}</td>
+                  <td>{unlimitedOr(t, row.maxInputTokens)}</td>
                   <td>{unlimitedOr(t, row.monthlySpendLimitCents)}</td>
                   <td>
                     <RowActionsMenu

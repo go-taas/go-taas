@@ -290,6 +290,9 @@ module.exports = {
     browser.waitForElementPresent('[data-testid="quota-edit-dialog"]', 10000, 'AC2: edit dialog');
     browser.waitForElementPresent('[data-testid="quota-preset-starter"]', 10000, 'AC2: preset');
     browser.waitForElementPresent('[data-testid="quota-field-maxConcurrentRequests"]', 10000, 'AC2: concurrency field');
+    browser.waitForElementPresent('[data-testid="quota-field-maxOutputTokensPerRequest"]', 10000, 'AC2: output-token field');
+    browser.waitForElementPresent('[data-testid="quota-field-maxTokensPerMinute"]', 10000, 'AC8: TPM field');
+    browser.waitForElementPresent('[data-testid="quota-field-maxInputTokens"]', 10000, 'AC8: input-token field');
     browser.waitForElementPresent('[data-testid="quota-save"]', 10000, 'AC2: save button');
   }
 };

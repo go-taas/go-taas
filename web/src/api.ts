@@ -201,6 +201,8 @@ export interface UserQuota {
   maxConcurrentRequests: string;
   maxBatchJobsPerDay: string;
   maxOutputTokensPerRequest: string;
+  maxTokensPerMinute: string;
+  maxInputTokens: string;
   monthlySpendLimitCents: string;
   updatedAt: string;
   updatedBy: string;
@@ -218,6 +220,10 @@ export interface EffectiveQuota {
   maxBatchJobsPerDay: string;
   maxOutputTokensPerRequest: string;
   monthlySpendLimitCents: string;
+  /** Rolling-minute token budget shared by the scope; 0 = unlimited. */
+  maxTokensPerMinute: string;
+  /** Per-request prompt token cap; 0 = unlimited. */
+  maxInputTokens: string;
 }
 
 export interface ModelSummary {
@@ -2105,6 +2111,8 @@ export interface OrganizationQuota {
   maxConcurrentRequests: string; // int64 -> decimal string; 0 = unlimited
   maxBatchJobsPerDay: string;
   maxOutputTokensPerRequest: string;
+  maxTokensPerMinute: string;
+  maxInputTokens: string;
   updatedAt: string; // unix seconds, 0 = never updated
   updatedBy: string; // "" = never updated
   // updatedByDisplayName is the editor's display name (else username).
