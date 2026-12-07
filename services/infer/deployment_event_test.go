@@ -172,6 +172,7 @@ func TestDeploymentEventRepositoryGetEvent(t *testing.T) {
 func TestListDeploymentEvents(t *testing.T) {
 	seedImageRegistry(t)
 	svc, _, db := newInferTestService(t)
+	svc.SetSessionUserResolver(fakeSessionUserResolver{user: "user-1"})
 	modelID := seedModel(t, db, "qwen-3b", "v1")
 
 	// Create a service to seed a create event.
@@ -192,7 +193,7 @@ func TestListDeploymentEvents(t *testing.T) {
 	assert.Equal(t, DeploymentEventCreate, ev.GetEventType())
 	assert.Equal(t, serviceID, ev.GetServiceId())
 	assert.Equal(t, "demo-svc", ev.GetServiceName())
-	assert.Equal(t, "org-1", ev.GetActor())
+	assert.Equal(t, "user-1", ev.GetActor())
 	assert.Equal(t, "{}", ev.GetBefore())
 	assert.Contains(t, ev.GetAfter(), "replicas")
 
@@ -432,11 +433,13 @@ func (f fakeActorLabels) ResolveUserLabels(_ context.Context, ids []string) (map
 }
 
 // TestListDeploymentEventsResolvesActorName covers the readable actor
-// column: the trail carries the actor's display name next to the id.
+// column: the trail records the signed-in user (not the organization) and
+// carries that user's display name next to the id.
 func TestListDeploymentEventsResolvesActorName(t *testing.T) {
 	seedImageRegistry(t)
 	svc, _, db := newInferTestService(t)
-	svc.SetUserLabelResolver(fakeActorLabels{"org-1": "Alice Admin"})
+	svc.SetSessionUserResolver(fakeSessionUserResolver{user: "user-1"})
+	svc.SetUserLabelResolver(fakeActorLabels{"user-1": "Alice Admin"})
 	modelID := seedModel(t, db, "qwen-3b", "v1")
 
 	resp, err := svc.CreateInferenceService(orgContext("org-1"), &inferv1.CreateInferenceServiceRequest{
@@ -450,6 +453,53 @@ func TestListDeploymentEventsResolvesActorName(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Len(t, listResp.GetEvents(), 1)
-	assert.Equal(t, "org-1", listResp.GetEvents()[0].GetActor())
+	assert.Equal(t, "user-1", listResp.GetEvents()[0].GetActor(),
+		"the operator is the signed-in user, never the organization")
 	assert.Equal(t, "Alice Admin", listResp.GetEvents()[0].GetActorDisplayName())
+}
+
+// fakeOrgLabels resolves organization ids to display names for the legacy
+// actor fallback.
+type fakeOrgLabels map[string]string
+
+func (f fakeOrgLabels) LabelSubjects(_ context.Context, subjectType string, ids []string) (map[string]string, error) {
+	out := map[string]string{}
+	if subjectType != AccessSubjectOrg {
+		return out, nil
+	}
+	for _, id := range ids {
+		if label, ok := f[id]; ok {
+			out[id] = label
+		}
+	}
+	return out, nil
+}
+
+// TestListDeploymentEventsLabelsLegacyOrgActor covers rows written before the
+// actor fix: they stored the organization id, and the history column still
+// needs a readable label rather than a UUID.
+func TestListDeploymentEventsLabelsLegacyOrgActor(t *testing.T) {
+	seedImageRegistry(t)
+	svc, _, db := newInferTestService(t)
+	svc.SetSubjectLabeller(fakeOrgLabels{"org-1": "人工智能部"})
+	modelID := seedModel(t, db, "qwen-3b", "v1")
+
+	resp, err := svc.CreateInferenceService(orgContext("org-1"), &inferv1.CreateInferenceServiceRequest{
+		Name: "demo-svc", ModelId: modelID, ModelVersion: "v1",
+		ImageId: "img-vllm-nvidia", Replicas: 2, Accelerator: "nvidia",
+	})
+	require.NoError(t, err)
+
+	// Rewrite the single create row to the legacy shape: the organization id.
+	require.NoError(t, db.Model(&DeploymentEvent{}).
+		Where("service_id = ?", resp.GetServiceId()).
+		Update("actor", "org-1").Error)
+
+	listResp, err := svc.ListDeploymentEvents(orgContext("org-1"), &inferv1.ListDeploymentEventsRequest{
+		ServiceId: resp.GetServiceId(),
+	})
+	require.NoError(t, err)
+	require.Len(t, listResp.GetEvents(), 1)
+	assert.Equal(t, "org-1", listResp.GetEvents()[0].GetActor())
+	assert.Equal(t, "人工智能部", listResp.GetEvents()[0].GetActorDisplayName())
 }

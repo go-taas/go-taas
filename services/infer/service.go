@@ -1171,7 +1171,7 @@ func (s *Service) CreateInferenceService(ctx context.Context, req *inferv1.Creat
 	})
 	// Feature #34: record the create event in the deployment trail. The
 	// before side is empty (nothing existed before the create).
-	s.recordLifecycleEvent(ctx, nil, svc, DeploymentEventCreate, s.actorFor(ctx, orgID))
+	s.recordLifecycleEvent(ctx, nil, svc, DeploymentEventCreate, s.actorFor(ctx))
 
 	return &inferv1.CreateInferenceServiceResponse{
 		Response:  okResponse(),
@@ -1461,7 +1461,7 @@ func (s *Service) ScaleInferenceService(ctx context.Context, req *inferv1.ScaleI
 	// the before (old replicas) and after (new replicas) states.
 	scaledRow, _ := s.findService(ctx, repo, req.GetServiceId())
 	if scaledRow != nil {
-		s.recordLifecycleEvent(ctx, row, scaledRow, DeploymentEventScale, s.actorFor(ctx, orgID))
+		s.recordLifecycleEvent(ctx, row, scaledRow, DeploymentEventScale, s.actorFor(ctx))
 	}
 
 	return &inferv1.ScaleInferenceServiceResponse{Response: okResponse()}, nil
@@ -1535,7 +1535,7 @@ func (s *Service) DeleteInferenceService(ctx context.Context, req *inferv1.Delet
 	})
 	// Feature #34: record the delete event in the deployment trail. The
 	// after side is empty (nothing remains after the delete).
-	s.recordLifecycleEvent(ctx, row, nil, DeploymentEventDelete, s.actorFor(ctx, orgID))
+	s.recordLifecycleEvent(ctx, row, nil, DeploymentEventDelete, s.actorFor(ctx))
 
 	return &inferv1.DeleteInferenceServiceResponse{Response: okResponse()}, nil
 }
@@ -1617,7 +1617,7 @@ func (s *Service) StopInferenceService(ctx context.Context, req *inferv1.StopInf
 		ResourceID:     req.GetServiceId(),
 		Result:         "success",
 	})
-	s.recordLifecycleEvent(ctx, row, nil, DeploymentEventStop, s.actorFor(ctx, orgID))
+	s.recordLifecycleEvent(ctx, row, nil, DeploymentEventStop, s.actorFor(ctx))
 
 	return &inferv1.StopInferenceServiceResponse{
 		Response:  okResponse(),
@@ -1706,7 +1706,7 @@ func (s *Service) StartInferenceService(ctx context.Context, req *inferv1.StartI
 		ResourceID:     req.GetServiceId(),
 		Result:         "success",
 	})
-	s.recordLifecycleEvent(ctx, row, &started, DeploymentEventStart, s.actorFor(ctx, orgID))
+	s.recordLifecycleEvent(ctx, row, &started, DeploymentEventStart, s.actorFor(ctx))
 
 	return &inferv1.StartInferenceServiceResponse{
 		Response:  okResponse(),
@@ -1797,7 +1797,7 @@ func (s *Service) UpdateInferenceServiceVersion(ctx context.Context, req *inferv
 
 	// Feature #34: record the update event in the deployment trail with
 	// the before (old version) and after (new version) states.
-	s.recordLifecycleEvent(ctx, row, &updated, DeploymentEventUpdate, s.actorFor(ctx, orgID))
+	s.recordLifecycleEvent(ctx, row, &updated, DeploymentEventUpdate, s.actorFor(ctx))
 
 	return &inferv1.UpdateInferenceServiceVersionResponse{
 		Response:  okResponse(),
@@ -2003,7 +2003,7 @@ func (s *Service) UpdateInferenceServiceTopology(ctx context.Context, req *infer
 	})
 	// Feature #34: record the update in the deployment trail, so the
 	// before/after parallelism is visible next to the other rollouts.
-	s.recordLifecycleEvent(ctx, row, &updated, DeploymentEventUpdate, s.actorFor(ctx, orgID))
+	s.recordLifecycleEvent(ctx, row, &updated, DeploymentEventUpdate, s.actorFor(ctx))
 
 	return &inferv1.UpdateInferenceServiceTopologyResponse{
 		Response:  okResponse(),
@@ -2117,7 +2117,7 @@ func (s *Service) UpdateInferenceServiceEngineArgs(ctx context.Context, req *inf
 		ResourceID:     req.GetServiceId(),
 		Result:         "success",
 	})
-	s.recordLifecycleEvent(ctx, row, &updated, DeploymentEventUpdate, s.actorFor(ctx, orgID))
+	s.recordLifecycleEvent(ctx, row, &updated, DeploymentEventUpdate, s.actorFor(ctx))
 
 	return &inferv1.UpdateInferenceServiceEngineArgsResponse{
 		Response:  okResponse(),
@@ -2245,13 +2245,13 @@ func (s *Service) GetServiceLogs(ctx context.Context, req *inferv1.GetServiceLog
 // A failed or unavailable resolver leaves the ids in place rather than
 // failing the history read.
 func (s *Service) actorLabels(ctx context.Context, rows []*DeploymentEvent) map[string]string {
-	if s.userLabelResolver == nil || len(rows) == 0 {
+	if len(rows) == 0 || (s.userLabelResolver == nil && s.subjectLabeller == nil) {
 		return nil
 	}
 	seen := make(map[string]struct{}, len(rows))
 	ids := make([]string, 0, len(rows))
 	for _, row := range rows {
-		if row.Actor == "" {
+		if row.Actor == "" || row.Actor == ActorSystem {
 			continue
 		}
 		if _, ok := seen[row.Actor]; ok {
@@ -2263,8 +2263,31 @@ func (s *Service) actorLabels(ctx context.Context, rows []*DeploymentEvent) map[
 	if len(ids) == 0 {
 		return nil
 	}
-	labels, err := s.userLabelResolver.ResolveUserLabels(ctx, ids)
-	if err != nil {
+	labels := map[string]string{}
+	if s.userLabelResolver != nil {
+		if resolved, err := s.userLabelResolver.ResolveUserLabels(ctx, ids); err == nil {
+			for id, label := range resolved {
+				labels[id] = label
+			}
+		}
+	}
+	// Trail rows written before the actor fix stored the organization id. They
+	// still deserve a readable label, so any id the user directory does not
+	// know is looked up as an organization.
+	remaining := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if _, ok := labels[id]; !ok {
+			remaining = append(remaining, id)
+		}
+	}
+	if len(remaining) > 0 && s.subjectLabeller != nil {
+		if resolved, err := s.subjectLabeller.LabelSubjects(ctx, AccessSubjectOrg, remaining); err == nil {
+			for id, label := range resolved {
+				labels[id] = label
+			}
+		}
+	}
+	if len(labels) == 0 {
 		return nil
 	}
 	return labels
@@ -2454,7 +2477,7 @@ func (s *Service) RollbackDeployment(ctx context.Context, req *inferv1.RollbackD
 
 	// Record the rollback event (FR2.3): the diff is from the current
 	// state to the rolled-back state.
-	s.recordLifecycleEvent(ctx, row, &updated, DeploymentEventRollback, s.actorFor(ctx, orgID))
+	s.recordLifecycleEvent(ctx, row, &updated, DeploymentEventRollback, s.actorFor(ctx))
 
 	// Feature #15: record the successful rollback best-effort.
 	s.recordAudit(ctx, &audit.AuditEvent{
@@ -2503,13 +2526,16 @@ func (s *Service) recordLifecycleEvent(ctx context.Context, before, after *Infer
 	})
 }
 
-// actorFor resolves the actor for a deployment event: the caller's
-// organization id (transitional) or "system".
-func (s *Service) actorFor(_ context.Context, orgID string) string {
-	if orgID != "" {
-		return orgID
+// actorFor names the operator a deployment event is attributed to. It is the
+// signed-in user's id, never the organization id: the org is provenance, not a
+// person, and showing it in the history column read as an opaque UUID. A change
+// with no session (a scheduled recovery) records "system".
+func (s *Service) actorFor(ctx context.Context) string {
+	userID, ok, err := s.resolveSessionActor(ctx)
+	if err != nil || !ok || userID == "" {
+		return ActorSystem
 	}
-	return "system"
+	return userID
 }
 
 // RecordDeploymentEvent implements the fault module's DeploymentTrail

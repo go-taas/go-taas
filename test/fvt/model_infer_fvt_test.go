@@ -160,6 +160,9 @@ func newModelInferEnv(t *testing.T) *modelInferEnv {
 	modelSvc.SetAutoscalingProvider(infer.NewModelAutoscalingProvider(db))
 	inferSvc := infer.NewForFVT(db, bus)
 	inferSvc.SetOrgGuard(tenancy.NewOrgGuard(db))
+	// The trail records the signed-in operator; the FVT environment has no
+	// auth service, so the tenant administrator is injected as the session.
+	inferSvc.SetSessionUserResolver(fakeQuotaSession{user: "admin-fvt"})
 	imageSvc := image.NewForFVT(db, bus)
 
 	// The real status consumer runs against the bus, so controller

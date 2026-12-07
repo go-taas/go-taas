@@ -51,7 +51,7 @@ func TestFVTDeploymentHistory(t *testing.T) {
 	assert.Equal(t, serviceID, ev["serviceId"])
 	assert.Equal(t, "demo-svc", ev["serviceName"])
 	assert.Equal(t, "create", ev["eventType"])
-	assert.Equal(t, "org-fvt", ev["actor"])
+	assert.Equal(t, "admin-fvt", ev["actor"], "the actor is the signed-in operator, not the organization")
 	assert.Equal(t, "{}", ev["before"])
 	assert.Contains(t, ev["after"], "replicas")
 	assert.NotEmpty(t, ev["createdAt"])

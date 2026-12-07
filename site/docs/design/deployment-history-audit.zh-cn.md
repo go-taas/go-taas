@@ -50,7 +50,7 @@ go-taas 将推理服务作为 LLMInferenceService 运行（model-catalog-deploym
 | # | 决策 | 依据 |
 | --- | --- | --- |
 | D1 | **部署历史仅存在于管理面**：`/admin/deployments` + `/api/v1/admin/deployments/*`。**无终端用户面** — 部署内部信息是运营者编排（特性 #17 的掩码投影规则）；租户消费服务端点，而非其部署历史 | 运营者需要部署轨迹来审计与回滚；租户需要端点，而非内部信息。与仅管理面的加速器清单（特性 #18）与系统状态（特性 #30）一致 |
-| D2 | **新增 `deployment_events` 表**记录推理服务生命周期轨迹（创建/更新/扩缩容/回滚），每个事件带 `service_id`、`event_type`、`actor`、`before`/`after`（字段级差异）与 `created_at`。它由 `infer` 模块在每次生命周期变更时写入，补充（而非取代）通用 `audit_events` 主干 | 通用审计日志（特性 #15）记录变更但不记录字段级差异；带前后差异的部署特定轨迹才是运营者需要的可操作历史。它是独立表，有自己的生命周期，正如 `audit_events` 独立于 `request_logs` |
+| D2 | **新增 `deployment_events` 表**记录推理服务生命周期轨迹（创建/更新/扩缩容/回滚），每个事件带 `service_id`、`event_type`、`actor`（登录**用户** id；无会话的系统动作记 `system`，绝不用组织 id 代替）、`before`/`after`（字段级差异）与 `created_at`。它由 `infer` 模块在每次生命周期变更时写入，补充（而非取代）通用 `audit_events` 主干 | 通用审计日志（特性 #15）记录变更但不记录字段级差异；带前后差异的部署特定轨迹才是运营者需要的可操作历史。它是独立表，有自己的生命周期，正如 `audit_events` 独立于 `request_logs` |
 | D3 | **差异是字段级** — 每个事件携带可变规格字段（replicas、model_version、image_id、accelerator、accelerator_type、autoscaling）的 `before`/`after`。控制台渲染紧凑的前后差异，而非完整 spec 转储 | 字段级差异可操作（模式 2）；完整 spec 转储不可操作（陷阱） |
 | D4 | **新增 `ListDeploymentEvents` RPC** 返回某服务（或跨服务）的轨迹，按事件类型、操作者与时间范围过滤，每个事件带字段级差异 | 页面需要带差异的轨迹；专用 RPC 把部署历史关注点从通用审计面中分离出来 |
 | D5 | **新增 `RollbackDeployment` RPC** 将服务恢复到所选历史状态（所选事件的 `before`），保留同一 `service_id` 与端点；服务经历 `deploying` 后回到 `running` | 「从历史回滚」意味着同一端点服务先前期望状态；删除后重建会改变 `service_id` 并破坏智能体。Controller 通过应用先前期望状态来调和回滚事件 |
@@ -231,6 +231,7 @@ sequenceDiagram
 | # | 标准 | 级别 |
 | --- | --- | --- |
 | AC1 | `ListDeploymentEvents` 返回部署事件轨迹（最新在前），每个事件带 `service_id`、`service_name`、`event_type`、`actor`、`before`/`after` 差异与 `created_at`；未知 `service_id` 返回 10301 | FVT |
+| AC1b | actor 为登录操作者的用户 id（无会话时为 `system`），列表携带由用户目录解析的 `actor_display_name` 展示可读名称；历史上误存组织 id 的旧记录回退显示组织名称而不是 UUID | 单测 + FVT |
 | AC2 | `before`/`after` 差异覆盖 `replicas`、`model_version`、`image_id`、`accelerator`、`accelerator_type` 与 `autoscaling`，省略未变字段 | FVT |
 | AC3 | `RollbackDeployment` 将服务恢复到目标事件的 `before` 状态，保留 `service_id` 与端点，经历 `running → deploying → running`，并记录新的 `rollback` 事件；未知 `service_id` 返回 10301，未知 `event_id` 返回 10304，`terminated` 服务返回 10303 | FVT |
 | AC4 | `/admin/deployments` 页面从首次成功加载渲染过滤栏与事件轨迹表格，含事件类型徽章、操作者与紧凑差异 | E2E |

@@ -20,6 +20,10 @@ const (
 	DeploymentEventStart    = "start"
 )
 
+// ActorSystem is the actor recorded when a trail change has no signed-in user:
+// a scheduled recovery or an internal reconciler action.
+const ActorSystem = "system"
+
 // DeploymentEvent is the GORM model of the deployment_events table and
 // the single source of truth for its schema (feature #34, AD2). It
 // records the inference-service lifecycle trail with a field-level

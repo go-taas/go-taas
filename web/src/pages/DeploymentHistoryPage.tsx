@@ -289,7 +289,7 @@ export default function DeploymentHistoryPage() {
                       {ev.eventType}
                     </span>
                   </td>
-                  <td data-testid={`deploy-history-actor-${i}`}>
+                  <td data-testid={`deploy-history-actor-${i}`} title={ev.actor}>
                     {ev.actorDisplayName || ev.actor}
                   </td>
                   <td className="mono">{diffSummary(ev.before, ev.after)}</td>
