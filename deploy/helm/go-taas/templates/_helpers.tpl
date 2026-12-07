@@ -240,7 +240,15 @@ the route in step: they are rendered together.
 {{/* URL the EnvoyExtensionPolicy fetches the Wasm artifact from. */}}
 {{- define "go-taas.gatewayPluginArtifactURL" -}}
 {{- $port := .Values.taasServer.service.monitor.port | default 9092 -}}
-{{- printf "http://%s-server.%s.svc.cluster.local:%v/internal/gateway/plugin.wasm" (include "go-taas.fullname" .) .Release.Namespace $port -}}
+{{- /*
+The cache-busting query is load-bearing. Envoy Gateway fetches the remote
+artifact once per URL and pins its sha256; a server image that changes the
+artifact without changing the URL leaves the data plane on the old plugin, so
+a security fix would not reach Envoy. Revision changes on every upgrade, and
+`artifactVersion` gives an explicit override for out-of-band image changes.
+*/ -}}
+{{- $version := .Values.gatewayPlugin.artifactVersion | default .Release.Revision -}}
+{{- printf "http://%s-server.%s.svc.cluster.local:%v/internal/gateway/plugin.wasm?v=%v" (include "go-taas.fullname" .) .Release.Namespace $port $version -}}
 {{- end -}}
 
 {{/*

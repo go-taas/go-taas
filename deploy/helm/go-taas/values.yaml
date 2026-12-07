@@ -516,6 +516,12 @@ gatewayPlugin:
   # -- Render the EnvoyExtensionPolicy and serve the plugin's internal API.
   # When false the inference gateway keeps working without authentication.
   enabled: false
+  # -- Cache-busting version in the plugin artifact URL. Envoy Gateway fetches
+  # the artifact once per URL and pins its sha256, so a changed artifact behind
+  # an unchanged URL never reaches the data plane. Defaults to the Helm release
+  # revision (changes on every upgrade); set it explicitly when the server image
+  # changes out of band.
+  artifactVersion: ""
   # -- Work with the Wasm filter: fail open when the filter cannot run.
   # Leave false so a broken plugin blocks traffic instead of admitting it.
   failOpen: false
