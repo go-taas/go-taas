@@ -1,3 +1,10 @@
+## [1.143.1](https://github.com/go-taas/go-taas/compare/v1.143.0...v1.143.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* **web:** render row action menus in a portal so nothing clips them ([91a4f27](https://github.com/go-taas/go-taas/commit/91a4f27faa27435ed930cb7d462c971f89f3744d))
+
 # [1.143.0](https://github.com/go-taas/go-taas/compare/v1.142.2...v1.143.0) (2026-12-07)
 
 
