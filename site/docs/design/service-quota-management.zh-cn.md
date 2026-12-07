@@ -239,7 +239,9 @@
 | AC5 | **服务数守卫已退役**：配额模型不含 `max_inference_services`，`CreateInferenceService` 永不返回 13302 | FVT |
 | AC6 | **批量每日守卫**：组织上限 N 个/日时，第 N+1 次 `CreateBatchJob` 返回带今日计数的 **13303**；已取消/失败任务仍计数 | FVT |
 | AC7 | **检查顺序**：同时违反速率限制与配额的请求得到 **10037**（速率优先）；同时违反配额与资金的请求得到配额码（配额先于资金） | FVT（网关契约） |
-| AC8 | **配额条与 `/quotas`**：终端用户控制台展示三个带用量/限额的徽标（≥ 80% 琥珀、100% 红），`/quotas` 页展示三张带通俗说明的卡片与申请提升 mailto；全部维度不限时配额条隐藏 | Nightwatch E2E |
+
+| AC8 | **准入控制维度**：每一层（组织、项目、用户、项目成员）还带 `max_tokens_per_minute`（0=不限，否则 1–10000000）与 `max_input_tokens`（0=不限，否则 1–1000000）；生效限制随 verdict 下发，由 auth 服务在网关 verify 阶段用 Redis 执行（按作用域的并发租约、由 usage 事件释放；滚动一分钟 token 预留并按实际用量结算；按请求的 prompt 估算上限）。拒绝返回 **429**（`concurrency_limit_exceeded` / `rate_limit_exceeded`）或 **400**（`input_tokens_exceeded`）；配置了限制而 Redis 不可用时 fail-closed | 单测 + FVT + 线上数据面验证 |
+| AC9 | **层级叠加**：生效 TPM/输入限制取各层非零值的最小值，API Key 自身的 `rate_limit_tpm` 是独立附加计数；请求必须满足所有已配置作用域 | 单测 || AC8 | **配额条与 `/quotas`**：终端用户控制台展示三个带用量/限额的徽标（≥ 80% 琥珀、100% 红），`/quotas` 页展示三张带通俗说明的卡片与申请提升 mailto；全部维度不限时配额条隐藏 | Nightwatch E2E |
 | AC9 | **租户组织限定**：`GET /api/v1/quotas` 只返回调用者组织的配额；任何字段不泄露其他组织数据；租户面无配额变更路由 | FVT + Nightwatch E2E |
 | AC10 | **变更历史与审计**：每次 `UpdateOrganizationQuota` 出现在审计轨迹（`quota.updated`，旧 → 新，运营者）与管理变更历史页面（分页） | FVT + Nightwatch E2E |
 | AC11 | **传播窗口**：热路径配额变更在 verdict TTL 内（≤ 30 秒）执行；生命周期变更在下一次创建调用时；抽屉文档化两个窗口 | FVT |
