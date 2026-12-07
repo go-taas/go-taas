@@ -235,6 +235,7 @@ sequenceDiagram
 | AC2 | `before`/`after` 差异覆盖 `replicas`、`model_version`、`image_id`、`accelerator`、`accelerator_type` 与 `autoscaling`，省略未变字段 | FVT |
 | AC3 | `RollbackDeployment` 将服务恢复到目标事件的 `before` 状态，保留 `service_id` 与端点，经历 `running → deploying → running`，并记录新的 `rollback` 事件；未知 `service_id` 返回 10301，未知 `event_id` 返回 10304，`terminated` 服务返回 10303 | FVT |
 | AC4 | `/admin/deployments` 页面从首次成功加载渲染过滤栏与事件轨迹表格，含事件类型徽章、操作者与紧凑差异 | E2E |
+| AC4b | 事件类型徽标已本地化（创建/更新/扩缩容/回滚/停止/启动/删除，绝不显示裸枚举），服务与操作者列保持单行，差异的每个变更字段各占一行而不是逗号拼接的一句话 | E2E |
 | AC5 | 更改事件类型、操作者或时间范围过滤会重新拉取轨迹；事件类型过滤只显示匹配事件 | E2E |
 | AC6 | 点击 Rollback 显示点名服务与差异的确认对话框；确认调用 `RollbackDeployment`，轨迹中出现新的 `rollback` 事件 | E2E |
 | AC7 | `before` 不是有效回滚目标（如服务 `terminated`）的事件上 Rollback 禁用 | E2E |

@@ -1364,6 +1364,35 @@ table.table tbody tr:hover {
   white-space: nowrap;
 }
 
+/* Deployment history: fixed column widths keep the service and actor cells on
+   one line, the diff column wraps, and each changed field is its own line
+   rather than one comma-joined sentence. */
+.deploy-history-table {
+  table-layout: fixed;
+  min-width: 900px;
+}
+
+.deploy-history-table th {
+  white-space: nowrap;
+}
+
+.nowrap-cell {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.diff-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.diff-line {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 /* The actions cell opens a popover; clipping it to the cell width would cut
    the menu off, so only the data cells get the ellipsis treatment. */
 .service-table .col-actions {

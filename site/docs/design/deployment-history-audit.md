@@ -235,6 +235,7 @@ Error codes (existing blocks, `pkg/errors/codes.go`):
 | AC2 | The `before`/`after` diff covers `replicas`, `model_version`, `image_id`, `accelerator`, `accelerator_type`, and `autoscaling`, omitting unchanged fields | FVT |
 | AC3 | `RollbackDeployment` reverts a service to the target event's `before` state, keeps `service_id` and endpoints, transitions `running → deploying → running`, and records a new `rollback` event; an unknown `service_id` returns 10301, an unknown `event_id` returns 10304, and a `terminated` service returns 10303 | FVT |
 | AC4 | The `/admin/deployments` page renders the filter bar and the event trail table from the first successful load, with event-type badges, actors, and compact diffs | E2E |
+| AC4b | The event-type badges are localized (创建/更新/扩缩容/回滚/停止/启动/删除 or the English equivalents, never the raw enum), the service and actor columns stay on one line, and each changed field of the diff is rendered on its own line instead of one comma-joined sentence | E2E |
 | AC5 | Changing the event-type, actor, or time-range filter refetches the trail; the event-type filter shows only matching events | E2E |
 | AC6 | Clicking Rollback shows a confirmation dialog naming the service and the diff; confirming calls `RollbackDeployment` and a new `rollback` event appears in the trail | E2E |
 | AC7 | Rollback is disabled on events whose `before` is not a valid rollback target (e.g. the service is `terminated`) | E2E |

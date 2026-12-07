@@ -357,6 +357,41 @@ module.exports = {
           10000,
           'AC4: event trail table or empty state renders'
         );
+        browser.execute(function () {
+          const table = document.querySelector('[data-testid="deploy-history-table"]');
+          if (!table) return { hasTable: false };
+          const heads = [...table.querySelectorAll('thead th')];
+          const row = table.querySelector('tbody tr');
+          if (!row) return { hasTable: true, hasRow: false };
+          const cells = [...row.querySelectorAll('td')];
+          const badge = row.querySelector('[data-testid^="deploy-history-event-"]');
+          const diff = row.querySelector('[data-testid^="deploy-history-diff-"]');
+          const diffLines = diff ? [...diff.querySelectorAll('.diff-line')] : [];
+          const height = (el) => Math.round(el.getBoundingClientRect().height);
+          return {
+            hasTable: true,
+            hasRow: true,
+            headCount: heads.length,
+            cellCount: cells.length,
+            badgeText: badge ? badge.textContent.trim() : '',
+            serviceHeight: height(cells[1]),
+            actorHeight: height(cells[3]),
+            diffLineCount: diffLines.length,
+            diffLinesVisible: diffLines.every((el) => el.offsetHeight > 0),
+          };
+        }, [], (res) => {
+          const v = res.value || {};
+          if (!v.hasTable || !v.hasRow) return;
+          browser.assert.equal(v.headCount, v.cellCount, 'AC4: header and row column counts match');
+          browser.assert.ok(
+            !['create', 'update', 'scale', 'rollback', 'stop', 'start', 'delete'].includes(v.badgeText),
+            `AC4: event type is localized (${v.badgeText})`,
+          );
+          browser.assert.ok(v.serviceHeight <= 34, `AC4: service stays on one line (${v.serviceHeight}px)`);
+          browser.assert.ok(v.actorHeight <= 34, `AC4: actor stays on one line (${v.actorHeight}px)`);
+          browser.assert.ok(v.diffLineCount >= 1, 'AC4: diff renders at least one line');
+          browser.assert.ok(v.diffLinesVisible, 'AC4: each changed field is its own visible line');
+        });
       });
     });
   },

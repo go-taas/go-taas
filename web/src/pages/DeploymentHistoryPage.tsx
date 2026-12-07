@@ -34,38 +34,60 @@ interface ListServicesResponse {
   services: InferenceServiceSummary[];
 }
 
-const EVENT_TYPES = ['', 'create', 'update', 'scale', 'rollback', 'delete'];
+const EVENT_TYPES = ['', 'create', 'update', 'scale', 'rollback', 'stop', 'start', 'delete'];
 const RANGE_PRESETS = [
   { id: '24h', labelKey: 'usage.range24h', hours: 24 },
   { id: '7d', labelKey: 'usage.range7d', hours: 7 * 24 },
   { id: '30d', labelKey: 'usage.range30d', hours: 30 * 24 },
 ];
 
-// diffSummary renders a compact before/after summary from the diff JSON,
-// e.g. "replicas 2 → 4".
-function diffSummary(before: string, after: string): string {
+// diffLines renders the field-level before/after diff as one line per
+// changed field, e.g. ["replicas 2 → 4", "image_id img-a → img-b"].
+function diffLines(before: string, after: string, removedLabel: string): string[] {
   let b: Record<string, unknown> = {};
   let a: Record<string, unknown> = {};
   try {
     b = before ? JSON.parse(before) : {};
     a = after ? JSON.parse(after) : {};
   } catch {
-    return '';
+    return [];
   }
   const keys = new Set([...Object.keys(b), ...Object.keys(a)]);
-  const parts: string[] = [];
+  const lines: string[] = [];
   for (const k of keys) {
     const bv = b[k];
     const av = a[k];
     if (bv === undefined) {
-      parts.push(`${k} → ${String(av)}`);
+      lines.push(`${k} → ${String(av)}`);
     } else if (av === undefined) {
-      parts.push(`${k} ${String(bv)} → (removed)`);
+      lines.push(`${k} ${String(bv)} → (${removedLabel})`);
     } else if (String(bv) !== String(av)) {
-      parts.push(`${k} ${String(bv)} → ${String(av)}`);
+      lines.push(`${k} ${String(bv)} → ${String(av)}`);
     }
   }
-  return parts.join(', ');
+  return lines;
+}
+
+// diffSummary is the single-paragraph form used in the rollback dialog.
+function diffSummary(before: string, after: string, removedLabel: string): string {
+  const lines = diffLines(before, after, removedLabel);
+  return lines.length > 0 ? lines.join('；') : '—';
+}
+
+// eventTypeLabelKey maps a wire event type to its localized label key.
+const EVENT_TYPE_LABEL_KEYS: Record<string, string> = {
+  create: 'deployhistory.typeCreate',
+  update: 'deployhistory.typeUpdate',
+  scale: 'deployhistory.typeScale',
+  rollback: 'deployhistory.typeRollback',
+  delete: 'deployhistory.typeDelete',
+  stop: 'deployhistory.typeStop',
+  start: 'deployhistory.typeStart',
+};
+
+function eventTypeLabel(type: string, t: (key: string) => string): string {
+  const key = EVENT_TYPE_LABEL_KEYS[type];
+  return key ? t(key) : type;
 }
 
 export default function DeploymentHistoryPage() {
@@ -231,7 +253,7 @@ export default function DeploymentHistoryPage() {
           >
             {EVENT_TYPES.map((et) => (
               <option key={et} value={et}>
-                {et === '' ? t('deployhistory.allEvents') : t(`deployhistory.type${et[0].toUpperCase()}${et.slice(1)}`)}
+                {et === '' ? t('deployhistory.allEvents') : eventTypeLabel(et, t)}
               </option>
             ))}
           </select>
@@ -268,35 +290,58 @@ export default function DeploymentHistoryPage() {
         </div>
       ) : (
         <div className="panel">
-          <table className="table" data-testid="deploy-history-table">
-            <thead>
-              <tr>
-                <th>{t('deployhistory.colTime')}</th>
-                <th>{t('deployhistory.colService')}</th>
-                <th>{t('deployhistory.colEvent')}</th>
-                <th>{t('deployhistory.colActor')}</th>
-                <th>{t('deployhistory.colDiff')}</th>
-                <th>{t('deployhistory.colActions')}</th>
-              </tr>
-            </thead>
+          <div className="table-scroll">
+            <table className="table deploy-history-table" data-testid="deploy-history-table">
+              <colgroup>
+                <col style={{ width: '15%' }} />
+                <col style={{ width: '17%' }} />
+                <col style={{ width: '11%' }} />
+                <col style={{ width: '15%' }} />
+                <col />
+                <col style={{ width: '5%' }} />
+              </colgroup>
+              <thead>
+                <tr>
+                  <th>{t('deployhistory.colTime')}</th>
+                  <th>{t('deployhistory.colService')}</th>
+                  <th>{t('deployhistory.colEvent')}</th>
+                  <th>{t('deployhistory.colActor')}</th>
+                  <th>{t('deployhistory.colDiff')}</th>
+                  <th>{t('deployhistory.colActions')}</th>
+                </tr>
+              </thead>
             <tbody>
               {events.map((ev, i) => (
                 <tr key={ev.eventId} data-testid={`deploy-history-row-${i}`}>
                   <td className="mono">{formatTime(ev.createdAt)}</td>
-                  <td>{ev.serviceName}</td>
+                  <td className="nowrap-cell" title={ev.serviceName}>
+                    {ev.serviceName}
+                  </td>
                   <td>
                     <span className={`badge ${ev.eventType}`} data-testid={`deploy-history-event-${i}`}>
-                      {ev.eventType}
+                      {eventTypeLabel(ev.eventType, t)}
                     </span>
                   </td>
                   <td
+                    className="nowrap-cell"
                     data-testid={`deploy-history-actor-${i}`}
                     title={ev.actor || undefined}
-                    style={{ whiteSpace: 'nowrap' }}
                   >
                     {ev.actorDisplayName || ev.actor || '—'}
                   </td>
-                  <td className="mono">{diffSummary(ev.before, ev.after)}</td>
+                  <td className="mono">
+                    <div className="diff-lines" data-testid={`deploy-history-diff-${i}`}>
+                      {diffLines(ev.before, ev.after, t('deployhistory.removed')).length === 0 ? (
+                        <div className="diff-line">—</div>
+                      ) : (
+                        diffLines(ev.before, ev.after, t('deployhistory.removed')).map((line) => (
+                          <div className="diff-line" key={line}>
+                            {line}
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </td>
                   <td>
                     <RowActionsMenu
                       label={t('common.actionsFor', { name: ev.serviceName })}
@@ -318,8 +363,9 @@ export default function DeploymentHistoryPage() {
                   </td>
                 </tr>
               ))}
-            </tbody>
-          </table>
+              </tbody>
+            </table>
+          </div>
           <Pagination
             offset={offset}
             limit={limit}
@@ -338,7 +384,7 @@ export default function DeploymentHistoryPage() {
           <p>
             {t('deployhistory.rollbackConfirm', {
               service: rollbackEvent.serviceName,
-              diff: diffSummary(rollbackEvent.before, rollbackEvent.after),
+              diff: diffSummary(rollbackEvent.before, rollbackEvent.after, t('deployhistory.removed')),
             })}
           </p>
           <p className="muted">{t('deployhistory.rollbackWarning')}</p>
