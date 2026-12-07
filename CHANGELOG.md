@@ -1,3 +1,15 @@
+# [1.143.0](https://github.com/go-taas/go-taas/compare/v1.142.2...v1.143.0) (2026-12-07)
+
+
+### Bug Fixes
+
+* **web:** align the service list columns and stop header wrapping ([b0585e0](https://github.com/go-taas/go-taas/commit/b0585e0175f84d3201a4d94738292d62454f8d6c))
+
+
+### Features
+
+* **provider:** offer the common model providers as presets ([c062721](https://github.com/go-taas/go-taas/commit/c06272168e2b1696a002b7f483e28dfd593751b1))
+
 ## [1.142.2](https://github.com/go-taas/go-taas/compare/v1.142.1...v1.142.2) (2026-12-07)
 
 
