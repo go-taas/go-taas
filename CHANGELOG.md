@@ -1,3 +1,10 @@
+## [1.149.1](https://github.com/go-taas/go-taas/compare/v1.149.0...v1.149.1) (2026-12-09)
+
+
+### Bug Fixes
+
+* **analytics:** fleet-wide admin views, request counts and page polish ([2963f12](https://github.com/go-taas/go-taas/commit/2963f1229b1ce0e9da1e326533bdfb31c457c923))
+
 # [1.149.0](https://github.com/go-taas/go-taas/compare/v1.148.1...v1.149.0) (2026-12-09)
 
 
