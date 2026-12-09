@@ -87,10 +87,6 @@ import TracesPage from './pages/TracesPage';
 import TraceDetailPage from './pages/TraceDetailPage';
 import UserTracesPage from './pages/user/UserTracesPage';
 import UserTraceDetailPage from './pages/user/UserTraceDetailPage';
-import UserUsageKeysPage from './pages/user/UserUsageKeysPage';
-import UserUsageKeyDetailPage from './pages/user/UserUsageKeyDetailPage';
-import UsageKeysPage from './pages/UsageKeysPage';
-import UsageKeyDetailPage from './pages/UsageKeyDetailPage';
 import CostAnalyticsPage from './pages/CostAnalyticsPage';
 import CostDetailPage from './pages/CostDetailPage';
 import ForecastPage from './pages/ForecastPage';
@@ -203,8 +199,6 @@ function UserSurface({ path }: { path: string }) {
               <Route path="/models/:id/observability" element={<UserModelObservabilityPage />} />
               <Route path="/traces" element={<UserTracesPage />} />
               <Route path="/traces/:traceId" element={<UserTraceDetailPage />} />
-              <Route path="/usage/keys" element={<UserUsageKeysPage />} />
-              <Route path="/usage/keys/:apiKeyId" element={<UserUsageKeyDetailPage />} />
               <Route path="/cost" element={<UserCostAnalyticsPage />} />
               <Route path="/cost/:dimension/:value" element={<UserCostDetailPage />} />
               <Route path="/forecast" element={<UserForecastPage />} />
@@ -305,8 +299,6 @@ function AdminSurface() {
               <Route path="/admin/observability/models/:modelId" element={<ModelObservabilityPage />} />
               <Route path="/admin/traces" element={<TracesPage />} />
               <Route path="/admin/traces/:traceId" element={<TraceDetailPage />} />
-              <Route path="/admin/usage/keys" element={<UsageKeysPage />} />
-              <Route path="/admin/usage/keys/:apiKeyId" element={<UsageKeyDetailPage />} />
               <Route path="/admin/cost" element={<CostAnalyticsPage />} />
               <Route path="/admin/cost/:dimension/:value" element={<CostDetailPage />} />
               <Route path="/admin/forecast" element={<ForecastPage />} />

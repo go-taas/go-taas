@@ -40,7 +40,7 @@ go-taas 将已结算用量转为带金额的 `charge_records`（按密钥 × 模
 | AD8 | **新鲜度是显式的**：每个响应携带 `data_through`（charge records 覆盖的最后一个完整桶），控制台在所选范围超出时显示"data through <time>"说明加待处理/部分标记 | 成本滞后混淆是最常记录到的陷阱（AWS 24 小时滞后、OpenAI 用量滞后）；标记以零新管线工作保持新鲜度故事诚实（设计 D7） |
 | AD9 | **end-user 表面是租户范围且掩码的**：user 前缀上的 `GetCostAnalytics` 仅返回租户自己组织的成本，无服务 ID、无副本数、无其他租户数据 | 遵循功能 #17 的掩码投影规则与可观测性 AD4 模式：租户获得自己的成本归因，而非操作员内部信息（设计 D8） |
 | AD10 | **admin 成本 RPC 默认全舰队，而非组织范围。** `GetCostAnalyticsOverview` 与 `GetCostAnalytics` 的 admin 绑定跨所有组织聚合，带从 `X-Organization-Id` 读取的可选 `organization_id` 过滤。它们由 `tenancy.RoleGuard`（admin 角色，10036）门控。`GetCostAnalytics` 的 user 绑定硬性限定到调用者组织（会话活跃组织权威，忽略 `X-Organization-Id`） | 操作员需要跨组织舰队视图来管理平台支出；租户只需要自己的成本归因。这是对"admin 查询解析组织"模式的刻意偏离 — 舰队视图是 admin 表面的要点，RoleGuard 使其保持 admin 专属（设计 D1、D8） |
-
+| AD11 | **设计 D11 的细化——`/admin/usage` 由专门的仅管理员 `GetUsageOverview` RPC 支撑。** 它通过成本分析仓库读取 `charge_records`（包含请求数），支持组织 / 项目 / 用户 / 模型维度与 366 天范围，返回平台总量、分布与趋势。它与成本 RPC 分离，使成本页保持 92 天调查契约 | 设计 D11。charge_records 已带组织、项目、所属用户、模型、Token、请求数与金额，仪表盘无需新数据源；独立 RPC 让「调查」与「报表」两种范围契约互不干扰，管理员面禁区保持显式 |
 ---
 
 ## 3. 组件视图

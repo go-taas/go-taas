@@ -68,17 +68,18 @@ func (r *CostAnalyticsRepository) DataThrough(ctx context.Context, orgFilter str
 // costChargeRow is the read-only projection of charge_records that the
 // cost aggregation reads.
 type costChargeRow struct {
-	OrganizationID string
-	APIKeyID       string
-	ModelID        string
-	OwnerUserID    string
-	ProjectID      string
-	PeriodStart    int64
-	PromptTokens   int64
+	OrganizationID   string
+	APIKeyID         string
+	ModelID          string
+	OwnerUserID      string
+	ProjectID        string
+	PeriodStart      int64
+	PromptTokens     int64
 	CompletionTokens int64
-	CachedTokens   int64
-	ReasoningTokens int64
-	Amount         float64
+	CachedTokens     int64
+	ReasoningTokens  int64
+	RequestCount     int64
+	Amount           float64
 }
 
 // TableName overrides the default GORM table name.
@@ -193,12 +194,14 @@ type costBucketAccum struct {
 	totalCostCents  int64
 	totalCostMicros int64
 	totalTokens     int64
+	requestCount    int64
 }
 
 func (a *costBucketAccum) add(row costChargeRow) {
 	a.totalCostCents += int64(row.Amount * 100)
 	a.totalCostMicros += AmountMicros(row.Amount)
 	a.totalTokens += row.PromptTokens + row.CompletionTokens + row.CachedTokens + row.ReasoningTokens
+	a.requestCount += row.RequestCount
 }
 
 func (a *costBucketAccum) row(bucketSize int64) CostBucketRow {
@@ -207,6 +210,7 @@ func (a *costBucketAccum) row(bucketSize int64) CostBucketRow {
 		TotalCostCents:  a.totalCostCents,
 		TotalCostMicros: a.totalCostMicros,
 		TotalTokens:     a.totalTokens,
+		RequestCount:    a.requestCount,
 		BucketSeconds:   bucketSize,
 	}
 }
@@ -217,12 +221,14 @@ type costBreakdownAccum struct {
 	totalCostCents  int64
 	totalCostMicros int64
 	totalTokens     int64
+	requestCount    int64
 }
 
 func (a *costBreakdownAccum) add(row costChargeRow) {
 	a.totalCostCents += int64(row.Amount * 100)
 	a.totalCostMicros += AmountMicros(row.Amount)
 	a.totalTokens += row.PromptTokens + row.CompletionTokens + row.CachedTokens + row.ReasoningTokens
+	a.requestCount += row.RequestCount
 }
 
 func (a *costBreakdownAccum) row() CostBreakdownAggRow {
@@ -231,5 +237,6 @@ func (a *costBreakdownAccum) row() CostBreakdownAggRow {
 		TotalCostCents:  a.totalCostCents,
 		TotalCostMicros: a.totalCostMicros,
 		TotalTokens:     a.totalTokens,
+		RequestCount:    a.requestCount,
 	}
 }

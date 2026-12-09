@@ -119,7 +119,6 @@ export const ADMIN_NAV_CATEGORIES: NavCategory[] = [
     icon: Coins,
     items: [
       { path: '/admin/usage', labelKey: 'nav.usage', testid: 'nav-usage', icon: ChartLine },
-      { path: '/admin/usage/keys', labelKey: 'nav.usageKeys', testid: 'nav-usage-keys', icon: Key },
       { path: '/admin/cost', labelKey: 'nav.cost', testid: 'nav-cost', icon: ChartLine },
       { path: '/admin/forecast', labelKey: 'nav.forecast', testid: 'nav-forecast', icon: ChartLine },
       { path: '/admin/optimization', labelKey: 'nav.optimization', testid: 'nav-optimization', icon: TrendDown },
@@ -200,7 +199,6 @@ export const USER_NAV_CATEGORIES: NavCategory[] = [
     icon: ChartDonut,
     items: [
       { path: '/usage', labelKey: 'nav.usage', testid: 'user-nav-usage', icon: ChartLine },
-      { path: '/usage/keys', labelKey: 'nav.usageKeys', testid: 'user-nav-usage-keys', icon: Key },
       { path: '/cost', labelKey: 'nav.cost', testid: 'user-nav-cost', icon: ChartLine },
       { path: '/forecast', labelKey: 'nav.forecast', testid: 'user-nav-forecast', icon: ChartLine },
       { path: '/quotas', labelKey: 'nav.quotas', testid: 'user-nav-quotas', icon: Gauge },

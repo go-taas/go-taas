@@ -6,6 +6,7 @@ type CostBucketRow struct {
 	TotalCostCents  int64
 	TotalCostMicros int64
 	TotalTokens     int64
+	RequestCount    int64
 	BucketSeconds   int64
 }
 
@@ -16,6 +17,7 @@ type CostBreakdownAggRow struct {
 	TotalCostCents  int64
 	TotalCostMicros int64
 	TotalTokens     int64
+	RequestCount    int64
 }
 
 // bucketSizeForRange returns the time-bucket size in seconds for a

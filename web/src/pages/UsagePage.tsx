@@ -1,50 +1,37 @@
-// Usage page: per-API-key token consumption with time-range presets,
-// by-model and voucher drill-downs, plus the usage dashboard (cards,
-// chart, metric toggle, group-by, CSV export, balance widget).
-// Implements docs/design/metering.md FR6 and docs/design/usage-dashboard.md.
+// Admin platform usage dashboard (billing > Usage).
+//
+// Fleet-wide usage and cost across every tenant, over a reporting window of a
+// day up to a year: total cost / tokens / requests / average cost per request,
+// a trend with a metric switcher, and the distribution by organization,
+// project, user or model. Data is settled charge records (the same source the
+// cost analytics page reads), so the numbers reconcile with billing.
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  api,
-  formatTime,
-  type DailyBucket,
-  type PageMeta,
-  type UsageDashboardResponse,
-  type UsageSummaryRow,
-  type VoucherSummary,
-} from '../api';
+import { api, formatTime, type UsageOverviewResponse, type UsageOverviewSeriesPoint } from '../api';
 import { useOrg } from '../org';
 import { useI18n } from '../i18n';
-import { formatMoney } from '../display';
-import { Dialog, ErrorBanner, Pagination, RowActionsMenu, StateBadge, usePolling } from '../components';
-import UsageChart, { type ChartMetric } from '../components/UsageChart';
-import BalanceWidget from '../components/BalanceWidget';
+import { formatMicros } from '../display';
+import { ErrorBanner } from '../components';
+import { navigate } from '../router';
 
-interface SummaryResponse {
-  response: { code: number; message: string };
-  rows: UsageSummaryRow[];
-}
+type Metric = 'cost' | 'tokens' | 'requests';
+type Dimension = 'organization' | 'project' | 'user' | 'model';
 
-interface VouchersResponse {
-  response: { code: number; message: string };
-  vouchers: VoucherSummary[];
-  pageMeta?: PageMeta;
-}
-
-const PAGE_SIZE = 20;
 const RANGE_PRESETS = [
-  { id: '24h', labelKey: 'usage.range24h', hours: 24 },
-  { id: '7d', labelKey: 'usage.range7d', hours: 7 * 24 },
-  { id: '30d', labelKey: 'usage.range30d', hours: 30 * 24 },
+  { id: '1d', labelKey: 'usage.range1d', hours: 24 },
+  { id: '1w', labelKey: 'usage.range1w', hours: 7 * 24 },
+  { id: '1m', labelKey: 'usage.range1m', hours: 30 * 24 },
+  { id: '3m', labelKey: 'usage.range3m', hours: 90 * 24 },
+  { id: '6m', labelKey: 'usage.range6m', hours: 180 * 24 },
+  { id: '1y', labelKey: 'usage.range1y', hours: 365 * 24 },
   { id: 'custom', labelKey: 'usage.customRange', hours: 0 },
-];
+] as const;
 
-// formatCents renders integer minor units in the platform's display currency.
-function formatCents(cents: string): string {
-  return formatMoney(cents);
-}
+const DIMENSIONS: Dimension[] = ['organization', 'project', 'user', 'model'];
 
-// rangeFor resolves the since/until unix seconds for the selected preset.
+const METRICS: Metric[] = ['cost', 'tokens', 'requests'];
+
+// rangeFor resolves the preset (or the custom inputs) to unix seconds.
 function rangeFor(preset: string, customSince: string, customUntil: string): { since: number; until: number } {
   const now = Math.floor(Date.now() / 1000);
   if (preset === 'custom') {
@@ -58,52 +45,56 @@ function rangeFor(preset: string, customSince: string, customUntil: string): { s
   return { since: now - hours * 3600, until: now };
 }
 
-// exportCSV downloads the current dashboard table view as a CSV file
-// (feature #9, AD10).
-function exportCSV(buckets: DailyBucket[]) {
-  const rows: string[][] = [['Date', 'Group', 'Cost', 'Tokens', 'Requests']];
-  for (const bucket of buckets) {
-    const date = new Date(parseInt(bucket.date, 10) * 1000).toISOString().slice(0, 10);
-    for (const g of bucket.groups || []) {
-      const tokens =
-        parseInt(g.promptTokens || '0', 10) +
-        parseInt(g.completionTokens || '0', 10) +
-        parseInt(g.cachedTokens || '0', 10);
-      rows.push([
-        date,
-        g.groupKey,
-        formatCents(g.costCents),
-        String(tokens),
-        g.requestCount,
-      ]);
-    }
+function tokensOf(p: { totalTokens: string }): number {
+  return parseInt(p.totalTokens || '0', 10) || 0;
+}
+
+function requestsOf(p: { requestCount: string }): number {
+  return parseInt(p.requestCount || '0', 10) || 0;
+}
+
+function microsOf(p: { totalCostMicros: string }): number {
+  return parseInt(p.totalCostMicros || '0', 10) || 0;
+}
+
+// avgCostPerRequest is derived: cost / requests, rendered in micros precision.
+function avgCostPerRequest(micros: number, requests: number): number {
+  if (requests <= 0) return 0;
+  return Math.round(micros / requests);
+}
+
+// seriesMetric pulls the plotted value of one bucket.
+function seriesMetric(p: UsageOverviewSeriesPoint, metric: Metric): number {
+  switch (metric) {
+    case 'tokens':
+      return tokensOf(p);
+    case 'requests':
+      return requestsOf(p);
+    default:
+      return microsOf(p);
   }
-  const csv = rows.map((r) => r.map((c) => `"${c}"`).join(',')).join('\n');
-  const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `usage-${Date.now()}.csv`;
-  a.click();
-  URL.revokeObjectURL(url);
+}
+
+// bucketLabel renders a bucket start for the axis/tooltip.
+function bucketLabel(bucket: string): string {
+  const date = new Date(parseInt(bucket, 10) * 1000);
+  return `${date.getMonth() + 1}/${date.getDate()}`;
 }
 
 export default function UsagePage() {
+  const apiClient = api;
   const { orgId } = useOrg();
   const { t } = useI18n();
-  const [preset, setPreset] = useState('24h');
+
+  const [preset, setPreset] = useState<string>('1w');
   const [customSince, setCustomSince] = useState('');
   const [customUntil, setCustomUntil] = useState('');
-  const [rows, setRows] = useState<UsageSummaryRow[]>([]);
+  const [dimension, setDimension] = useState<Dimension>('organization');
+  const [metric, setMetric] = useState<Metric>('cost');
+  const [data, setData] = useState<UsageOverviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [byModelKey, setByModelKey] = useState<string | null>(null);
-  const [voucherKey, setVoucherKey] = useState<string | null>(null);
-
-  // Dashboard state (feature #9).
-  const [dashboard, setDashboard] = useState<UsageDashboardResponse | null>(null);
-  const [metric, setMetric] = useState<ChartMetric>('cost');
-  const [groupBy, setGroupBy] = useState('api_key');
+  const [stale, setStale] = useState(false);
 
   const range = useMemo(
     () => rangeFor(preset, customSince, customUntil),
@@ -111,459 +102,381 @@ export default function UsagePage() {
   );
 
   const load = useCallback(async () => {
+    setLoading(true);
     setError('');
     try {
       const params = new URLSearchParams({
         since: String(range.since),
         until: String(range.until),
+        dimension,
       });
-      const data = await api.get<SummaryResponse>(
-        `/api/v1/admin/metering/usage-summary?${params.toString()}`,
+      const next = await apiClient.get<UsageOverviewResponse>(
+        `/api/v1/admin/usage/overview?${params.toString()}`,
         orgId,
       );
-      setRows(data.rows || []);
+      setData(next);
+      setStale(false);
     } catch (e) {
-      setError(e instanceof Error ? e.message : t('usage.summaryFailed'));
+      setError(e instanceof Error ? e.message : t('usage.overviewLoadFailed'));
+      if (data) setStale(true);
     } finally {
       setLoading(false);
     }
-  }, [orgId, range.since, range.until, t]);
-
-  // Load the dashboard cards + daily buckets (feature #9, AC1).
-  const loadDashboard = useCallback(async () => {
-    const params = new URLSearchParams({
-      since: String(range.since),
-      until: String(range.until),
-      group_by: groupBy,
-    });
-    try {
-      const data = await api.get<UsageDashboardResponse>(
-        `/api/v1/admin/metering/usage-dashboard?${params.toString()}`,
-        orgId,
-      );
-      setDashboard(data);
-    } catch (e) {
-      // The dashboard is additive; a failure should not blank the page.
-      setError(e instanceof Error ? e.message : t('usage.dashboardFailed'));
-    }
-  }, [orgId, range.since, range.until, groupBy, t]);
+  }, [apiClient, orgId, range.since, range.until, dimension, t, data]);
 
   useEffect(() => {
-    setLoading(true);
     void load();
-  }, [load]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [apiClient, orgId, range.since, range.until, dimension]);
 
-  useEffect(() => {
-    void loadDashboard();
-  }, [loadDashboard]);
-
-  // FR6.4: refresh while the page is visible.
-  usePolling(() => {
-    void load();
-    void loadDashboard();
-  }, 60_000, true);
-
-  const cards = dashboard?.cards;
-  const buckets = dashboard?.dailyBuckets || [];
-  const dataThrough = cards ? parseInt(cards.dataThrough || '0', 10) : 0;
-  const pending = dataThrough > 0 && range.until > dataThrough + 3600;
-  const unpriced = cards ? parseInt(cards.unpricedRequestCount || '0', 10) > 0 : false;
+  const cards = data?.cards;
+  const breakdown = data?.breakdown || [];
+  const series = data?.series || [];
+  const totalMicros = cards ? microsOf(cards) : 0;
+  const totalRequests = cards ? requestsOf(cards) : 0;
+  const dataThrough = cards?.dataThrough && cards.dataThrough !== '0' ? formatTime(cards.dataThrough) : '—';
+  const topRows = breakdown.slice(0, 5);
 
   return (
-    <div>
+    <div data-testid="usage-overview-page">
       <div className="page-header">
         <div>
-          <h1>{t('usage.title')}</h1>
-          <div className="subtitle">{t('usage.subtitle')}</div>
+          <h1>{t('usage.overviewTitle')}</h1>
+          <div className="subtitle">{t('usage.overviewSubtitle')}</div>
         </div>
-        <BalanceWidget />
-      </div>
-
-      {error && <ErrorBanner message={error} />}
-
-      <div className="toolbar" style={{ marginBottom: 14 }} data-testid="usage-range">
-        {RANGE_PRESETS.map((p) => (
-          <button
-            key={p.id}
-            className={preset === p.id ? '' : 'secondary'}
-            data-testid={`usage-range-${p.id}`}
-            onClick={() => setPreset(p.id)}
-          >
-            {t(p.labelKey)}
-          </button>
-        ))}
-        {preset === 'custom' && (
-          <>
-            <input
-              type="datetime-local"
-              data-testid="usage-custom-since"
-              value={customSince}
-              onChange={(e) => setCustomSince(e.target.value)}
-            />
-            <input
-              type="datetime-local"
-              data-testid="usage-custom-until"
-              value={customUntil}
-              onChange={(e) => setCustomUntil(e.target.value)}
-            />
-          </>
-        )}
-        <span className="toolbar-spacer" />
-        <label className="muted" htmlFor="usage-groupby">
-          {t('usage.groupBy')}
-        </label>
-        <select
-          id="usage-groupby"
-          data-testid="usage-groupby-select"
-          value={groupBy}
-          onChange={(e) => setGroupBy(e.target.value)}
-        >
-          <option value="api_key">{t('usage.groupApiKey')}</option>
-          <option value="model">{t('usage.groupModel')}</option>
-          <option value="accelerator_type">{t('usage.groupAccelerator')}</option>
-          <option value="user">{t('usage.groupUser')}</option>
-          <option value="project">{t('usage.groupProject')}</option>
-        </select>
-        <button
-          className="secondary"
-          data-testid="usage-export-csv"
-          onClick={() => exportCSV(buckets)}
-        >
-          {t('usage.exportCsv')}
+        <button className="secondary" data-testid="usage-refresh" disabled={loading} onClick={() => void load()}>
+          {loading ? t('common.refreshing') : t('common.refresh')}
         </button>
       </div>
 
-      {/* Dashboard cards (feature #9, AC1) */}
-      <div className="dashboard-cards" data-testid="usage-dashboard-cards">
-        <div className="dashboard-card">
-          <div className="label">{t('usage.totalCost')}</div>
-          <div className="value">
-            {cards ? formatMoney(cards.totalCostCents) : '—'}
-          </div>
-          {unpriced && (
-            <div className="sub">
-              <span className="unpriced-badge" data-testid="usage-unpriced-badge">
-                {t('usage.unpriced')}
-              </span>
-            </div>
-          )}
-        </div>
-        <div className="dashboard-card">
-          <div className="label">{t('usage.tokens')}</div>
-          <div className="value">
-            {cards
-              ? (
-                  parseInt(cards.promptTokens || '0', 10) +
-                  parseInt(cards.completionTokens || '0', 10) +
-                  parseInt(cards.cachedTokens || '0', 10)
-                ).toLocaleString()
-              : '—'}
-          </div>
-          <div className="sub">
-            {cards
-              ? t('usage.inOutTokens', {
-                  in: parseInt(cards.promptTokens || '0', 10).toLocaleString(),
-                  out: parseInt(cards.completionTokens || '0', 10).toLocaleString(),
-                })
-              : ''}
-          </div>
-        </div>
-        <div className="dashboard-card">
-          <div className="label">{t('usage.requests')}</div>
-          <div className="value">
-            {cards ? parseInt(cards.requestCount || '0', 10).toLocaleString() : '—'}
-          </div>
-        </div>
-        <div className="dashboard-card">
-          <div className="label">{t('usage.avgCost')}</div>
-          <div className="value">
-            {cards && parseInt(cards.requestCount || '0', 10) > 0
-              ? formatCents(
-                  String(
-                    Math.round(
-                      parseInt(cards.totalCostCents || '0', 10) /
-                        parseInt(cards.requestCount || '0', 10),
-                    ),
-                  ),
-                )
-              : '—'}
-          </div>
-        </div>
-      </div>
-
-      {/* Metric toggle + chart (feature #9, AC3) */}
-      <div className="panel">
-        <div className="toolbar" style={{ marginBottom: 10 }} data-testid="usage-metric-toggle">
-          {(['cost', 'tokens', 'requests'] as ChartMetric[]).map((m) => (
+      <div className="panel usage-filters" data-testid="usage-range-bar">
+        <div className="usage-range-pills" role="group" aria-label={t('usage.rangeLabel')}>
+          {RANGE_PRESETS.map((p) => (
             <button
-              key={m}
-              className={metric === m ? '' : 'secondary'}
-              data-testid={`usage-metric-${m}`}
-              onClick={() => setMetric(m)}
+              key={p.id}
+              type="button"
+              className={preset === p.id ? 'usage-range-pill active' : 'usage-range-pill'}
+              data-testid={`usage-range-${p.id}`}
+              onClick={() => setPreset(p.id)}
             >
-              {m === 'cost' ? t('usage.metricCost') : m === 'tokens' ? t('usage.metricTokens') : t('usage.metricRequests')}
+              {t(p.labelKey)}
             </button>
           ))}
-          {pending && (
-            <span className="pending-badge" data-testid="usage-pending-badge">
-              {t('usage.pending')}
-            </span>
-          )}
         </div>
-        <UsageChart buckets={buckets} metric={metric} />
-      </div>
-
-      <div className="panel">
-        {loading ? (
-          <div className="loading">{t('common.loading')}</div>
-        ) : rows.length === 0 ? (
-          <div className="empty-state" data-testid="usage-empty">
-            {t('usage.empty')}
+        {preset === 'custom' && (
+          <div className="usage-custom-range" data-testid="usage-custom-range">
+            <label>
+              {t('usage.from')}
+              <input
+                type="date"
+                data-testid="usage-custom-since"
+                value={customSince}
+                onChange={(e) => setCustomSince(e.target.value)}
+              />
+            </label>
+            <label>
+              {t('usage.to')}
+              <input
+                type="date"
+                data-testid="usage-custom-until"
+                value={customUntil}
+                onChange={(e) => setCustomUntil(e.target.value)}
+              />
+            </label>
           </div>
-        ) : (
-          <table className="data" data-testid="usage-table">
-            <thead>
-              <tr>
-                <th>{t('usage.colApiKey')}</th>
-                <th>{t('usage.colInputTokens')}</th>
-                <th>{t('usage.colOutputTokens')}</th>
-                <th>{t('usage.colCachedTokens')}</th>
-                <th>{t('usage.colRequests')}</th>
-                <th>{t('usage.colSettled')}</th>
-                <th className="col-actions">{t('common.actions')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row) => (
-                <tr key={row.groupKey} data-testid={`usage-row-${row.groupKey}`}>
-                  <td>
-                    <strong className="mono">{row.groupKey}</strong>
-                  </td>
-                  <td>{row.promptTokens}</td>
-                  <td>{row.completionTokens}</td>
-                  <td>{row.cachedTokens}</td>
-                  <td>{row.requestCount}</td>
-                  <td>
-                    <StateBadge
-                      state={Number(row.pendingHours) > 0 ? 'pending' : 'settled'}
-                    />
-                    <span className="muted">
-                      {' '}
-                      {t('usage.settledText', {
-                        settled: row.settledHours,
-                        pending: row.pendingHours,
-                      })}
-                    </span>
-                  </td>
-                  <td>
-                    <RowActionsMenu
-                      label={t('common.actionsFor', { name: row.groupKey })}
-                      testId={`usage-actions-${row.groupKey}`}
-                      actions={[
-                        {
-                          key: `by-model-${row.groupKey}`,
-                          label: t('usage.byModel'),
-                          onClick: () => setByModelKey(row.groupKey),
-                        },
-                        {
-                          key: `vouchers-${row.groupKey}`,
-                          label: t('usage.vouchers'),
-                          onClick: () => setVoucherKey(row.groupKey),
-                        },
-                      ]}
-                    />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
         )}
+        <div className="usage-range-note" data-testid="usage-data-through">
+          {t('common.dataThrough', { time: dataThrough })}
+        </div>
       </div>
 
-      {byModelKey && (
-        <ByModelDialog
-          orgId={orgId}
-          apiKeyId={byModelKey}
-          range={range}
-          onClose={() => setByModelKey(null)}
-        />
+      {error && <ErrorBanner message={error} />}
+      {stale && data && (
+        <div className="warning-banner" data-testid="usage-stale-banner">
+          {t('usage.stale')}{' '}
+          <button className="link" onClick={() => void load()}>
+            {t('common.retry')}
+          </button>
+        </div>
       )}
-      {voucherKey && (
-        <VouchersDialog
-          orgId={orgId}
-          apiKeyId={voucherKey}
-          range={range}
-          onClose={() => setVoucherKey(null)}
-        />
+
+      {loading && !data ? (
+        <div className="skeleton" data-testid="usage-loading">
+          {t('common.loading')}
+        </div>
+      ) : (
+        <>
+          <div className="usage-kpi-grid" data-testid="usage-kpi-grid">
+            <div className="usage-kpi" data-testid="usage-kpi-cost">
+              <div className="usage-kpi-label">{t('usage.kpiCost')}</div>
+              <div className="usage-kpi-value">{formatMicros(totalMicros)}</div>
+              <div className="usage-kpi-note">{t('usage.kpiCostNote')}</div>
+            </div>
+            <div className="usage-kpi" data-testid="usage-kpi-tokens">
+              <div className="usage-kpi-label">{t('usage.kpiTokens')}</div>
+              <div className="usage-kpi-value">
+                {(cards ? tokensOf(cards) : 0).toLocaleString()}
+              </div>
+              <div className="usage-kpi-note">{t('usage.kpiTokensNote')}</div>
+            </div>
+            <div className="usage-kpi" data-testid="usage-kpi-requests">
+              <div className="usage-kpi-label">{t('usage.kpiRequests')}</div>
+              <div className="usage-kpi-value">{totalRequests.toLocaleString()}</div>
+              <div className="usage-kpi-note">{t('usage.kpiRequestsNote')}</div>
+            </div>
+            <div className="usage-kpi usage-kpi-accent" data-testid="usage-kpi-avg-cost">
+              <div className="usage-kpi-label">{t('usage.kpiAvgCost')}</div>
+              <div className="usage-kpi-value">
+                {formatMicros(avgCostPerRequest(totalMicros, totalRequests))}
+              </div>
+              <div className="usage-kpi-note">{t('usage.kpiAvgCostNote')}</div>
+            </div>
+          </div>
+
+          <div className="usage-main-grid">
+            <section className="panel usage-trend-panel" data-testid="usage-trend-panel">
+              <div className="usage-panel-head">
+                <div>
+                  <h3>{t('usage.trendTitle')}</h3>
+                  <div className="usage-panel-hint">{t('usage.trendHint')}</div>
+                </div>
+                <div className="metric-switcher" role="group" aria-label={t('usage.metricLabel')}>
+                  {METRICS.map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      className={metric === m ? 'active' : ''}
+                      data-testid={`usage-metric-${m}`}
+                      onClick={() => setMetric(m)}
+                    >
+                      {t(`usage.metric.${m}`)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <UsageTrend series={series} metric={metric} emptyLabel={t('usage.noData')} />
+            </section>
+
+            <aside className="panel usage-top-panel" data-testid="usage-top-panel">
+              <div className="usage-panel-head">
+                <div>
+                  <h3>{t('usage.topTitle')}</h3>
+                  <div className="usage-panel-hint">
+                    {t(`usage.dimension.${dimension}`)} · {t('usage.shareByCost')}
+                  </div>
+                </div>
+              </div>
+              {topRows.length === 0 ? (
+                <div className="empty-state">{t('usage.noData')}</div>
+              ) : (
+                <ul className="usage-top-list">
+                  {topRows.map((row, i) => (
+                    <li key={row.dimensionValue} data-testid={`usage-top-row-${i}`}>
+                      <span className="usage-rank">{i + 1}</span>
+                      <span className="usage-top-name" title={row.dimensionName || row.dimensionValue}>
+                        {row.dimensionName || row.dimensionValue}
+                      </span>
+                      <span className="usage-top-cost">{formatMicros(row.totalCostMicros)}</span>
+                      <span className="usage-share-track" aria-hidden="true">
+                        <span
+                          className="usage-share-fill"
+                          style={{ width: `${Math.max(2, Math.min(100, Number(row.sharePct) || 0))}%` }}
+                        />
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </aside>
+          </div>
+
+          <section className="panel usage-breakdown-panel" data-testid="usage-breakdown-panel">
+            <div className="usage-panel-head">
+              <div>
+                <h3>{t('usage.breakdownTitle')}</h3>
+                <div className="usage-panel-hint">{t('usage.breakdownHint')}</div>
+              </div>
+              <div className="usage-dim-tabs" role="tablist" aria-label={t('usage.dimensionLabel')}>
+                {DIMENSIONS.map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    role="tab"
+                    aria-selected={dimension === d}
+                    className={dimension === d ? 'usage-dim-tab active' : 'usage-dim-tab'}
+                    data-testid={`usage-dimension-${d}`}
+                    onClick={() => setDimension(d)}
+                  >
+                    {t(`usage.dimension.${d}`)}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {breakdown.length === 0 ? (
+              <div className="empty-state" data-testid="usage-breakdown-empty">
+                {t('usage.noData')}
+              </div>
+            ) : (
+              <div className="table-scroll">
+                <table className="table usage-breakdown-table" data-testid="usage-breakdown-table">
+                  <colgroup>
+                    <col style={{ width: '4%' }} />
+                    <col style={{ width: '28%' }} />
+                    <col style={{ width: '14%' }} />
+                    <col style={{ width: '14%' }} />
+                    <col style={{ width: '12%' }} />
+                    <col style={{ width: '14%' }} />
+                    <col style={{ width: '14%' }} />
+                  </colgroup>
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th>{t(`usage.colName.${dimension}`)}</th>
+                      <th className="num">{t('usage.colCost')}</th>
+                      <th className="num">{t('usage.colTokens')}</th>
+                      <th className="num">{t('usage.colRequests')}</th>
+                      <th className="num">{t('usage.colAvgCost')}</th>
+                      <th>{t('usage.colShare')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {breakdown.map((row, i) => {
+                      const requests = requestsOf(row);
+                      return (
+                        <tr
+                          key={row.dimensionValue}
+                          className="row-link"
+                          data-testid={`usage-breakdown-row-${i}`}
+                          onClick={() =>
+                            navigate(`/admin/cost/${dimension}/${encodeURIComponent(row.dimensionValue)}`)
+                          }
+                        >
+                          <td className="muted">{i + 1}</td>
+                          <td>
+                            <div className="cell-main">{row.dimensionName || row.dimensionValue}</div>
+                            {row.dimensionName && row.dimensionName !== row.dimensionValue && (
+                              <div className="muted small mono">{row.dimensionValue}</div>
+                            )}
+                          </td>
+                          <td className="num mono">{formatMicros(row.totalCostMicros)}</td>
+                          <td className="num mono">{tokensOf(row).toLocaleString()}</td>
+                          <td className="num mono">{requests.toLocaleString()}</td>
+                          <td className="num mono">{formatMicros(avgCostPerRequest(microsOf(row), requests))}</td>
+                          <td>
+                            <div className="usage-share-cell">
+                              <span className="usage-share-track" aria-hidden="true">
+                                <span
+                                  className="usage-share-fill"
+                                  style={{ width: `${Math.max(2, Math.min(100, Number(row.sharePct) || 0))}%` }}
+                                />
+                              </span>
+                              <span className="usage-share-pct">{Number(row.sharePct) || 0}%</span>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </>
       )}
     </div>
   );
 }
 
-// ByModelDialog shows per-model consumption for one key (FR6.2).
-function ByModelDialog({
-  orgId,
-  apiKeyId,
-  range,
-  onClose,
+// UsageTrend renders the platform trend as an inline-SVG area + line chart with
+// a per-bucket tooltip. No charting dependency, matching the other console
+// charts; the metric switcher rescales client-side without a refetch.
+function UsageTrend({
+  series,
+  metric,
+  emptyLabel,
 }: {
-  orgId: string;
-  apiKeyId: string;
-  range: { since: number; until: number };
-  onClose: () => void;
+  series: UsageOverviewSeriesPoint[];
+  metric: Metric;
+  emptyLabel: string;
 }) {
-  const { t } = useI18n();
-  const [rows, setRows] = useState<UsageSummaryRow[]>([]);
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(true);
+  const { width, height, path, area, points, label } = useMemo(() => {
+    const W = 760;
+    const H = 230;
+    const padX = 26;
+    const padY = 16;
+    const values = series.map((p) => seriesMetric(p, metric));
+    const max = values.length > 0 ? Math.max(...values, 1) : 1;
+    const n = series.length;
+    const x = (i: number) => padX + (n <= 1 ? 0 : (i / (n - 1)) * (W - padX * 2));
+    const y = (v: number) => H - padY - (v / max) * (H - padY * 2);
+    const pts = series.map((p, i) => ({
+      x: x(i),
+      y: y(values[i]),
+      value: values[i],
+      bucket: bucketLabel(p.bucket),
+      cost: microsOf(p),
+      tokens: tokensOf(p),
+      requests: requestsOf(p),
+    }));
+    const line = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+    const fill = pts.length > 0
+      ? `${line} L${pts[pts.length - 1].x.toFixed(1)},${H - padY} L${pts[0].x.toFixed(1)},${H - padY} Z`
+      : '';
+    const metricLabel =
+      metric === 'cost'
+        ? formatMicros(max)
+        : metric === 'tokens'
+          ? max.toLocaleString()
+          : max.toLocaleString();
+    return { width: W, height: H, path: line, area: fill, points: pts, label: metricLabel };
+  }, [series, metric]);
 
-  useEffect(() => {
-    const params = new URLSearchParams({
-      since: String(range.since),
-      until: String(range.until),
-      group_by: 'model',
-    });
-    api
-      .get<SummaryResponse>(`/api/v1/admin/metering/usage-summary?${params.toString()}`, orgId)
-      .then((data) => setRows(data.rows || []))
-      .catch((e) => setError(e instanceof Error ? e.message : t('usage.loadFailed')))
-      .finally(() => setLoading(false));
-  }, [orgId, range.since, range.until, t]);
+  if (series.length === 0) {
+    return <div className="empty-state">{emptyLabel}</div>;
+  }
 
   return (
-    <Dialog title={t('usage.byModelTitle', { apiKeyId })} onClose={onClose}>
-      {error && <ErrorBanner message={error} />}
-      {loading ? (
-        <div className="loading">{t('common.loading')}</div>
-      ) : rows.length === 0 ? (
-        <div className="empty-state">{t('usage.byModelEmpty')}</div>
-      ) : (
-        <table className="data" data-testid="by-model-table">
-          <thead>
-            <tr>
-              <th>{t('usage.colModel')}</th>
-              <th>{t('usage.colInputTokens2')}</th>
-              <th>{t('usage.colOutputTokens2')}</th>
-              <th>{t('usage.colCachedTokens2')}</th>
-              <th>{t('usage.colRequests2')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row) => (
-              <tr key={row.groupKey} data-testid={`by-model-row-${row.groupKey}`}>
-                <td>
-                  <strong className="mono">{row.groupKey}</strong>
-                </td>
-                <td>{row.promptTokens}</td>
-                <td>{row.completionTokens}</td>
-                <td>{row.cachedTokens}</td>
-                <td>{row.requestCount}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-    </Dialog>
-  );
-}
-
-// VouchersDialog lists the vouchers of one key, pre-filtered to the
-// selected range, with pagination (FR6.3).
-function VouchersDialog({
-  orgId,
-  apiKeyId,
-  range,
-  onClose,
-}: {
-  orgId: string;
-  apiKeyId: string;
-  range: { since: number; until: number };
-  onClose: () => void;
-}) {
-  const { t } = useI18n();
-  const [vouchers, setVouchers] = useState<VoucherSummary[]>([]);
-  const [total, setTotal] = useState(0);
-  const [offset, setOffset] = useState(0);
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    setLoading(true);
-    const params = new URLSearchParams({
-      since: String(range.since),
-      until: String(range.until),
-      api_key_id: apiKeyId,
-      'page.offset': String(offset),
-      'page.limit': String(PAGE_SIZE),
-    });
-    api
-      .get<VouchersResponse>(`/api/v1/admin/metering/vouchers?${params.toString()}`, orgId)
-      .then((data) => {
-        setVouchers(data.vouchers || []);
-        setTotal(parseInt(data.pageMeta?.total || '0', 10) || 0);
-      })
-      .catch((e) => setError(e instanceof Error ? e.message : t('usage.loadFailed')))
-      .finally(() => setLoading(false));
-  }, [orgId, apiKeyId, range.since, range.until, offset, t]);
-
-  return (
-    <Dialog title={t('usage.vouchersTitle', { apiKeyId })} onClose={onClose}>
-      {error && <ErrorBanner message={error} />}
-      {loading ? (
-        <div className="loading">{t('common.loading')}</div>
-      ) : vouchers.length === 0 ? (
-        <div className="empty-state">{t('usage.vouchersEmpty')}</div>
-      ) : (
-        <>
-          <table className="data" data-testid="vouchers-table">
-            <thead>
-              <tr>
-                <th>{t('usage.colCompleted')}</th>
-                <th>{t('usage.colRequest')}</th>
-                <th>{t('usage.colModel2')}</th>
-                <th>{t('usage.colInOutCached')}</th>
-                <th>{t('usage.colEstCost')}</th>
-                <th>{t('usage.colSettled2')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {vouchers.map((v) => (
-                <tr key={v.voucherId} data-testid={`voucher-row-${v.requestId}`}>
-                  <td>{formatTime(v.completedAt)}</td>
-                  <td className="mono">{v.requestId}</td>
-                  <td className="mono">{v.modelId}</td>
-                  <td>
-                    {v.usage
-                      ? `${v.usage.promptTokens} / ${v.usage.completionTokens} / ${v.usage.cachedTokens}`
-                      : '—'}
-                  </td>
-                  <td data-testid={`voucher-cost-${v.voucherId}`}>
-                    {v.priced === false ? (
-                      <>
-                        <span className="muted">—</span>
-                        <span className="unpriced-badge">{t('usage.unpriced')}</span>
-                      </>
-                    ) : (
-                      formatCents(v.estimatedCostCents || '0')
-                    )}
-                  </td>
-                  <td>
-                    <StateBadge state={v.settled ? 'settled' : 'pending'} />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {total > PAGE_SIZE && (
-            <Pagination
-              offset={offset}
-              limit={PAGE_SIZE}
-              total={total}
-              onPageChange={setOffset}
-            />
-          )}
-        </>
-      )}
-    </Dialog>
+    <div className="usage-trend" data-testid="usage-trend-chart">
+      <div className="usage-trend-scale">{label}</div>
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        width="100%"
+        height={height}
+        role="img"
+        aria-label={metric}
+        preserveAspectRatio="none"
+      >
+        <defs>
+          <linearGradient id="usage-trend-fill" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#1d5cff" stopOpacity="0.28" />
+            <stop offset="100%" stopColor="#1d5cff" stopOpacity="0.02" />
+          </linearGradient>
+        </defs>
+        {[0.25, 0.5, 0.75].map((ratio) => (
+          <line
+            key={ratio}
+            x1={26}
+            x2={width - 26}
+            y1={height - 16 - ratio * (height - 32)}
+            y2={height - 16 - ratio * (height - 32)}
+            stroke="currentColor"
+            strokeOpacity="0.08"
+            strokeDasharray="4 6"
+          />
+        ))}
+        <path d={area} fill="url(#usage-trend-fill)" />
+        <path d={path} fill="none" stroke="#1d5cff" strokeWidth="2.2" strokeLinejoin="round" strokeLinecap="round" />
+        {points.map((p) => (
+          <g key={p.bucket}>
+            <circle cx={p.x} cy={p.y} r="3" fill="#1d5cff" />
+            <circle cx={p.x} cy={p.y} r="9" fill="transparent">
+              <title>
+                {`${p.bucket} · ${formatMicros(p.cost)} · ${p.tokens.toLocaleString()} tokens · ${p.requests} req`}
+              </title>
+            </circle>
+          </g>
+        ))}
+      </svg>
+    </div>
   );
 }

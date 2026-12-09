@@ -392,6 +392,14 @@ service BillingService {
     };
   }
 
+  // GetUsageOverview returns the platform-admin usage dashboard: total
+  // cost, tokens and request counts plus a per-dimension distribution
+  // (organization / project / user / model) and a time series, over a
+  // range of up to one year. Admin surface only; cross-org by default.
+  rpc GetUsageOverview(GetUsageOverviewRequest) returns (GetUsageOverviewResponse) {
+    option (google.api.http) = {get: "/api/v1/admin/usage/overview"};
+  }
+
   // GetForecast returns the forecast for a time range and optional
   // dimension filter: the historical series, the forecast series, and
   // the confidence band (feature #36, AD2). The admin binding is
@@ -1280,6 +1288,59 @@ message CostSeriesPoint {
   int64 total_tokens = 3;
   // cost_per_token is derived client-side as cost / tokens.
   int64 cost_per_token = 4;
+}
+
+// ---- Platform usage overview (admin usage dashboard) ----
+
+message GetUsageOverviewRequest {
+  // since/until bound the range, unix seconds. Defaults: until = now,
+  // since = until - 24h. A range > 366 days is rejected (10404) so a full
+  // year including leap days fits.
+  int64 since = 1;
+  int64 until = 2;
+  // dimension selects the distribution: organization (default) /
+  // project / user / model. An unsupported value returns 11301.
+  string dimension = 3;
+}
+
+message GetUsageOverviewResponse {
+  taas.common.v1.Response response = 1;
+  UsageOverviewCard cards = 2;
+  repeated UsageOverviewRow breakdown = 3;
+  repeated UsageOverviewSeriesPoint series = 4;
+}
+
+// UsageOverviewCard is the platform total for the range.
+message UsageOverviewCard {
+  int64 total_cost_micros = 1;
+  int64 total_tokens = 2;
+  int64 request_count = 3;
+  // data_through is the start of the last complete bucket covered by
+  // settled charge records; buckets past it are pending.
+  int64 data_through = 4;
+  // top_dimension_value is the highest-cost value of the selected
+  // dimension; top_dimension_share_pct is its share of total cost.
+  string top_dimension_value = 5;
+  int64 top_dimension_share_pct = 6;
+}
+
+// UsageOverviewRow is one dimension value's aggregate.
+message UsageOverviewRow {
+  string dimension_value = 1;
+  string dimension_name = 2;
+  int64 total_cost_micros = 3;
+  int64 total_tokens = 4;
+  int64 request_count = 5;
+  // share_pct is this row's share of total cost, rounded to an integer.
+  int64 share_pct = 6;
+}
+
+// UsageOverviewSeriesPoint is one time bucket of the usage trend.
+message UsageOverviewSeriesPoint {
+  int64 bucket = 1;
+  int64 total_cost_micros = 2;
+  int64 total_tokens = 3;
+  int64 request_count = 4;
 }
 
 // ReportSchedule is one scheduled report definition.

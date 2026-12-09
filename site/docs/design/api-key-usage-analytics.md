@@ -1,3 +1,5 @@
+> **Status note (2026-12):** the per-API-key console pages described below (`/admin/usage/keys`, `/usage/keys`, and their detail pages) were removed and the platform-admin traffic moved to the `/admin/usage` platform usage dashboard. The RPCs (`GetUsageKeysOverview`, `GetUsageKeys`) and their data remain available; this document is kept as the historical design of the removed surface.
+
 # API Key Usage Analytics — Requirement Analysis and UI/UX Design
 
 | Attribute | Content |

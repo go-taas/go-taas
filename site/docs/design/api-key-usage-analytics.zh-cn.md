@@ -1,3 +1,5 @@
+> **状态说明（2026-12）：** 下文描述的按 API Key 控制台页面（`/admin/usage/keys`、`/usage/keys` 及其详情页）已移除，平台管理员流量见新的 `/admin/usage` 平台用量仪表盘。RPC（`GetUsageKeysOverview`、`GetUsageKeys`）与数据仍保留；本文档作为被移除界面的历史设计保留。
+
 # API Key 用量分析 — 需求分析与 UI/UX 设计
 
 | 属性 | 内容 |

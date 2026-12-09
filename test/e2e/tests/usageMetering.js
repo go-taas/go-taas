@@ -48,21 +48,6 @@ module.exports = {
     browser.end();
   },
 
-  'AC12: usage page renders presets, table and empty state': function (browser) {
-    const org = browser.globals.orgA;
-
-    browser.url(browser.globals.baseUrl + '/admin/usage');
-    browser.waitForElementPresent('[data-testid="usage-range"]', 10000, 'AC12: range selector renders');
-    browser.waitForElementPresent('[data-testid="usage-range-24h"]', 5000, 'AC12: 24h preset renders');
-    browser.waitForElementPresent('[data-testid="usage-range-7d"]', 5000, 'AC12: 7d preset renders');
-    browser.waitForElementPresent('[data-testid="usage-range-30d"]', 5000, 'AC12: 30d preset renders');
-    browser.waitForElementPresent('[data-testid="usage-range-custom"]', 5000, 'AC12: custom preset renders');
-
-    // A fresh organization has no usage: the empty state shows (the
-    // table only renders with data).
-    browser.waitForElementPresent('[data-testid="usage-empty"]', 10000, 'AC12: empty state renders');
-  },
-
   'AC13: drill-down entry points exist on usage rows': function (browser) {
     const org = browser.globals.orgA;
 

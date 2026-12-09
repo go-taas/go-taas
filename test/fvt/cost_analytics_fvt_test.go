@@ -244,3 +244,65 @@ func TestFVTCostAnalyticsUserScoped(t *testing.T) {
 	assert.NotEqual(t, 200, code)
 	assert.EqualValues(t, float64(11302), body["code"])
 }
+
+// TestFVTUsageOverview covers the platform-admin usage dashboard API: the
+// fleet-wide totals (request counts included), the organization/model
+// distributions, the one-year range contract, and the admin-only binding.
+func TestFVTUsageOverview(t *testing.T) {
+	env := newCostEnv(t)
+	day := time.Date(2026, 9, 24, 0, 0, 0, 0, time.UTC)
+
+	env.seedCostCharge(t, "org-fvt", fvtKey1, fvtModelA, day.Unix(), 1.5, 10, 20)
+	env.seedCostCharge(t, "org-a", fvtKey2, fvtModelA, day.Unix(), 2.5, 5, 10)
+	env.seedCostCharge(t, "org-b", fvtKey1, fvtModelB, day.Unix(), 6.0, 10, 10)
+
+	until := day.Add(24 * time.Hour).Unix()
+	since := day.Unix()
+	code, body := env.call(t, "GET",
+		fmt.Sprintf("/api/v1/admin/usage/overview?since=%d&until=%d&dimension=organization", since, until),
+		nil, "org-fvt")
+	require.Equal(t, 200, code, "body: %v", body)
+	cards := body["cards"].(map[string]any)
+	assert.Equal(t, "10000000", cards["totalCostMicros"], "1.5 + 2.5 + 6.0 across all orgs")
+	assert.Equal(t, "65", cards["totalTokens"])
+	assert.Equal(t, "3", cards["requestCount"])
+	breakdown := body["breakdown"].([]any)
+	require.Len(t, breakdown, 3, "one row per organization")
+	first := breakdown[0].(map[string]any)
+	assert.Equal(t, "org-b", first["dimensionValue"])
+	assert.Equal(t, "6000000", first["totalCostMicros"])
+	assert.Equal(t, "1", first["requestCount"])
+	assert.Equal(t, "60", first["sharePct"])
+	series := body["series"].([]any)
+	require.NotEmpty(t, series)
+	assert.NotZero(t, cards["dataThrough"])
+
+	// Model dimension aggregates the same records differently.
+	code, body = env.call(t, "GET",
+		fmt.Sprintf("/api/v1/admin/usage/overview?since=%d&until=%d&dimension=model", since, until),
+		nil, "org-fvt")
+	require.Equal(t, 200, code)
+	breakdown = body["breakdown"].([]any)
+	require.Len(t, breakdown, 2)
+	assert.Equal(t, fvtModelB, breakdown[0].(map[string]any)["dimensionValue"])
+	assert.Equal(t, "6000000", breakdown[0].(map[string]any)["totalCostMicros"])
+	assert.Equal(t, "1", breakdown[0].(map[string]any)["requestCount"])
+	assert.Equal(t, fvtModelA, breakdown[1].(map[string]any)["dimensionValue"])
+	assert.Equal(t, "4000000", breakdown[1].(map[string]any)["totalCostMicros"])
+	assert.Equal(t, "2", breakdown[1].(map[string]any)["requestCount"])
+
+	// The dashboard accepts a full year but not more.
+	code, _ = env.call(t, "GET",
+		fmt.Sprintf("/api/v1/admin/usage/overview?since=%d&until=%d", until-300*24*3600, until), nil, "org-fvt")
+	require.Equal(t, 200, code)
+	code, body = env.call(t, "GET",
+		fmt.Sprintf("/api/v1/admin/usage/overview?since=%d&until=%d", until-367*24*3600, until), nil, "org-fvt")
+	assert.NotEqual(t, 200, code)
+	assert.EqualValues(t, 10404, body["code"])
+
+	// Unsupported distribution dimension -> 11301.
+	code, body = env.call(t, "GET",
+		fmt.Sprintf("/api/v1/admin/usage/overview?since=%d&until=%d&dimension=api_key", since, until), nil, "org-fvt")
+	assert.NotEqual(t, 200, code)
+	assert.EqualValues(t, 11301, body["code"])
+}

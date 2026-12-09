@@ -61,7 +61,6 @@ module.exports = {
     browser.waitForElementPresent('[data-testid="user-nav-cat-account"]', 10000, 'AC2: account category');
     // The active category's items are in the sidebar.
     browser.waitForElementPresent('[data-testid="user-nav-usage"]', 10000, 'AC2: user-nav-usage');
-    browser.waitForElementPresent('[data-testid="user-nav-usage-keys"]', 10000, 'AC2: user-nav-usage-keys');
     browser.waitForElementPresent('[data-testid="user-nav-cost"]', 10000, 'AC2: user-nav-cost');
     browser.assert.not.elementPresent('[data-testid="nav-models"]', 'AC4: no admin nav in user console');
     browser.assert.not.elementPresent('[data-testid="nav-cat-access"]', 'AC4: no admin categories in user console');

@@ -978,6 +978,38 @@ export interface CostBreakdownRow {
   sharePct: string;
 }
 
+export interface UsageOverviewCard {
+  totalCostMicros: string;
+  totalTokens: string;
+  requestCount: string;
+  dataThrough: string;
+  topDimensionValue?: string;
+  topDimensionSharePct?: string;
+}
+
+export interface UsageOverviewRow {
+  dimensionValue: string;
+  dimensionName?: string;
+  totalCostMicros: string;
+  totalTokens: string;
+  requestCount: string;
+  sharePct: string;
+}
+
+export interface UsageOverviewSeriesPoint {
+  bucket: string;
+  totalCostMicros: string;
+  totalTokens: string;
+  requestCount: string;
+}
+
+export interface UsageOverviewResponse {
+  response: ResponseEnvelope;
+  cards?: UsageOverviewCard;
+  breakdown?: UsageOverviewRow[];
+  series?: UsageOverviewSeriesPoint[];
+}
+
 export interface CostSeriesPoint {
   bucket: string;
   totalCostCents: string;
