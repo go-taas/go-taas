@@ -78,6 +78,7 @@ func (s *Service) GetCostAnalyticsOverview(ctx context.Context, req *billingv1.G
 			TotalCostCents:  b.TotalCostCents,
 			TotalCostMicros: b.TotalCostMicros,
 			TotalTokens:     b.TotalTokens,
+			RequestCount:    b.RequestCount,
 		})
 	}
 	series := buildCostSeries(buckets)
@@ -216,6 +217,7 @@ func buildCostCards(buckets []CostBucketRow, breakdown []CostBreakdownAggRow, wa
 		card.TotalCostCents += b.TotalCostCents
 		card.TotalCostMicros += b.TotalCostMicros
 		card.TotalTokens += b.TotalTokens
+		card.RequestCount += b.RequestCount
 	}
 	if len(breakdown) > 0 {
 		card.TopDimensionValue = breakdown[0].DimensionValue
@@ -232,6 +234,7 @@ func buildCostSeries(buckets []CostBucketRow) []*billingv1.CostSeriesPoint {
 			TotalCostCents:  b.TotalCostCents,
 			TotalCostMicros: b.TotalCostMicros,
 			TotalTokens:     b.TotalTokens,
+			RequestCount:    b.RequestCount,
 		})
 	}
 	return out

@@ -1,24 +1,16 @@
 // CostBreakdownTable renders the cost dimension breakdown (feature #29,
-// AD5): the dimension values with cost, tokens, cost-per-token and share
-// bars. cost_per_token and share_pct are derived client-side.
+// AD5): the dimension values with cost, tokens, requests, average cost per
+// request and a cost-share bar. Derived figures are computed client-side.
 
 import type { CostBreakdownRow } from '../api';
 import { useI18n } from '../i18n';
-import { formatAmount, formatMicros } from '../display';
+import { formatMicros } from '../display';
 
-// costDollars formats micro-unit cost in the platform's display currency,
-// with sub-cent precision so a small charge is not printed as zero.
-function costDollars(micros: string): string {
-  return formatMicros(micros);
-}
-
-// costPerToken derives cost-per-token as cents per 1000 tokens.
-function costPerToken(row: CostBreakdownRow): string {
-  const tokens = parseInt(row.totalTokens || '0', 10);
-  if (tokens === 0) return '—';
+function avgCostPerRequest(row: CostBreakdownRow): string {
+  const requests = parseInt(row.requestCount || '0', 10);
+  if (requests <= 0) return '—';
   const micros = parseInt(row.totalCostMicros || '0', 10);
-  // A per-1k price needs more precision than an amount does.
-  return `${formatAmount((micros / 10000 / tokens) * 1000, 6)}/1k`;
+  return formatMicros(Math.round(micros / requests));
 }
 
 export default function CostBreakdownTable({
@@ -33,43 +25,72 @@ export default function CostBreakdownTable({
     return <div className="empty-state">{t('cost.empty')}</div>;
   }
   return (
-    <table className="data" data-testid="cost-breakdown">
-      <thead>
-        <tr>
-          <th>{t('cost.colDimensionValue')}</th>
-          <th>{t('cost.colCost')}</th>
-          <th>{t('cost.colTokens')}</th>
-          <th>{t('cost.colCostPerToken')}</th>
-          <th>{t('common.shareCol')}</th>
-        </tr>
-      </thead>
-      <tbody>
-        {rows.map((r) => {
-          const share = parseInt(r.sharePct || '0', 10);
-          return (
-            <tr key={r.dimensionValue} data-testid={`cost-breakdown-row-${r.dimensionValue}`}>
-              <td>
-                <button
-                  className="link"
-                  data-testid={`cost-breakdown-link-${r.dimensionValue}`}
-                  onClick={() => onSelect?.(r.dimensionValue)}
-                >
-                  {r.dimensionName || r.dimensionValue}
-                </button>
-              </td>
-              <td>{costDollars(r.totalCostCents)}</td>
-              <td>{parseInt(r.totalTokens || '0', 10).toLocaleString()}</td>
-              <td>{costPerToken(r)}</td>
-              <td>
-                <div className="share-bar">
-                  <div className="share-bar-fill" style={{ width: `${Math.min(share, 100)}%` }} />
-                </div>
-                <span className="muted">{share}%</span>
-              </td>
-            </tr>
-          );
-        })}
-      </tbody>
-    </table>
+    <div className="table-scroll">
+      <table className="table usage-breakdown-table" data-testid="cost-breakdown">
+        <colgroup>
+          <col style={{ width: '4%' }} />
+          <col style={{ width: '26%' }} />
+          <col style={{ width: '14%' }} />
+          <col style={{ width: '14%' }} />
+          <col style={{ width: '12%' }} />
+          <col style={{ width: '14%' }} />
+          <col style={{ width: '16%' }} />
+        </colgroup>
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>{t('cost.colDimensionValue')}</th>
+            <th className="num">{t('cost.colCost')}</th>
+            <th className="num">{t('cost.colTokens')}</th>
+            <th className="num">{t('usage.colRequests')}</th>
+            <th className="num">{t('usage.colAvgCost')}</th>
+            <th>{t('usage.colShare')}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r, i) => {
+            const share = parseInt(r.sharePct || '0', 10);
+            const requests = parseInt(r.requestCount || '0', 10);
+            return (
+              <tr
+                key={r.dimensionValue}
+                className="row-link"
+                data-testid={`cost-breakdown-row-${r.dimensionValue}`}
+                onClick={() => onSelect?.(r.dimensionValue)}
+              >
+                <td className="muted">{i + 1}</td>
+                <td>
+                  <button
+                    className="link cell-main"
+                    data-testid={`cost-breakdown-link-${r.dimensionValue}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelect?.(r.dimensionValue);
+                    }}
+                  >
+                    {r.dimensionName || r.dimensionValue}
+                  </button>
+                </td>
+                <td className="num mono">{formatMicros(r.totalCostMicros)}</td>
+                <td className="num mono">{parseInt(r.totalTokens || '0', 10).toLocaleString()}</td>
+                <td className="num mono">{requests.toLocaleString()}</td>
+                <td className="num mono">{avgCostPerRequest(r)}</td>
+                <td>
+                  <div className="usage-share-cell">
+                    <span className="usage-share-track" aria-hidden="true">
+                      <span
+                        className="usage-share-fill"
+                        style={{ width: `${Math.max(2, Math.min(100, share))}%` }}
+                      />
+                    </span>
+                    <span className="usage-share-pct">{share}%</span>
+                  </div>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
   );
 }

@@ -103,7 +103,18 @@ export default function ForecastChart({
       : '';
 
   return (
-    <div data-testid="forecast-chart">
+    <div className="forecast-chart" data-testid="forecast-chart">
+      <div className="forecast-legend">
+        <span className="forecast-legend-item history">
+          <span className="forecast-legend-swatch" /> {t('forecast.history')}
+        </span>
+        <span className="forecast-legend-item projection">
+          <span className="forecast-legend-swatch" /> {t('forecast.projection')}
+        </span>
+        <span className="forecast-legend-item band">
+          <span className="forecast-legend-swatch" /> {t('forecast.band')}
+        </span>
+      </div>
       <svg
         width={width}
         height={height}
@@ -111,13 +122,58 @@ export default function ForecastChart({
         role="img"
         aria-label={t('forecast.chartAria')}
       >
-        {bandPath && <path d={bandPath} fill="#007F86" opacity="0.15" data-testid="forecast-band" />}
+        <defs>
+          <linearGradient id="forecast-band-fill" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="var(--primary)" stopOpacity="0.18" />
+            <stop offset="100%" stopColor="var(--primary)" stopOpacity="0.04" />
+          </linearGradient>
+        </defs>
+        {[0.25, 0.5, 0.75].map((ratio) => (
+          <line
+            key={ratio}
+            x1={8}
+            x2={width - 8}
+            y1={height - 16 - ratio * (height - 32)}
+            y2={height - 16 - ratio * (height - 32)}
+            stroke="currentColor"
+            strokeOpacity="0.08"
+            strokeDasharray="4 6"
+          />
+        ))}
+        {bandPath && <path d={bandPath} fill="url(#forecast-band-fill)" data-testid="forecast-band" />}
         {histLine && (
-          <path d={histLine} fill="none" stroke="#007F86" strokeWidth="2" data-testid="forecast-history-line" />
+          <path
+            d={histLine}
+            fill="none"
+            stroke="var(--primary)"
+            strokeWidth="2.2"
+            strokeLinejoin="round"
+            strokeLinecap="round"
+            data-testid="forecast-history-line"
+          />
         )}
         {foreLine && (
-          <path d={foreLine} fill="none" stroke="#C9A227" strokeWidth="2" strokeDasharray="4 3" data-testid="forecast-line" />
+          <path
+            d={foreLine}
+            fill="none"
+            stroke="var(--warn)"
+            strokeWidth="2.2"
+            strokeDasharray="5 4"
+            strokeLinejoin="round"
+            strokeLinecap="round"
+            data-testid="forecast-line"
+          />
         )}
+        {histPoints.map((p, i) => (
+          <circle key={`h-${i}`} cx={p.x} cy={p.y} r="2.4" fill="var(--primary)">
+            <title>{history[i]?.bucket ? new Date(parseInt(history[i].bucket, 10) * 1000).toLocaleDateString() : ''}</title>
+          </circle>
+        ))}
+        {forePoints.map((p, i) => (
+          <circle key={`f-${i}`} cx={p.x} cy={p.y} r="2.4" fill="var(--warn)">
+            <title>{forecast[i]?.bucket ? new Date(parseInt(forecast[i].bucket, 10) * 1000).toLocaleDateString() : ''}</title>
+          </circle>
+        ))}
       </svg>
     </div>
   );

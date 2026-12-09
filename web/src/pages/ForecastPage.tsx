@@ -1,14 +1,15 @@
-// Admin Forecast page (feature #36): the fleet-wide usage & cost
-// forecast — historical trend, forecast line, and confidence band, with
-// a metric switcher and a horizon control. Admin surface: route
-// /admin/forecast, API /api/v1/admin/forecast.
+// Admin Forecast page (feature #36): the fleet-wide usage & cost forecast —
+// historical series, projected series and confidence band, with a metric
+// switcher, a history range, a horizon and a dimension/value filter that
+// follows the organization → project → user hierarchy. Admin surface:
+// route /admin/forecast, API /api/v1/admin/forecast.
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useApi } from '../surface';
 import { useOrg } from '../org';
 import { useI18n } from '../i18n';
 import { ErrorBanner } from '../components';
-import { formatMoney } from '../display';
+import { formatMoney, formatMicros } from '../display';
 import ForecastChart, { type ForecastMetric } from '../components/ForecastChart';
 
 interface ForecastBucket {
@@ -42,12 +43,17 @@ const RANGE_PRESETS = [
   { id: '7d', labelKey: 'forecast.range7d', hours: 7 * 24 },
   { id: '30d', labelKey: 'forecast.range30d', hours: 30 * 24 },
 ];
-const DIMENSIONS = ['organization', 'model', 'api_key'];
+const DIMENSIONS = ['organization', 'project', 'user', 'model', 'api_key'];
 const HORIZONS = [7, 30, 90];
+
+interface NamedOption {
+  id: string;
+  label: string;
+}
 
 function rangeFor(preset: string): { since: number; until: number } {
   const now = Math.floor(Date.now() / 1000);
-  const hours = RANGE_PRESETS.find((p) => p.id === preset)?.hours || 24;
+  const hours = RANGE_PRESETS.find((p) => p.id === preset)?.hours || 30 * 24;
   return { since: now - hours * 3600, until: now };
 }
 
@@ -58,14 +64,87 @@ export default function ForecastPage() {
   const [preset, setPreset] = useState('30d');
   const [dimension, setDimension] = useState('organization');
   const [dimensionValue, setDimensionValue] = useState('');
+  const [options, setOptions] = useState<NamedOption[]>([]);
   const [horizon, setHorizon] = useState(30);
-  const [metric, setMetric] = useState<ForecastMetric>('tokens');
+  const [metric, setMetric] = useState<ForecastMetric>('cost');
   const [data, setData] = useState<GetForecastResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [stale, setStale] = useState(false);
 
   const range = useMemo(() => rangeFor(preset), [preset]);
+
+  // Load the dimension's value choices with readable names (never ids).
+  useEffect(() => {
+    let active = true;
+    setDimensionValue('');
+    setOptions([]);
+    const request = async (): Promise<NamedOption[]> => {
+      switch (dimension) {
+        case 'organization': {
+          const d = await api.get<{ organizations?: Array<Record<string, unknown>> }>(
+            '/api/v1/admin/tenancy/organizations?page.limit=100',
+            orgId,
+          );
+          return (d.organizations || []).map((o) => ({
+            id: String(o.organizationId || ''),
+            label: String(o.displayName || o.name || o.organizationId || ''),
+          }));
+        }
+        case 'project': {
+          const d = await api.get<{ projects?: Array<Record<string, unknown>> }>(
+            '/api/v1/admin/tenancy/projects?page.limit=100',
+            orgId,
+          );
+          return (d.projects || []).map((p) => ({
+            id: String(p.projectId || ''),
+            label: String(p.displayName || p.projectId || ''),
+          }));
+        }
+        case 'user': {
+          const d = await api.get<{ users?: Array<Record<string, unknown>> }>(
+            '/api/v1/admin/auth/users?page.limit=100',
+            orgId,
+          );
+          return (d.users || []).map((u) => ({
+            id: String(u.userId || u.id || ''),
+            label: String(u.displayName || u.username || u.email || u.userId || ''),
+          }));
+        }
+        case 'model': {
+          const d = await api.get<{ models?: Array<Record<string, unknown>> }>(
+            '/api/v1/admin/models?page.limit=200',
+            orgId,
+          );
+          return (d.models || []).map((m) => ({
+            id: String(m.modelId || ''),
+            label: String(m.name || m.modelId || ''),
+          }));
+        }
+        default: {
+          const d = await api.get<{ keys?: Array<Record<string, unknown>> }>(
+            '/api/v1/admin/auth/api-keys?page.limit=100',
+            orgId,
+          );
+          return (d.keys || []).map((k) => ({
+            id: String(k.keyId || ''),
+            label: String(k.name || k.keyId || ''),
+          }));
+        }
+      }
+    };
+    request()
+      .then((next) => {
+        if (active) setOptions(next.filter((o) => o.id !== ''));
+      })
+      .catch(() => {
+        if (active) setOptions([]);
+      });
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dimension, orgId]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -100,6 +179,14 @@ export default function ForecastPage() {
   const forecast = data?.forecast || [];
   const summary = data?.summary;
   const dataThrough = data ? parseInt(data.dataThrough || '0', 10) : 0;
+  const horizonDays = data ? parseInt(data.horizonDays || String(horizon), 10) : horizon;
+  const projectedCostCents = summary ? parseInt(summary.totalCostCents || '0', 10) : 0;
+  const projectedTokens = summary ? parseInt(summary.totalTokens || '0', 10) : 0;
+  const avgDailyCost = horizonDays > 0 ? Math.round(projectedCostCents / horizonDays) : 0;
+  const last = forecast.length > 0 ? forecast[forecast.length - 1] : null;
+  const confidenceCents = last
+    ? Math.round((parseInt(last.upperCostCents || '0', 10) - parseInt(last.lowerCostCents || '0', 10)) / 2)
+    : 0;
 
   return (
     <div data-testid="forecast-page">
@@ -108,25 +195,20 @@ export default function ForecastPage() {
           <h1 data-testid="forecast-title">{t('forecast.title')}</h1>
           <div className="subtitle">{t('forecast.subtitle')}</div>
         </div>
-        <button
-          className="secondary"
-          data-testid="forecast-refresh"
-          disabled={loading}
-          onClick={() => void load()}
-        >
+        <button className="secondary" data-testid="forecast-refresh" disabled={loading} onClick={() => void load()}>
           {t('forecast.refresh')}
         </button>
       </div>
 
       {error && <ErrorBanner message={error} />}
       {stale && data && (
-        <div className="error-banner" data-testid="forecast-stale-banner">
+        <div className="warning-banner" data-testid="forecast-stale-banner">
           {t('forecast.staleData')}
         </div>
       )}
 
-      <div className="filter-bar" data-testid="forecast-filter-bar">
-        <label>
+      <div className="panel usage-filters" data-testid="forecast-filter-bar">
+        <label className="usage-dim-select">
           {t('forecast.timeRange')}
           <select
             data-testid="forecast-range-select"
@@ -140,15 +222,12 @@ export default function ForecastPage() {
             ))}
           </select>
         </label>
-        <label>
+        <label className="usage-dim-select">
           {t('forecast.dimension')}
           <select
             data-testid="forecast-dimension-select"
             value={dimension}
-            onChange={(e) => {
-              setDimension(e.target.value);
-              setDimensionValue('');
-            }}
+            onChange={(e) => setDimension(e.target.value)}
           >
             {DIMENSIONS.map((d) => (
               <option key={d} value={d}>
@@ -157,12 +236,26 @@ export default function ForecastPage() {
             ))}
           </select>
         </label>
-        <label>
+        <label className="usage-dim-select">
+          {t('forecast.object')}
+          <select
+            data-testid="forecast-value-select"
+            value={dimensionValue}
+            onChange={(e) => setDimensionValue(e.target.value)}
+          >
+            <option value="">{t('forecast.allObjects')}</option>
+            {options.map((o) => (
+              <option key={o.id} value={o.id}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="usage-dim-select">
           {t('forecast.horizon')}
           <select
             data-testid="forecast-horizon-select"
             value={horizon}
-            disabled={loading}
             onChange={(e) => setHorizon(Number(e.target.value))}
           >
             {HORIZONS.map((h) => (
@@ -172,6 +265,11 @@ export default function ForecastPage() {
             ))}
           </select>
         </label>
+        <div className="usage-range-note">
+          {dataThrough > 0
+            ? t('common.dataThrough', { time: new Date(dataThrough * 1000).toLocaleString() })
+            : '—'}
+        </div>
       </div>
 
       {loading ? (
@@ -183,54 +281,56 @@ export default function ForecastPage() {
         </div>
       ) : (
         <>
-          <div className="cards-row" data-testid="forecast-cards">
-            <div className="card">
-              <div className="card-label">{t('forecast.forecastTokens')}</div>
-              <div className="card-value" data-testid="forecast-tokens">
-                {summary ? summary.totalTokens : '0'}
-              </div>
+          <div className="usage-kpi-grid" data-testid="forecast-cards">
+            <div className="usage-kpi" data-testid="forecast-cost">
+              <div className="usage-kpi-label">{t('forecast.forecastCost')}</div>
+              <div className="usage-kpi-value">{formatMoney(projectedCostCents)}</div>
+              <div className="usage-kpi-note">{t('forecast.nextDays', { days: horizonDays })}</div>
             </div>
-            <div className="card">
-              <div className="card-label">{t('forecast.forecastCost')}</div>
-              <div className="card-value" data-testid="forecast-cost">
-                {summary ? formatMoney(summary.totalCostCents) : formatMoney(0)}
-              </div>
+            <div className="usage-kpi" data-testid="forecast-tokens">
+              <div className="usage-kpi-label">{t('forecast.forecastTokens')}</div>
+              <div className="usage-kpi-value">{projectedTokens.toLocaleString()}</div>
+              <div className="usage-kpi-note">{t('forecast.nextDays', { days: horizonDays })}</div>
             </div>
-            <div className="card">
-              <div className="card-label">{t('forecast.confidence')}</div>
-              <div className="card-value" data-testid="forecast-confidence">
-                {forecast.length > 0
-                  ? `${Math.round((parseInt(forecast[forecast.length - 1].upperTokens || '0', 10) - parseInt(forecast[forecast.length - 1].lowerTokens || '0', 10)) / 2)}`
-                  : '0'}
-              </div>
+            <div className="usage-kpi usage-kpi-accent" data-testid="forecast-avg-daily">
+              <div className="usage-kpi-label">{t('forecast.avgDailyCost')}</div>
+              <div className="usage-kpi-value">{formatMicros(avgDailyCost * 10000)}</div>
+              <div className="usage-kpi-note">{t('forecast.avgDailyCostNote')}</div>
             </div>
-            <div className="card">
-              <div className="card-label">{t('forecast.dataThrough')}</div>
-              <div className="card-value mono" data-testid="forecast-data-through">
-                {dataThrough > 0 ? new Date(dataThrough * 1000).toLocaleString() : '—'}
-              </div>
+            <div className="usage-kpi" data-testid="forecast-confidence">
+              <div className="usage-kpi-label">{t('forecast.confidence')}</div>
+              <div className="usage-kpi-value">± {formatMoney(confidenceCents)}</div>
+              <div className="usage-kpi-note">{t('forecast.confidenceNote')}</div>
             </div>
           </div>
 
-          <div className="panel">
-            <div className="metric-switcher">
-              <button
-                className={metric === 'tokens' ? '' : 'secondary'}
-                data-testid="forecast-metric-tokens"
-                onClick={() => setMetric('tokens')}
-              >
-                {t('forecast.tokens')}
-              </button>
-              <button
-                className={metric === 'cost' ? '' : 'secondary'}
-                data-testid="forecast-metric-cost"
-                onClick={() => setMetric('cost')}
-              >
-                {t('forecast.cost')}
-              </button>
+          <section className="panel usage-trend-panel">
+            <div className="usage-panel-head">
+              <div>
+                <h3>{t('forecast.chartTitle')}</h3>
+                <div className="usage-panel-hint">{t('forecast.chartHint')}</div>
+              </div>
+              <div className="metric-switcher">
+                <button
+                  type="button"
+                  className={metric === 'tokens' ? '' : ''}
+                  data-testid="forecast-metric-tokens"
+                  onClick={() => setMetric('tokens')}
+                >
+                  {t('forecast.tokens')}
+                </button>
+                <button
+                  type="button"
+                  className={metric === 'cost' ? '' : ''}
+                  data-testid="forecast-metric-cost"
+                  onClick={() => setMetric('cost')}
+                >
+                  {t('forecast.cost')}
+                </button>
+              </div>
             </div>
             <ForecastChart history={history} forecast={forecast} metric={metric} />
-          </div>
+          </section>
         </>
       )}
     </div>

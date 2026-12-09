@@ -1262,6 +1262,9 @@ message CostAnalyticsCard {
   // data_through is the start of the last complete bucket covered by
   // charge records (AD8); buckets past it are pending.
   int64 data_through = 5;
+  // request_count is the number of charged requests in the range, so the
+  // page can show the average cost per request next to total cost.
+  int64 request_count = 7;
 }
 
 // CostBreakdownRow is one dimension value's aggregate in the breakdown.
@@ -1275,6 +1278,8 @@ message CostBreakdownRow {
   // cost_per_token and share_pct are derived client-side.
   int64 cost_per_token = 5;
   int64 share_pct = 6;
+  // request_count is the charged request count for this dimension value.
+  int64 request_count = 8;
 }
 
 // CostSeriesPoint is one time bucket of the series.
@@ -1288,6 +1293,8 @@ message CostSeriesPoint {
   int64 total_tokens = 3;
   // cost_per_token is derived client-side as cost / tokens.
   int64 cost_per_token = 4;
+  // request_count is the charged request count in this bucket.
+  int64 request_count = 6;
 }
 
 // ---- Platform usage overview (admin usage dashboard) ----
@@ -1364,8 +1371,9 @@ message GetForecastRequest {
   // until - 30d. A range > 92 days is rejected (10404).
   int64 since = 1;
   int64 until = 2;
-  // dimension is one of organization/model/api_key (admin) or
-  // model/api_key (user). An unsupported value returns 11301.
+  // dimension is one of organization/project/user/model/api_key
+  // (admin) or project/user/model/api_key (user). An unsupported value
+  // returns 11301.
   string dimension = 3;
   // dimension_value is optional; when empty the forecast spans the
   // whole dimension.

@@ -1,22 +1,13 @@
-// SummaryCards renders the optimization overview cards (feature #50,
-// design D8): total estimated monthly saving, active count with
-// per-rule chips, dismissed count, and the last refresh time with the
-// admin-only "Refresh now" trigger.
+// SummaryCards renders the optimization overview KPI tiles: total estimated
+// monthly saving, active recommendations with per-rule workload, dismissed
+// count, and the last refresh time.
 
 import { useI18n } from '../../i18n';
 import { formatTime } from '../../api';
 import type { OptimizationOverview } from '../../api';
 import { formatMajor } from '../../display';
 
-export default function SummaryCards({
-  overview,
-  onRefresh,
-  refreshing,
-}: {
-  overview: OptimizationOverview | null;
-  onRefresh?: () => void;
-  refreshing?: boolean;
-}) {
+export default function SummaryCards({ overview }: { overview: OptimizationOverview | null }) {
   const { t } = useI18n();
   const total = overview?.totalEstimatedMonthlySaving || '0.00';
   const active = overview?.activeCount || '0';
@@ -25,44 +16,32 @@ export default function SummaryCards({
   const byRule = overview?.countByRule || [];
 
   return (
-    <div className="card-row" data-testid="optimization-summary-cards">
-      <div className="card" data-testid="optimization-total-saving">
-        <div className="card-value">
-          {formatMajor(total)}
-        </div>
-        <div className="card-label">{t('optimization.totalSaving')}</div>
-        <div className="card-note">{t('optimization.perMonth')}</div>
+    <div className="usage-kpi-grid" data-testid="optimization-summary-cards">
+      <div className="usage-kpi usage-kpi-accent" data-testid="optimization-total-saving">
+        <div className="usage-kpi-label">{t('optimization.totalSaving')}</div>
+        <div className="usage-kpi-value">{formatMajor(total)}</div>
+        <div className="usage-kpi-note">{t('optimization.perMonth')}</div>
       </div>
-      <div className="card" data-testid="optimization-active-count">
-        <div className="card-value">{active}</div>
-        <div className="card-label">{t('optimization.active')}</div>
-        <div className="card-note">
-          {byRule.map((rc) => (
-            <span key={rc.rule} className={`badge rule-${rc.rule}`} data-testid={`optimization-rule-chip-${rc.rule}`}>
-              {t(`optimization.rule.${rc.rule}`)} × {rc.count}
-            </span>
-          ))}
+      <div className="usage-kpi" data-testid="optimization-active-count">
+        <div className="usage-kpi-label">{t('optimization.active')}</div>
+        <div className="usage-kpi-value">{active}</div>
+        <div className="usage-kpi-note">
+          {byRule.length > 0
+            ? byRule.map((rc) => `${t(`optimization.rule.${rc.rule}`)} × ${rc.count}`).join(' · ')
+            : t('optimization.perMonth')}
         </div>
       </div>
-      <div className="card" data-testid="optimization-dismissed-count">
-        <div className="card-value">{dismissed}</div>
-        <div className="card-label">{t('optimization.dismissed')}</div>
+      <div className="usage-kpi" data-testid="optimization-dismissed-count">
+        <div className="usage-kpi-label">{t('optimization.dismissed')}</div>
+        <div className="usage-kpi-value">{dismissed}</div>
+        <div className="usage-kpi-note">{t('optimization.statusDismissed')}</div>
       </div>
-      <div className="card" data-testid="optimization-last-refresh">
-        <div className="card-value">
+      <div className="usage-kpi" data-testid="optimization-last-refresh">
+        <div className="usage-kpi-label">{t('optimization.lastRefresh')}</div>
+        <div className="usage-kpi-value usage-kpi-value-small">
           {parseInt(lastRefresh, 10) > 0 ? formatTime(lastRefresh) : '—'}
         </div>
-        <div className="card-label">{t('optimization.lastRefresh')}</div>
-        {onRefresh && (
-          <button
-            className="secondary"
-            data-testid="optimization-refresh-now"
-            disabled={refreshing}
-            onClick={onRefresh}
-          >
-            {refreshing ? t('common.loading') : t('optimization.refreshNow')}
-          </button>
-        )}
+        <div className="usage-kpi-note">{t('optimization.refreshHint')}</div>
       </div>
     </div>
   );

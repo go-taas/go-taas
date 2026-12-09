@@ -46,6 +46,8 @@ export default function OptimizationPage() {
 
   const [selected, setSelected] = useState<OptimizationRecommendation | null>(null);
   const [dismissTarget, setDismissTarget] = useState<OptimizationRecommendation | null>(null);
+  const [orgOptions, setOrgOptions] = useState<Array<{ id: string; label: string }>>([]);
+  const [modelOptions, setModelOptions] = useState<Array<{ id: string; label: string }>>([]);
 
   const query = useMemo(() => {
     const q = new URLSearchParams();
@@ -91,6 +93,42 @@ export default function OptimizationPage() {
   useEffect(() => {
     setOffset(0);
   }, [rule, status, organization, model, minSaving]);
+
+  // Filter choices resolve to readable names (never raw ids) so the operator
+  // can search by organization or model name.
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      api.get<{ organizations?: Array<Record<string, unknown>> }>(
+        '/api/v1/admin/tenancy/organizations?page.limit=100',
+        orgId,
+      ),
+      api.get<{ models?: Array<Record<string, unknown>> }>('/api/v1/admin/models?page.limit=200', orgId),
+    ])
+      .then(([orgs, models]) => {
+        if (!active) return;
+        setOrgOptions(
+          (orgs.organizations || [])
+            .map((o) => ({ id: String(o.organizationId || ''), label: String(o.displayName || o.name || '') }))
+            .filter((o) => o.id !== ''),
+        );
+        setModelOptions(
+          (models.models || [])
+            .map((m) => ({ id: String(m.modelId || ''), label: String(m.name || m.modelId || '') }))
+            .filter((m) => m.id !== ''),
+        );
+      })
+      .catch(() => {
+        if (active) {
+          setOrgOptions([]);
+          setModelOptions([]);
+        }
+      });
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [orgId]);
 
   useEffect(() => {
     void load();
@@ -185,60 +223,90 @@ export default function OptimizationPage() {
         </div>
       )}
 
-      <div className="filter-bar">
-        <select data-testid="optimization-filter-rule" value={rule} onChange={(e) => setRule(e.target.value)}>
-          <option value="">{t('optimization.allRules')}</option>
-          {RULES.map((r) => (
-            <option key={r} value={r}>
-              {t(`optimization.rule.${r}`)}
-            </option>
-          ))}
-        </select>
-        <select data-testid="optimization-filter-status" value={status} onChange={(e) => setStatus(e.target.value)}>
-          <option value="active">{t('optimization.statusActive')}</option>
-          <option value="dismissed">{t('optimization.statusDismissed')}</option>
-          <option value="all">{t('optimization.statusAll')}</option>
-        </select>
-        <select
-          data-testid="optimization-filter-organization"
-          value={organization}
-          onChange={(e) => setOrganization(e.target.value)}
-        >
-          <option value="">{t('optimization.allOrganizations')}</option>
-          {(overview?.topOrganizationId
-            ? [
-                {
-                  id: overview.topOrganizationId,
-                  name: overview.topOrganizationName || overview.topOrganizationId,
-                },
-              ]
-            : []
-          ).map((o) => (
-            <option key={o.id} value={o.id}>
-              {o.name}
-            </option>
-          ))}
-        </select>
-        <select data-testid="optimization-filter-model" value={model} onChange={(e) => setModel(e.target.value)}>
-          <option value="">{t('optimization.allModels')}</option>
-          {[...new Set(recommendations.map((r) => r.targetId).filter(Boolean))].map((m) => (
-            <option key={m} value={m}>
-              {m}
-            </option>
-          ))}
-        </select>
-        <input
-          data-testid="optimization-filter-min-saving"
-          type="number"
-          min="0"
-          placeholder={t('optimization.filterMinSaving')}
-          value={minSaving}
-          onChange={(e) => setMinSaving(e.target.value)}
-        />
+      <div className="panel usage-filters" data-testid="optimization-filter-bar">
+        <label className="usage-dim-select">
+          {t('optimization.allRules')}
+          <select data-testid="optimization-filter-rule" value={rule} onChange={(e) => setRule(e.target.value)}>
+            <option value="">{t('optimization.allRules')}</option>
+            {RULES.map((r) => (
+              <option key={r} value={r}>
+                {t(`optimization.rule.${r}`)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="usage-dim-select">
+          {t('optimization.statusAll')}
+          <select data-testid="optimization-filter-status" value={status} onChange={(e) => setStatus(e.target.value)}>
+            <option value="active">{t('optimization.statusActive')}</option>
+            <option value="dismissed">{t('optimization.statusDismissed')}</option>
+            <option value="all">{t('optimization.statusAll')}</option>
+          </select>
+        </label>
+        <label className="usage-dim-select">
+          {t('optimization.allOrganizations')}
+          <select
+            data-testid="optimization-filter-organization"
+            value={organization}
+            onChange={(e) => setOrganization(e.target.value)}
+          >
+            <option value="">{t('optimization.allOrganizations')}</option>
+            {orgOptions.map((o) => (
+              <option key={o.id} value={o.id}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="usage-dim-select">
+          {t('optimization.allModels')}
+          <select data-testid="optimization-filter-model" value={model} onChange={(e) => setModel(e.target.value)}>
+            <option value="">{t('optimization.allModels')}</option>
+            {modelOptions.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="usage-dim-select">
+          {t('optimization.filterMinSaving')}
+          <input
+            data-testid="optimization-filter-min-saving"
+            type="number"
+            min="0"
+            value={minSaving}
+            onChange={(e) => setMinSaving(e.target.value)}
+          />
+        </label>
       </div>
 
-      {overview && (
-        <SummaryCards overview={overview} onRefresh={() => void refreshNow()} refreshing={refreshing} />
+      {overview && <SummaryCards overview={overview} />}
+
+      {overview && overview.countByRule.length > 0 && (
+        <section className="panel optimization-rules-panel" data-testid="optimization-rule-distribution">
+          <div className="usage-panel-head">
+            <div>
+              <h3>{t('optimization.ruleDistribution')}</h3>
+              <div className="usage-panel-hint">{t('optimization.ruleDistributionHint')}</div>
+            </div>
+          </div>
+          <div className="optimization-rule-list">
+            {overview.countByRule.map((rc) => {
+              const max = Math.max(...overview.countByRule.map((r) => parseInt(r.count || '0', 10)), 1);
+              const width = Math.max(4, Math.round((parseInt(rc.count || '0', 10) / max) * 100));
+              return (
+                <div key={rc.rule} className="optimization-rule-row" data-testid={`optimization-rule-row-${rc.rule}`}>
+                  <span className={`badge rule-${rc.rule}`}>{t(`optimization.rule.${rc.rule}`)}</span>
+                  <span className="optimization-rule-track">
+                    <span className="optimization-rule-fill" style={{ width: `${width}%` }} />
+                  </span>
+                  <span className="optimization-rule-count">{rc.count}</span>
+                </div>
+              );
+            })}
+          </div>
+        </section>
       )}
 
       {loading && recommendations.length === 0 ? (

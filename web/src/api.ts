@@ -963,6 +963,7 @@ export interface CostAnalyticsCard {
   totalCostCents: string;
   totalCostMicros: string;
   totalTokens: string;
+  requestCount: string;
   topDimensionValue: string;
   topDimensionSharePct: string;
   dataThrough: string;
@@ -976,6 +977,7 @@ export interface CostBreakdownRow {
   totalTokens: string;
   costPerToken: string;
   sharePct: string;
+  requestCount: string;
 }
 
 export interface UsageOverviewCard {
@@ -1016,6 +1018,7 @@ export interface CostSeriesPoint {
   totalCostMicros: string;
   totalTokens: string;
   costPerToken: string;
+  requestCount: string;
 }
 
 export interface GetCostAnalyticsOverviewResponse {

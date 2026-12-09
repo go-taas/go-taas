@@ -19,6 +19,8 @@ const forecastMethod = "linear_trend"
 // (feature #36, AD1). The user surface restricts to model/api_key.
 var forecastDimensions = map[string]bool{
 	"organization": true,
+	"project":      true,
+	"user":         true,
 	"model":        true,
 	"api_key":      true,
 }
