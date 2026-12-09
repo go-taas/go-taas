@@ -1,3 +1,10 @@
+# [1.149.0](https://github.com/go-taas/go-taas/compare/v1.148.1...v1.149.0) (2026-12-09)
+
+
+### Features
+
+* **analytics:** redesign cost, forecast and optimization around the hierarchy ([6588f02](https://github.com/go-taas/go-taas/commit/6588f02b6cb4ef364be609472911f0f23797bd03))
+
 ## [1.148.1](https://github.com/go-taas/go-taas/compare/v1.148.0...v1.148.1) (2026-12-09)
 
 
