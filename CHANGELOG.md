@@ -1,3 +1,10 @@
+# [1.148.0](https://github.com/go-taas/go-taas/compare/v1.147.1...v1.148.0) (2026-12-09)
+
+
+### Features
+
+* **usage:** replace the per-key usage page with a platform usage dashboard ([627077e](https://github.com/go-taas/go-taas/commit/627077ee25acfdd1bafc8fe69d939b5defec9a1e))
+
 ## [1.147.1](https://github.com/go-taas/go-taas/compare/v1.147.0...v1.147.1) (2026-12-09)
 
 
