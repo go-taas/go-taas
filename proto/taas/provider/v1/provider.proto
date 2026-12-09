@@ -216,6 +216,17 @@ message ProviderModel {
   string catalog_model_name = 8;
   int64 created_at = 9;
   int64 updated_at = 10;
+  // Provider-model pricing, per 1M tokens. The price is written into the
+  // billing matrix as the model's "default" card cell when the row is
+  // published (and again whenever it is edited while published), because
+  // provider-served traffic bills against that fallback: there is no
+  // serving card to pick a card-specific cell.
+  double input_price_per_million = 11;
+  double output_price_per_million = 12;
+  double cached_price_per_million = 13;
+  // currency is the billing currency for the three rates; empty means the
+  // platform currency at write time.
+  string currency = 14;
 }
 
 message ListProviderModelsRequest {
@@ -239,6 +250,11 @@ message AddProviderModelRequest {
   int64 context_window = 4;
   // enabled is optional and defaults to true when omitted.
   optional bool enabled = 5;
+  // Optional pricing, per 1M tokens (0 = unpriced until set).
+  double input_price_per_million = 6;
+  double output_price_per_million = 7;
+  double cached_price_per_million = 8;
+  string currency = 9;
 }
 
 message AddProviderModelResponse {
@@ -253,6 +269,13 @@ message UpdateProviderModelRequest {
   int64 context_window = 4;
   // enabled is optional; omitted keeps the current value.
   optional bool enabled = 5;
+  // Pricing is optional per field: omitted keeps the stored value, explicit
+  // 0 clears that rate. The row's price is re-synced to the billing matrix
+  // when the model is published.
+  optional double input_price_per_million = 6;
+  optional double output_price_per_million = 7;
+  optional double cached_price_per_million = 8;
+  optional string currency = 9;
 }
 
 message UpdateProviderModelResponse {

@@ -118,13 +118,17 @@ type Service struct {
 	// publisher publishes metering events on the proxy path (AD14).
 	publisher mq.Client
 
+	// priceWriter writes a provider model's rates into the billing matrix's
+	// default-card cell (provider-model pricing). Nil until wired.
+	priceWriter PriceWriter
+
 	sessionOrgResolver  SessionOrgResolver
 	sessionUserResolver SessionUserResolver
 	roleGuard           RoleGuard
 	// platformAdminGuard gates the provider RPCs on the platform
 	// administrator role: providers belong to the platform.
 	platformAdminGuard PlatformAdminGuard
-	auditRecorder       AuditRecorder
+	auditRecorder      AuditRecorder
 }
 
 // New constructs the provider service. The master key resolves exactly

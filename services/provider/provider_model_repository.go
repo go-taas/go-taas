@@ -78,10 +78,14 @@ func (r *ProviderModelRepository) FindByUpstream(ctx context.Context, providerID
 func (r *ProviderModelRepository) Update(ctx context.Context, m *ProviderModel) error {
 	return r.db.DB(ctx).Model(&ProviderModel{}).Where("id = ?", m.ID).
 		Updates(map[string]any{
-			"display_name":   m.DisplayName,
-			"context_window": m.ContextWindow,
-			"enabled":        m.Enabled,
-			"updated_at":     time.Now().UTC(),
+			"display_name":             m.DisplayName,
+			"context_window":           m.ContextWindow,
+			"enabled":                  m.Enabled,
+			"input_price_per_million":  m.InputPricePerMillion,
+			"output_price_per_million": m.OutputPricePerMillion,
+			"cached_price_per_million": m.CachedPricePerMillion,
+			"currency":                 m.Currency,
+			"updated_at":               time.Now().UTC(),
 		}).Error
 }
 

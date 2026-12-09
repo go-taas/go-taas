@@ -704,6 +704,7 @@ func main() {
 			// Model providers belong to the platform.
 			providerSvc.SetPlatformAdminGuard(tenancySvc)
 			providerSvc.SetModelCatalog(modelSvc)
+			providerSvc.SetPriceWriter(providerPriceWriter{billing: billingSvc})
 			modelSvc.SetProviderNameResolver(providerSvc)
 			inferSvc.SetExternalModelProxy(providerSvc)
 			// The playground forwards to the in-cluster engine service, which

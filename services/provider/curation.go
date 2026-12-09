@@ -79,6 +79,13 @@ func (s *Service) AddProviderModel(ctx context.Context, req *providerv1.AddProvi
 	if err := validateContextWindow(req.GetContextWindow()); err != nil {
 		return nil, err
 	}
+	if err := validatePriceRates(req.GetInputPricePerMillion(), req.GetOutputPricePerMillion(), req.GetCachedPricePerMillion()); err != nil {
+		return nil, err
+	}
+	currency, err := normalizeCurrency(req.GetCurrency())
+	if err != nil {
+		return nil, err
+	}
 	modelRepo, err := s.models()
 	if err != nil {
 		return nil, err
@@ -94,14 +101,18 @@ func (s *Service) AddProviderModel(ctx context.Context, req *providerv1.AddProvi
 		enabled = req.GetEnabled()
 	}
 	row := &ProviderModel{
-		ID:              uuid.NewString(),
-		ProviderID:      req.GetProviderId(),
-		UpstreamModelID: upstreamID,
-		DisplayName:     displayName,
-		ContextWindow:   req.GetContextWindow(),
-		Enabled:         enabled,
-		CreatedAt:       now,
-		UpdatedAt:       now,
+		ID:                    uuid.NewString(),
+		ProviderID:            req.GetProviderId(),
+		UpstreamModelID:       upstreamID,
+		DisplayName:           displayName,
+		ContextWindow:         req.GetContextWindow(),
+		Enabled:               enabled,
+		InputPricePerMillion:  req.GetInputPricePerMillion(),
+		OutputPricePerMillion: req.GetOutputPricePerMillion(),
+		CachedPricePerMillion: req.GetCachedPricePerMillion(),
+		Currency:              currency,
+		CreatedAt:             now,
+		UpdatedAt:             now,
 	}
 	if err := modelRepo.Create(ctx, row); err != nil {
 		return nil, err
@@ -139,8 +150,38 @@ func (s *Service) UpdateProviderModel(ctx context.Context, req *providerv1.Updat
 	if req.Enabled != nil {
 		row.Enabled = req.GetEnabled()
 	}
+	input, output, cached := row.InputPricePerMillion, row.OutputPricePerMillion, row.CachedPricePerMillion
+	if req.InputPricePerMillion != nil {
+		input = req.GetInputPricePerMillion()
+	}
+	if req.OutputPricePerMillion != nil {
+		output = req.GetOutputPricePerMillion()
+	}
+	if req.CachedPricePerMillion != nil {
+		cached = req.GetCachedPricePerMillion()
+	}
+	if err := validatePriceRates(input, output, cached); err != nil {
+		return nil, err
+	}
+	currency := row.Currency
+	if req.Currency != nil {
+		if currency, err = normalizeCurrency(req.GetCurrency()); err != nil {
+			return nil, err
+		}
+	}
+	row.InputPricePerMillion = input
+	row.OutputPricePerMillion = output
+	row.CachedPricePerMillion = cached
+	row.Currency = currency
 	if err := modelRepo.Update(ctx, row); err != nil {
 		return nil, err
+	}
+	// A live listing must reflect the edit immediately: the price matrix is
+	// what settlement reads, so the sync happens on the same request.
+	if row.Published {
+		if err := s.syncModelPrice(ctx, row); err != nil {
+			return nil, err
+		}
 	}
 	s.recordAudit(ctx, "provider.model_updated", row.ID, "success")
 	return &providerv1.UpdateProviderModelResponse{
@@ -222,6 +263,9 @@ func (s *Service) PublishProviderModel(ctx context.Context, req *providerv1.Publ
 		if err := modelRepo.SetPublication(ctx, row.ID, row.CatalogModelID, true); err != nil {
 			return nil, err
 		}
+		if err := s.syncModelPrice(ctx, row); err != nil {
+			return nil, err
+		}
 		s.recordAudit(ctx, "provider.model_published", row.ID, "success")
 		return &providerv1.PublishProviderModelResponse{
 			Response:         okResponse(),
@@ -238,6 +282,9 @@ func (s *Service) PublishProviderModel(ctx context.Context, req *providerv1.Publ
 	row.Published = true
 	row.CatalogModelID = catalogModel.ID
 	if err := modelRepo.SetPublication(ctx, row.ID, catalogModel.ID, true); err != nil {
+		return nil, err
+	}
+	if err := s.syncModelPrice(ctx, row); err != nil {
 		return nil, err
 	}
 	s.recordAudit(ctx, "provider.model_published", row.ID, "success")
@@ -283,15 +330,19 @@ func (s *Service) UnpublishProviderModel(ctx context.Context, req *providerv1.Un
 // best-effort through the injected catalog seam.
 func (s *Service) providerModelToProto(ctx context.Context, row *ProviderModel) *providerv1.ProviderModel {
 	out := &providerv1.ProviderModel{
-		ModelId:         row.ID,
-		UpstreamModelId: row.UpstreamModelID,
-		DisplayName:     row.DisplayName,
-		ContextWindow:   row.ContextWindow,
-		Enabled:         row.Enabled,
-		Published:       row.Published,
-		CatalogModelId:  row.CatalogModelID,
-		CreatedAt:       row.CreatedAt.Unix(),
-		UpdatedAt:       row.UpdatedAt.Unix(),
+		ModelId:               row.ID,
+		UpstreamModelId:       row.UpstreamModelID,
+		DisplayName:           row.DisplayName,
+		ContextWindow:         row.ContextWindow,
+		Enabled:               row.Enabled,
+		Published:             row.Published,
+		CatalogModelId:        row.CatalogModelID,
+		CreatedAt:             row.CreatedAt.Unix(),
+		UpdatedAt:             row.UpdatedAt.Unix(),
+		InputPricePerMillion:  row.InputPricePerMillion,
+		OutputPricePerMillion: row.OutputPricePerMillion,
+		CachedPricePerMillion: row.CachedPricePerMillion,
+		Currency:              row.Currency,
 	}
 	if row.CatalogModelID != "" && s.catalog != nil {
 		if cm, err := s.catalog.LookupExternalModel(ctx, row.CatalogModelID, ""); err == nil && cm != nil {

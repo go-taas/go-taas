@@ -119,6 +119,15 @@ type ProviderModel struct { //nolint:revive // provider.ProviderModel is the doc
 	// It is a plain string column (not uuid) so the empty default is valid
 	// on PostgreSQL.
 	CatalogModelID string `gorm:"size:64;not null;default:'';index"`
+	// Provider-model pricing, per 1M tokens. 0 when unpriced. Publishing
+	// syncs these rates into the billing matrix as the model's "default"
+	// card cell, which is what provider-served traffic bills against.
+	InputPricePerMillion  float64 `gorm:"not null;default:0"`
+	OutputPricePerMillion float64 `gorm:"not null;default:0"`
+	CachedPricePerMillion float64 `gorm:"not null;default:0"`
+	// Currency is the billing currency of the three rates; empty means the
+	// platform currency at write time.
+	Currency string `gorm:"size:8;not null;default:''"`
 	// CreatedAt / UpdatedAt are UTC timestamps.
 	CreatedAt time.Time
 	UpdatedAt time.Time

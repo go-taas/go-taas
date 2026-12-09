@@ -480,3 +480,66 @@ func findModel(t *testing.T, models any, id string) map[string]any {
 	}
 	return nil
 }
+
+// priceCapture records the provider-model price syncs the FVT stack sees.
+type priceCapture struct{ calls []map[string]any }
+
+func (p *priceCapture) SetProviderModelPrice(_ context.Context, catalogModelID string, input, output, cached float64, currency string) error {
+	p.calls = append(p.calls, map[string]any{
+		"catalogModelId": catalogModelID, "input": input, "output": output,
+		"cached": cached, "currency": currency,
+	})
+	return nil
+}
+
+// TestProviderFVTPricing covers the provider-model pricing flow end to end:
+// the rates are stored on the curated row, publishing a priced model writes
+// the billing matrix default-card cell, and editing the rates while published
+// re-syncs them.
+func TestProviderFVTPricing(t *testing.T) {
+	env := newProviderFvtEnv(t)
+	capture := &priceCapture{}
+	env.svc.SetPriceWriter(capture)
+	id := env.createProvider(t, "priced-acme", env.okServer.URL, false)
+
+	code, body := env.call(t, http.MethodPost, "/api/v1/admin/providers/"+id+"/models", map[string]any{
+		"upstreamModelId": "gpt-4o", "enabled": true,
+		"inputPricePerMillion": 0.5, "outputPricePerMillion": 1.5,
+		"cachedPricePerMillion": 0.1, "currency": "usd",
+	}, nil)
+	require.Equal(t, http.StatusOK, code, "add priced model: %v", body)
+	pm, _ := body["model"].(map[string]any)
+	require.NotNil(t, pm)
+	assert.EqualValues(t, 0.5, pm["inputPricePerMillion"])
+	assert.EqualValues(t, 1.5, pm["outputPricePerMillion"])
+	assert.EqualValues(t, 0.1, pm["cachedPricePerMillion"])
+	assert.Equal(t, "USD", pm["currency"])
+	modelID := pm["modelId"].(string)
+
+	code, body = env.call(t, http.MethodPost, "/api/v1/admin/providers/"+id+"/models/"+modelID+":publish",
+		map[string]any{"tenantFacingName": "gpt-4o-priced"}, nil)
+	require.Equal(t, http.StatusOK, code, "publish: %v", body)
+	catalogID, _ := body["catalogModelId"].(string)
+	require.Len(t, capture.calls, 1, "publishing a priced model must write the price matrix")
+	assert.Equal(t, catalogID, capture.calls[0]["catalogModelId"])
+	assert.EqualValues(t, 0.5, capture.calls[0]["input"])
+	assert.EqualValues(t, 1.5, capture.calls[0]["output"])
+	assert.EqualValues(t, 0.1, capture.calls[0]["cached"])
+	assert.Equal(t, "USD", capture.calls[0]["currency"])
+
+	// Edit one rate on the published row -> immediate re-sync, other rates kept.
+	code, body = env.call(t, http.MethodPatch,
+		"/api/v1/admin/providers/"+id+"/models/"+modelID,
+		map[string]any{"displayName": "GPT-4o", "contextWindow": 128000, "inputPricePerMillion": 0.75}, nil)
+	require.Equal(t, http.StatusOK, code, "update: %v", body)
+	require.Len(t, capture.calls, 2)
+	assert.EqualValues(t, 0.75, capture.calls[1]["input"])
+	assert.EqualValues(t, 1.5, capture.calls[1]["output"], "an omitted rate keeps its stored value")
+
+	// Invalid pricing is rejected with 13010.
+	code, body = env.call(t, http.MethodPost, "/api/v1/admin/providers/"+id+"/models", map[string]any{
+		"upstreamModelId": "negative-price", "enabled": true, "inputPricePerMillion": -1,
+	}, nil)
+	require.NotEqual(t, http.StatusOK, code)
+	assert.EqualValues(t, 13010, body["code"])
+}

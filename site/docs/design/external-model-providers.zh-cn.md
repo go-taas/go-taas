@@ -65,7 +65,7 @@ go-taas 的目录今天**只描述自托管模型**。`RegisterModelRequest`（`
 | D9 | **新增提供方错误块（13001–13099）**，即 runtime 的 129xx 之后的下一个空闲块：**13001 `CodeProviderNotFound`**、**13002 `CodeProviderNameConflict`**、**13003 `CodeProviderNameInvalid`**、**13004 `CodeProviderBaseURLInvalid`**、**13005 `CodeProviderTypeInvalid`**、**13006 `CodeProviderAPIKeyRequired`**、**13007 `CodeProviderSecretUnavailable`**、**13008 `CodeProviderModelNotFound`**、**13009 `CodeProviderModelExists`**、**13010 `CodeProviderModelInvalid`**、**13011 `CodeProviderDisabled`**、**13012 `CodeProviderUpstreamUnauthorized`**、**13013 `CodeProviderUpstreamUnavailable`**、**13014 `CodeProviderPublishConflict`**、**13015 `CodeProviderNotPublished`**、**13016 `CodeProviderInUse`** | 新模块（D2）获得新代码块；独立代码让每个失败模式可操作，并让网关无需猜测即可映射上游失败 |
 | D10 | **提供方记录为平台全局**（无 `X-Organization-Id`），与目录和 SSO 提供方一致；租户只看到已发布的目录模型 | 凭据与端点是平台资产；租户隔离在模型授权（特性 #13）上强制，而非在提供方记录上 |
 | D11 | **探测在服务端**（`provider` 模块发出 HTTP 请求），绝不在浏览器中 | 浏览器绝不能收到提供方 Key，且探测结果必须是平台视角的可达性，而非运营者工作站视角 |
-
+| D12 | **模型提供方的模型在策展处定价，并写入计费价格矩阵**：每条策展行携带每 100 万 token 的输入/输出/缓存价格与币种。发布已定价模型（以及编辑已发布行的价格）时，写入已发布目录模型的 **`default` 卡型单元格**（`price_entries`）；未定价行不写入。提供方页面是编辑入口，价格矩阵仍是计费唯一事实来源 | 外部模型流量不运行在平台 GPU 卡上，计费只解析模型的 `default` 兜底单元格；把价格放在策展行让运营者可在发布前定价，同时把版本/阶梯/结算/历史留在既有计费模块，避免第二套定价存储 |
 **范围内**：两个管理页（`/admin/providers` 列表，含创建/编辑/删除与测试操作；`/admin/providers/:providerId` 详情，含连通性面板与上游模型表，支持添加/编辑/移除与发布/取消发布）；`provider` 模块 RPC 及其连通性探测工作器；发布委托到 `model` 目录并绑定到授权（#13）；既有目录/Playground 页面上的「External」标记；网关强制把已发布外部模型代理到其提供方并走计量路径。
 
 **范围外**（由其他特性跟踪或刻意排除）：跨提供方 / 跨模型回退与加权路由（路由策略，#45）、自动镜像提供方的完整模型列表、按租户或按 Key 的提供方凭据、提供方上的预留吞吐或配额管理、对外部模型的微调或数据集操作、自托管模型部署（#2）、以及对外部输出的 LLM-as-judge 或评测（#44 单独定义评测）。
@@ -482,7 +482,8 @@ sequenceDiagram
 | AC13 | 缺少所需角色的会话收到 **10036**，两个提供方页面显示标准权限拒绝态并带返回 `/admin` 的链接 | Nightwatch E2E |
 | AC14 | 提供方创建/更新/启用/禁用/删除与上游添加/更新/移除/发布/取消发布发出指定审计事件，带操作者，且**任何**审计记录都不含 API Key | FVT |
 | AC15 | 提供方列表与详情提供 §5.3–§5.4 指定的加载、空、陈旧错误、禁用/受保护与权限拒绝态 | Nightwatch E2E |
-
+| AC16 | **模型提供方模型定价**：上游模型弹窗接受每 100 万 token 的输入/输出/缓存价格与币种（0/留空=未定价，非法值返回 **13010**）；表格展示价格或**未定价**；发布已定价模型写入目录模型的 `default` 定价单元格，编辑已发布行价格会立即重新同步，已定价模型在缺少价格写入器时发布失败（fail closed），不会按 0 计费 | FVT + Nightwatch E2E |
+| AC17 | **列表与详情交互**：列表去掉冗余的*查看*操作——点击行进入详情页，操作菜单与启用开关不触发行跳转；详情页返回链接与模型详情页一致放在页头左上方；测试结果通知在列表页与详情页都使用共享 toast（关闭按钮 + 自动消失） | Nightwatch E2E |
 ---
 
 ## 8. 范围外（由其他特性跟踪）
