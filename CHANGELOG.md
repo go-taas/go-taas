@@ -1,3 +1,10 @@
+## [1.147.1](https://github.com/go-taas/go-taas/compare/v1.147.0...v1.147.1) (2026-12-09)
+
+
+### Bug Fixes
+
+* **console:** localize the provider pages' remaining hardcoded copy ([21292d9](https://github.com/go-taas/go-taas/commit/21292d95a954efe45eba406f37dc90fa993affe7))
+
 # [1.147.0](https://github.com/go-taas/go-taas/compare/v1.146.0...v1.147.0) (2026-12-09)
 
 
