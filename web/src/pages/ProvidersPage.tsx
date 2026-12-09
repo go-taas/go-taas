@@ -464,7 +464,7 @@ export default function ProvidersPage() {
       <div data-testid="provider-permission-denied">
         <ErrorBanner message={t('providers.forbidden')} />
         <a href="/admin" className="link" data-testid="provider-back-admin">
-          Back to admin
+          {t('common.backToAdmin')}
         </a>
       </div>
     );
@@ -500,9 +500,9 @@ export default function ProvidersPage() {
       <Toast message={toast} onDismiss={() => setToast('')} testId="provider-toast" />
       {stale && (
         <div className="warning-banner" data-testid="provider-stale-banner">
-          Showing stale data.{' '}
+          {t('providers.staleBanner')}{' '}
           <button className="link" data-testid="provider-stale-retry" onClick={refresh}>
-            Retry
+            {t('common.retry')}
           </button>
         </div>
       )}

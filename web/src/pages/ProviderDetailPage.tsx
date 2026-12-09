@@ -342,7 +342,7 @@ export default function ProviderDetailPage() {
       <div data-testid="provider-permission-denied">
         <ErrorBanner message={t('providers.forbidden')} />
         <a href="/admin" className="link" data-testid="provider-back-admin">
-          Back to admin
+          {t('common.backToAdmin')}
         </a>
       </div>
     );
@@ -386,7 +386,7 @@ export default function ProviderDetailPage() {
 
       {loading ? (
         <div className="skeleton" data-testid="provider-detail-loading">
-          Loading…
+          {t('common.loading')}
         </div>
       ) : (
         provider && (
@@ -469,13 +469,12 @@ export default function ProviderDetailPage() {
                 <div className="muted small">{t('providers.autoChecked')}</div>
                 {status === 'unauthorized' && (
                   <div className="warning-banner" data-testid="provider-test-unauthorized-notice">
-                    The endpoint is reachable but the credentials were rejected. Fix or rotate the API key, then test
-                    again.
+                    {t('providerdetail.unauthorizedNotice')}
                   </div>
                 )}
                 {status === 'unreachable' && (
                   <div className="warning-banner" data-testid="provider-test-unreachable-notice">
-                    The endpoint could not be reached (network or DNS failure).
+                    {t('providerdetail.unreachableNotice')}
                   </div>
                 )}
               </section>
@@ -485,7 +484,7 @@ export default function ProviderDetailPage() {
               <div className="page-header">
                 <div className="subtitle">{t('providers.upstreamModels')}</div>
                 <button className="primary" data-testid="provider-model-add" onClick={openAddModel}>
-                  Add model
+                  {t('providers.addModel')}
                 </button>
               </div>
               <div className="toolbar">
@@ -525,7 +524,7 @@ export default function ProviderDetailPage() {
               </div>
               {models.length === 0 ? (
                 <div className="empty" data-testid="provider-model-empty">
-                  No upstream models curated yet. Add the model ids this provider exposes.
+                  {t('providers.noUpstreamModels')}
                 </div>
               ) : (
                 <table className="table">
