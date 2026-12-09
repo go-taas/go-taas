@@ -1,3 +1,11 @@
+# [1.147.0](https://github.com/go-taas/go-taas/compare/v1.146.0...v1.147.0) (2026-12-09)
+
+
+### Features
+
+* **console:** polish provider pages and price provider models in place ([bc86ef3](https://github.com/go-taas/go-taas/commit/bc86ef3b913b7a80ed690bf853aaf94c581f8afd))
+* **provider:** sync curated provider-model prices into the billing matrix ([0c57c8d](https://github.com/go-taas/go-taas/commit/0c57c8da0cf5fb8920704d09c27f1d81248acabe))
+
 # [1.146.0](https://github.com/go-taas/go-taas/compare/v1.145.0...v1.146.0) (2026-12-07)
 
 
