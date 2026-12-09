@@ -9,7 +9,7 @@ import { useApi } from '../surface';
 import { useI18n } from '../i18n';
 import { useOrg } from '../org';
 import { formatTime } from '../api';
-import { Dialog, ErrorBanner, Pagination, RowActionsMenu, usePolling } from '../components';
+import { BackLink, Dialog, ErrorBanner, Pagination, RowActionsMenu, Toast, usePolling } from '../components';
 import { useParams } from '../router';
 import {
   isNonHTTPS,
@@ -35,6 +35,10 @@ interface ProviderModel {
   catalogModelName: string;
   createdAt: string;
   updatedAt: string;
+  inputPricePerMillion: number;
+  outputPricePerMillion: number;
+  cachedPricePerMillion: number;
+  currency: string;
 }
 
 interface GetProviderResponse {
@@ -51,7 +55,16 @@ interface ModelListResponse {
 const PAGE_SIZE = 20;
 const POLL_MS = 30_000;
 
-const emptyModelForm = { upstreamModelId: '', displayName: '', contextWindow: '0', enabled: true };
+const emptyModelForm = {
+  upstreamModelId: '',
+  displayName: '',
+  contextWindow: '0',
+  enabled: true,
+  inputPrice: '0',
+  outputPrice: '0',
+  cachedPrice: '0',
+  currency: '',
+};
 
 export default function ProviderDetailPage() {
   const { t } = useI18n();
@@ -190,6 +203,10 @@ export default function ProviderDetailPage() {
       displayName: m.displayName,
       contextWindow: m.contextWindow || '0',
       enabled: m.enabled,
+      inputPrice: m.inputPricePerMillion ? String(m.inputPricePerMillion) : '0',
+      outputPrice: m.outputPricePerMillion ? String(m.outputPricePerMillion) : '0',
+      cachedPrice: m.cachedPricePerMillion ? String(m.cachedPricePerMillion) : '0',
+      currency: m.currency || '',
     });
     setModelFormError('');
     setModelDialogOpen(true);
@@ -206,12 +223,37 @@ export default function ProviderDetailPage() {
       setModelFormError(t('providerdetail.errContextWindow'));
       return;
     }
+    const priceFields = [
+      { key: 'inputPrice', value: modelForm.inputPrice, label: t('providers.priceInput') },
+      { key: 'outputPrice', value: modelForm.outputPrice, label: t('providers.priceOutput') },
+      { key: 'cachedPrice', value: modelForm.cachedPrice, label: t('providers.priceCached') },
+    ];
+    const prices: Record<string, number> = {};
+    for (const field of priceFields) {
+      const parsed = Number(field.value === '' ? 0 : field.value);
+      if (!Number.isFinite(parsed) || parsed < 0) {
+        setModelFormError(t('providers.errPrice', { field: field.label }));
+        return;
+      }
+      prices[field.key] = parsed;
+    }
+    const currency = modelForm.currency.trim();
+    if (currency.length > 8) {
+      setModelFormError(t('providers.errCurrency'));
+      return;
+    }
+    const priceBody = {
+      inputPricePerMillion: prices.inputPrice,
+      outputPricePerMillion: prices.outputPrice,
+      cachedPricePerMillion: prices.cachedPrice,
+      currency,
+    };
     try {
       if (editingModel) {
         await api.patch(
           `/api/v1/admin/providers/${encodeURIComponent(providerId)}/models/${encodeURIComponent(editingModel.modelId)}`,
           orgId,
-          { displayName: modelForm.displayName.trim(), contextWindow: window, enabled: modelForm.enabled },
+          { displayName: modelForm.displayName.trim(), contextWindow: window, enabled: modelForm.enabled, ...priceBody },
         );
         setToast(t('providerdetail.modelUpdated'));
       } else {
@@ -220,6 +262,7 @@ export default function ProviderDetailPage() {
           displayName: modelForm.displayName.trim(),
           contextWindow: window,
           enabled: modelForm.enabled,
+          ...priceBody,
         });
         setToast(t('providerdetail.modelAdded'));
       }
@@ -312,6 +355,7 @@ export default function ProviderDetailPage() {
 
   return (
     <div data-testid="provider-detail">
+      <BackLink to="/admin/providers" label={t('providers.backToProviders')} />
       <div className="page-header">
         <div>
           <h1 data-testid="provider-detail-name">{provider?.name || '…'}</h1>
@@ -321,11 +365,6 @@ export default function ProviderDetailPage() {
               <span className={provider.enabled ? 'badge running' : 'badge terminated'}>
                 {provider.enabled ? t('common.enabled') : t('common.disabled')}
               </span>
-            )}{' '}
-            {provider && isNonHTTPS(provider.baseUrl) && (
-              <span className="badge failed" data-testid="provider-detail-nonhttps-chip">
-                {t('providers.nonHttps')}
-              </span>
             )}
           </div>
         </div>
@@ -333,9 +372,6 @@ export default function ProviderDetailPage() {
           <button className="primary" data-testid="provider-test-now" disabled={busy} onClick={() => void runTest()}>
             {t('providers.testConnection')}
           </button>
-          <a className="secondary" href="/admin/providers" data-testid="provider-detail-back">
-            {t('providers.backToProviders')}
-          </a>
         </div>
       </div>
 
@@ -345,11 +381,7 @@ export default function ProviderDetailPage() {
           <ErrorBanner message={actionError} />
         </div>
       )}
-      {toast && (
-        <div className="success-banner" data-testid="provider-toast">
-          {toast}
-        </div>
-      )}
+      <Toast message={toast} onDismiss={() => setToast('')} testId="provider-toast" />
       {stale && <div className="warning-banner" data-testid="provider-stale-banner">{t('providers.stale')}</div>}
 
       {loading ? (
@@ -359,83 +391,97 @@ export default function ProviderDetailPage() {
       ) : (
         provider && (
           <>
-            <div className="panel" data-testid="provider-detail-overview">
-              <div className="detail-item">
-                <div className="label">{t('providers.colBaseUrl')}</div>
-                <div className="value mono" data-testid="provider-detail-base-url">
-                  {provider.baseUrl}
+            <div className="provider-summary-row">
+              <section className="panel provider-card" data-testid="provider-detail-overview">
+                <div className="provider-card-head">
+                  <h3>{t('providerdetail.connection')}</h3>
+                  {isNonHTTPS(provider.baseUrl) && (
+                    <span className="badge failed" data-testid="provider-detail-nonhttps-chip">
+                      {t('providers.nonHttps')}
+                    </span>
+                  )}
                 </div>
-              </div>
-              <div className="detail-item">
-                <div className="label">{t('providers.fieldTimeoutShort')}</div>
-                <div className="value">{provider.requestTimeoutSeconds} s</div>
-              </div>
-              <div className="detail-item">
-                <div className="label">{t('providers.fieldApiKey')}</div>
-                <div className="value mono" data-testid="provider-detail-key-hint">
-                  {provider.apiKeyHint}
+                <div className="detail-grid">
+                  <div className="detail-item provider-url-item">
+                    <div className="label">{t('providers.colBaseUrl')}</div>
+                    <div className="value mono provider-url-value" data-testid="provider-detail-base-url">
+                      {provider.baseUrl}
+                    </div>
+                  </div>
+                  <div className="detail-item">
+                    <div className="label">{t('providers.fieldTimeoutShort')}</div>
+                    <div className="value">{provider.requestTimeoutSeconds} s</div>
+                  </div>
+                  <div className="detail-item">
+                    <div className="label">{t('providers.fieldApiKey')}</div>
+                    <div className="value mono" data-testid="provider-detail-key-hint">
+                      {provider.apiKeyHint}
+                    </div>
+                  </div>
+                  <div className="detail-item">
+                    <div className="label">{t('providers.fieldHeaders')}</div>
+                    <div className="value" data-testid="provider-detail-headers">
+                      {(provider.extraHeaderNames || []).join(', ') || '—'}
+                    </div>
+                  </div>
+                  <div className="detail-item">
+                    <div className="label">{t('common.created')}</div>
+                    <div className="value">{formatTime(provider.createdAt)}</div>
+                  </div>
+                  <div className="detail-item">
+                    <div className="label">{t('common.updated')}</div>
+                    <div className="value">{formatTime(provider.updatedAt)}</div>
+                  </div>
                 </div>
-              </div>
-              <div className="detail-item">
-                <div className="label">{t('providers.fieldHeaders')}</div>
-                <div className="value" data-testid="provider-detail-headers">
-                  {(provider.extraHeaderNames || []).join(', ') || '—'} (values hidden)
-                </div>
-              </div>
-              <div className="detail-item">
-                <div className="label">{t('common.created')}</div>
-                <div className="value">{formatTime(provider.createdAt)}</div>
-              </div>
-              <div className="detail-item">
-                <div className="label">{t('common.updated')}</div>
-                <div className="value">{formatTime(provider.updatedAt)}</div>
-              </div>
-            </div>
+              </section>
 
-            <div className="panel" data-testid="provider-test-panel">
-              <div className="detail-item">
-                <div className="label">{t('providers.colStatus')}</div>
-                <div className="value">
+              <section
+                className={`panel provider-card provider-status-card status-${status}`}
+                data-testid="provider-test-panel"
+              >
+                <div className="provider-card-head">
+                  <h3>{t('providers.colStatus')}</h3>
                   <span className={probeBadgeClass(status)} data-testid="provider-test-status">
                     {t(probeLabelKey(status))}
                   </span>
                 </div>
-              </div>
-              <div className="detail-item">
-                <div className="label">{t('providers.latency')}</div>
-                <div className="value">{provider.lastProbe?.latencyMs ?? '—'} ms</div>
-              </div>
-              <div className="detail-item">
-                <div className="label">{t('providers.httpStatus')}</div>
-                <div className="value">{provider.lastProbe?.httpStatus ? provider.lastProbe.httpStatus : '—'}</div>
-              </div>
-              <div className="detail-item">
-                <div className="label">{t('providers.checkedAt')}</div>
-                <div className="value">
-                  {provider.lastProbe?.checkedAt ? formatTime(provider.lastProbe.checkedAt) : '—'}
+                <div className="provider-status-metrics">
+                  <div className="provider-metric">
+                    <div className="label">{t('providers.latency')}</div>
+                    <div className="value">{provider.lastProbe?.latencyMs ?? '—'} ms</div>
+                  </div>
+                  <div className="provider-metric">
+                    <div className="label">{t('providers.httpStatus')}</div>
+                    <div className="value">
+                      {provider.lastProbe?.httpStatus ? provider.lastProbe.httpStatus : '—'}
+                    </div>
+                  </div>
+                  <div className="provider-metric">
+                    <div className="label">{t('providers.checkedAt')}</div>
+                    <div className="value">
+                      {provider.lastProbe?.checkedAt ? formatTime(provider.lastProbe.checkedAt) : '—'}
+                    </div>
+                  </div>
                 </div>
-              </div>
-              <div className="detail-item">
-                <div className="label">{t('providers.message')}</div>
-                <div className="value" data-testid="provider-test-message">
+                <div className="provider-status-message" data-testid="provider-test-message">
                   {provider.lastProbe?.message || '—'}
                 </div>
-              </div>
-              <div className="subtitle">{t('providers.autoChecked')}</div>
-              {status === 'unauthorized' && (
-                <div className="warning-banner" data-testid="provider-test-unauthorized-notice">
-                  The endpoint is reachable but the credentials were rejected. Fix or rotate the API key, then test
-                  again.
-                </div>
-              )}
-              {status === 'unreachable' && (
-                <div className="warning-banner" data-testid="provider-test-unreachable-notice">
-                  The endpoint could not be reached (network or DNS failure).
-                </div>
-              )}
+                <div className="muted small">{t('providers.autoChecked')}</div>
+                {status === 'unauthorized' && (
+                  <div className="warning-banner" data-testid="provider-test-unauthorized-notice">
+                    The endpoint is reachable but the credentials were rejected. Fix or rotate the API key, then test
+                    again.
+                  </div>
+                )}
+                {status === 'unreachable' && (
+                  <div className="warning-banner" data-testid="provider-test-unreachable-notice">
+                    The endpoint could not be reached (network or DNS failure).
+                  </div>
+                )}
+              </section>
             </div>
 
-            <div className="panel" data-testid="provider-model-table">
+            <div className="panel provider-models-panel" data-testid="provider-model-table">
               <div className="page-header">
                 <div className="subtitle">{t('providers.upstreamModels')}</div>
                 <button className="primary" data-testid="provider-model-add" onClick={openAddModel}>
@@ -488,6 +534,7 @@ export default function ProviderDetailPage() {
                       <th>{t('providers.colUpstreamId')}</th>
                       <th>{t('providers.colDisplayName')}</th>
                       <th>{t('providers.colContextWindow')}</th>
+                      <th>{t('providers.colPrice')}</th>
                       <th>{t('providers.colEnabled')}</th>
                       <th>{t('providers.colPublished')}</th>
                       <th>{t('common.updated')}</th>
@@ -500,6 +547,16 @@ export default function ProviderDetailPage() {
                         <td className="mono">{m.upstreamModelId}</td>
                         <td>{m.displayName || '—'}</td>
                         <td>{m.contextWindow && m.contextWindow !== '0' ? m.contextWindow : '—'}</td>
+                        <td className="mono" data-testid={`provider-model-price-${m.modelId}`}>
+                          {m.inputPricePerMillion > 0 || m.outputPricePerMillion > 0 ? (
+                            <span title={t('providers.priceTooltip')}>
+                              {m.inputPricePerMillion} / {m.outputPricePerMillion} {m.currency || ''}
+                              {m.cachedPricePerMillion > 0 ? ` · cache ${m.cachedPricePerMillion}` : ''}
+                            </span>
+                          ) : (
+                            <span className="muted">{t('providers.unpriced')}</span>
+                          )}
+                        </td>
                         <td>
                           <span className={m.enabled ? 'badge running' : 'badge terminated'}>
                             {m.enabled ? t('common.enabled') : t('common.disabled')}
@@ -599,6 +656,51 @@ export default function ProviderDetailPage() {
               onChange={(e) => setModelForm({ ...modelForm, contextWindow: e.target.value })}
             />
           </label>
+          <div className="form-grid">
+            <label className="field">
+              <span>{t('providers.priceInput')}</span>
+              <input
+                type="number"
+                min="0"
+                step="0.001"
+                data-testid="provider-model-form-input-price"
+                value={modelForm.inputPrice}
+                onChange={(e) => setModelForm({ ...modelForm, inputPrice: e.target.value })}
+              />
+            </label>
+            <label className="field">
+              <span>{t('providers.priceOutput')}</span>
+              <input
+                type="number"
+                min="0"
+                step="0.001"
+                data-testid="provider-model-form-output-price"
+                value={modelForm.outputPrice}
+                onChange={(e) => setModelForm({ ...modelForm, outputPrice: e.target.value })}
+              />
+            </label>
+            <label className="field">
+              <span>{t('providers.priceCached')}</span>
+              <input
+                type="number"
+                min="0"
+                step="0.001"
+                data-testid="provider-model-form-cached-price"
+                value={modelForm.cachedPrice}
+                onChange={(e) => setModelForm({ ...modelForm, cachedPrice: e.target.value })}
+              />
+            </label>
+            <label className="field">
+              <span>{t('providers.priceCurrency')}</span>
+              <input
+                data-testid="provider-model-form-currency"
+                placeholder={t('providers.priceCurrencyPlaceholder')}
+                value={modelForm.currency}
+                onChange={(e) => setModelForm({ ...modelForm, currency: e.target.value })}
+              />
+            </label>
+          </div>
+          <p className="muted small">{t('providerdetail.priceHint')}</p>
           <label className="field">
             <span>{t('providers.fieldEnabled')}</span>
             <input

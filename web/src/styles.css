@@ -4355,3 +4355,120 @@ button.primary:hover {
 .models-tab-toolbar > .toolbar {
   margin-left: auto;
 }
+
+/* ============================================================
+   Provider detail: connection + status share one row, and the
+   models box keeps the same 16px rhythm the model detail page uses.
+   ============================================================ */
+.provider-summary-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 16px;
+}
+
+.provider-models-panel {
+  margin-top: 16px;
+}
+
+.provider-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.provider-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.provider-card-head h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+}
+
+.provider-url-item {
+  grid-column: 1 / -1;
+}
+
+.provider-url-value {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel-solid);
+  font-size: 13.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.provider-status-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.provider-metric {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel-solid);
+}
+
+.provider-metric .label {
+  font-size: 11px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  margin-bottom: 4px;
+}
+
+.provider-metric .value {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.provider-status-message {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel-solid);
+  font-size: 13px;
+  color: var(--muted-strong);
+  overflow-wrap: anywhere;
+}
+
+.provider-status-card {
+  border-top-width: 3px;
+}
+
+.provider-status-card.status-ok {
+  border-top-color: var(--success, #16a34a);
+}
+
+.provider-status-card.status-unauthorized {
+  border-top-color: var(--warning, #d97706);
+}
+
+.provider-status-card.status-unreachable,
+.provider-status-card.status-error {
+  border-top-color: var(--danger, #dc2626);
+}
+
+/* A whole row that opens a detail page: the actions cell and the enabled
+   toggle stop propagation, so this never swallows their clicks. */
+table.table tbody tr.row-link {
+  cursor: pointer;
+}
+
+table.table tbody tr.row-link:hover {
+  background: rgba(29, 92, 255, 0.05);
+}
+
+@media (max-width: 960px) {
+  .provider-summary-row {
+    grid-template-columns: 1fr;
+  }
+}

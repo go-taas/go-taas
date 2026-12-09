@@ -8,7 +8,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useApi } from '../surface';
 import { useOrg } from '../org';
 import { formatTime, type PageMeta } from '../api';
-import { Dialog, ErrorBanner, Pagination, RowActionsMenu, usePolling } from '../components';
+import { Dialog, ErrorBanner, Pagination, RowActionsMenu, Toast, usePolling } from '../components';
 import { navigate } from '../router';
 import { useI18n } from '../i18n';
 import { FieldLabel, FormLegend, FormSection, RequiredStatus } from '../components/FormField';
@@ -497,11 +497,7 @@ export default function ProvidersPage() {
           <ErrorBanner message={actionError} />
         </div>
       )}
-      {toast && (
-        <div className="success-banner" data-testid="provider-toast">
-          {toast}
-        </div>
-      )}
+      <Toast message={toast} onDismiss={() => setToast('')} testId="provider-toast" />
       {stale && (
         <div className="warning-banner" data-testid="provider-stale-banner">
           Showing stale data.{' '}
@@ -595,7 +591,12 @@ export default function ProvidersPage() {
               {rows.map((p) => {
                 const status = p.lastProbe?.status || 'unknown';
                 return (
-                  <tr key={p.providerId} data-testid={`provider-row-${p.providerId}`}>
+                  <tr
+                    key={p.providerId}
+                    className="row-link"
+                    data-testid={`provider-row-${p.providerId}`}
+                    onClick={() => navigate(`/admin/providers/${encodeURIComponent(p.providerId)}`)}
+                  >
                     <td>{p.name}</td>
                     <td>
                       <span className="badge steady">{TYPE_LABELS[p.type] || p.type}</span>
@@ -615,7 +616,7 @@ export default function ProvidersPage() {
                         {t(probeLabelKey(status))}
                       </span>
                     </td>
-                    <td>
+                    <td onClick={(e) => e.stopPropagation()}>
                       <button
                         className="link"
                         data-testid={`provider-enabled-${p.providerId}`}
@@ -631,17 +632,11 @@ export default function ProvidersPage() {
                     <td>
                       {p.lastProbe?.checkedAt ? formatTime(p.lastProbe.checkedAt) : '—'}
                     </td>
-                    <td className="actions">
+                    <td className="actions" onClick={(e) => e.stopPropagation()}>
                       <RowActionsMenu
                         label={t('common.actionsFor', { name: p.name || p.providerId })}
                         testId={`provider-actions-${p.providerId}`}
                         actions={[
-                          {
-                            key: `provider-view-${p.providerId}`,
-                            label: t('common.view'),
-                            group: 'inspect',
-                            onClick: () => navigate(`/admin/providers/${encodeURIComponent(p.providerId)}`),
-                          },
                           {
                             key: `provider-test-${p.providerId}`,
                             label: t('providers.test'),

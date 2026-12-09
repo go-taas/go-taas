@@ -425,6 +425,17 @@ module.exports = {
         'AC1: enabled filter keeps the disabled provider'
       );
 
+      // The row itself opens the detail page; the actions menu no longer
+      // carries a redundant View item.
+      browser.click(`[data-testid="provider-row-${p.providerId}"]`);
+      browser.waitForElementPresent('[data-testid="provider-detail"]', 20000, 'AC1: row click opens the detail page');
+      browser.assert.not.elementPresent(
+        `[data-testid="provider-actions-${p.providerId}"]`,
+        'AC1: the list page is gone after the row click'
+      );
+      browser.url(browser.globals.baseUrl + '/admin/providers');
+      browser.waitForElementPresent('[data-testid="provider-list"]', 15000, 'AC1: back on the list');
+
       deleteProviders(browser, org, [p.providerId], () => {});
     });
   },
@@ -438,6 +449,7 @@ module.exports = {
       setOrgKeys(browser, org);
       browser.url(browser.globals.baseUrl + `/admin/providers/${p.providerId}`);
       browser.waitForElementPresent('[data-testid="provider-detail"]', 20000, 'AC1: detail page renders');
+      browser.waitForElementPresent('.back-link', 10000, 'AC1: back link sits above the header');
       browser.waitForElementPresent('[data-testid="provider-detail-name"]', 10000, 'AC1: detail name');
       browser.assert.containsText('[data-testid="provider-detail-name"]', name, 'AC1: detail name value');
       browser.waitForElementPresent('[data-testid="provider-detail-overview"]', 10000, 'AC1: overview card');
@@ -754,6 +766,11 @@ module.exports = {
           'Credentials rejected',
           'AC4: unauthorized badge label'
         );
+        // The test result uses the shared toast: it can be dismissed and it
+        // disappears on its own.
+        browser.waitForElementPresent('[data-testid="provider-toast"]', 10000, 'AC4: test result toast');
+        browser.waitForElementPresent('[data-testid="provider-toast-close"]', 5000, 'AC4: toast close button');
+        browser.waitForElementNotPresent('[data-testid="provider-toast"]', 10000, 'AC4: toast auto-dismisses');
         browser.assert.containsText('[data-testid="provider-test-message"]', 'HTTP 401', 'AC4: 401 in the message');
 
         // Unreachable renders its own badge and notice (distinct from unauthorized).
@@ -832,9 +849,15 @@ module.exports = {
         browser.waitForElementPresent(`[data-testid="provider-model-row-${m.modelId}"]`, 15000, 'AC5: curated row');
         browser.click('[data-testid="provider-model-add"]');
         browser.waitForElementPresent('[data-testid="provider-model-form-upstream"]', 10000, 'AC5: add dialog');
+        browser.waitForElementPresent('[data-testid="provider-model-form-input-price"]', 10000, 'AC10: input price field');
+        browser.waitForElementPresent('[data-testid="provider-model-form-output-price"]', 10000, 'AC10: output price field');
+        browser.waitForElementPresent('[data-testid="provider-model-form-cached-price"]', 10000, 'AC10: cached price field');
         browser.setValue('[data-testid="provider-model-form-upstream"]', 'gpt-4o-mini');
         browser.setValue('[data-testid="provider-model-form-display"]', 'E2E GPT-4o mini');
         browser.setValue('[data-testid="provider-model-form-window"]', '64000');
+        browser.setValue('[data-testid="provider-model-form-input-price"]', '1.5');
+        browser.setValue('[data-testid="provider-model-form-output-price"]', '2.5');
+        browser.setValue('[data-testid="provider-model-form-cached-price"]', '0.5');
         browser.click('[data-testid="provider-model-form-submit"]');
         browser.waitForElementPresent('[data-testid="provider-toast"]', 15000, 'AC5: added toast');
         browser.assert.containsText('[data-testid="provider-toast"]', 'Model added.', 'AC5: added toast copy');
