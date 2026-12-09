@@ -29,11 +29,16 @@ func (s *Service) GetCostAnalyticsOverview(ctx context.Context, req *billingv1.G
 	var orgFilter string
 	if surface == SurfaceAdmin {
 		// The admin fleet view is cross-org by default (AD10).
+		// Fleet-wide by default (AD10): an empty filter means every org,
+		// not the caller's active org. An explicit organization_id narrows
+		// it. The role check still uses the caller's active org when no
+		// filter is given, so the fleet view stays admin-gated.
 		orgFilter = strings.TrimSpace(req.GetOrganizationId())
-		if orgFilter == "" {
-			orgFilter, _ = s.resolveOrg(ctx)
+		roleOrg := orgFilter
+		if roleOrg == "" {
+			roleOrg, _ = s.resolveOrg(ctx)
 		}
-		if err := s.requireAdminRole(ctx, orgFilter); err != nil {
+		if err := s.requireAdminRole(ctx, roleOrg); err != nil {
 			return nil, err
 		}
 	} else {
@@ -108,11 +113,14 @@ func (s *Service) GetCostAnalytics(ctx context.Context, req *billingv1.GetCostAn
 
 	var orgFilter string
 	if surface == SurfaceAdmin {
+		// Fleet-wide by default (AD10); the role check still uses the
+		// caller's active org when no filter narrows the view.
 		orgFilter = strings.TrimSpace(req.GetOrganizationId())
-		if orgFilter == "" {
-			orgFilter, _ = s.resolveOrg(ctx)
+		roleOrg := orgFilter
+		if roleOrg == "" {
+			roleOrg, _ = s.resolveOrg(ctx)
 		}
-		if err := s.requireAdminRole(ctx, orgFilter); err != nil {
+		if err := s.requireAdminRole(ctx, roleOrg); err != nil {
 			return nil, err
 		}
 	} else {

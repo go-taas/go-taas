@@ -34,8 +34,13 @@ func (s *Service) GetForecast(ctx context.Context, req *billingv1.GetForecastReq
 
 	var orgFilter string
 	if surface == SurfaceAdmin {
-		orgFilter, _ = s.resolveOrg(ctx)
-		if err := s.requireAdminRole(ctx, orgFilter); err != nil {
+		// Fleet-wide by default (AD10), same rule as the cost overview.
+		orgFilter = strings.TrimSpace(req.GetOrganizationId())
+		roleOrg := orgFilter
+		if roleOrg == "" {
+			roleOrg, _ = s.resolveOrg(ctx)
+		}
+		if err := s.requireAdminRole(ctx, roleOrg); err != nil {
 			return nil, err
 		}
 	} else {

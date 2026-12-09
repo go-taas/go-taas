@@ -247,6 +247,7 @@ Error codes (existing blocks, `pkg/errors/codes.go`):
 | AC7 | The `/forecast` page renders the tenant's own forecast with no service ids or operator internals visible | E2E |
 | AC8 | The forecast pages are reachable only on their own surfaces: admin route `/admin/forecast` calls only `/api/v1/admin/forecast/*`, end-user route `/forecast` calls only `/api/v1/forecast/*`, with no cross-prefix string | E2E (surface separation) |
 | AC9 | A session without the required role receives 10036 on the forecast pages and the page shows the standard permission-denied state | E2E |
+| AC10 | The admin forecast page follows the hierarchy: organization / project / user / model / API-key dimensions, a name-resolved object picker, a history range (24 h / 7 d / 30 d / 90 d), a 7/30/90-day horizon and KPI tiles for projected cost, projected tokens, projected daily cost and the confidence band; the forecast API accepts project and user dimensions and an optional admin organization filter (fleet-wide by default) | FVT + E2E |
 
 ---
 

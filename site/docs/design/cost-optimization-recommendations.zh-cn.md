@@ -247,6 +247,7 @@
 | AC12 | 无所需角色的会话收到 **10036**，两个页面展示标准无权限状态并带返回链接 | Nightwatch E2E |
 | AC13 | **空态与错误态**：无符合条件时页面展示指定空态文案；后端故障展示带重试的过期横幅 | Nightwatch E2E |
 | AC14 | **审计轨迹**：`optimization.refreshed`、`optimization.recommendation_dismissed` 与 `optimization.recommendation_restored` 事件携带操作身份、目标与（忽略时的）理由 | FVT |
+| AC15 | 管理端成本优化页渲染四个 KPI、规则分布面板、包含规则/状态/组织/模型（按名称）/最低节省的筛选面板，以及排序后的建议卡片；组织与模型筛选显示名称而非 ID | Nightwatch E2E |
 
 ---
 

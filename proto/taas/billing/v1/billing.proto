@@ -1380,6 +1380,10 @@ message GetForecastRequest {
   string dimension_value = 4;
   // horizon_days defaults to 30, max 90.
   int32 horizon_days = 5;
+  // organization_id is an optional admin-only fleet filter; empty means
+  // every organization (the admin fleet default). The user binding ignores
+  // it and stays hard-scoped to the session's organization.
+  string organization_id = 6;
 }
 
 message ForecastBucket {

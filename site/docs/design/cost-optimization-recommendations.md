@@ -247,6 +247,7 @@ Error codes (`pkg/errors/codes.go`):
 | AC12 | A session without the required role receives **10036** and both pages show the standard permission-denied state with a link back | Nightwatch E2E |
 | AC13 | **Empty and error states**: with no qualifying conditions the pages show the specified empty copy; a backend failure shows the stale banner with retry | Nightwatch E2E |
 | AC14 | **Audit trail**: `optimization.refreshed`, `optimization.recommendation_dismissed` and `optimization.recommendation_restored` events carry the acting identity, target and (for dismiss) the reason | FVT |
+| AC15 | The admin optimization page renders four KPI tiles, a rule-distribution panel, a filter panel with rule/status/organization/model name-resolved choices and minimum saving, and the ranked recommendation cards; organization and model filters resolve to display names instead of ids | Nightwatch E2E |
 
 ---
 

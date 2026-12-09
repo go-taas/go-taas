@@ -14,11 +14,21 @@ function avgCostPerRequest(card: CostAnalyticsCard): string {
   return formatMicros(Math.round(micros / requests));
 }
 
-export default function CostCards({ cards }: { cards: CostAnalyticsCard }) {
+export default function CostCards({
+  cards,
+  topSharePct,
+  topDimensionName,
+}: {
+  cards: CostAnalyticsCard;
+  /** Share of total cost held by the top dimension, derived from the breakdown. */
+  topSharePct?: number;
+  /** Readable name of the top dimension value (the wire carries its id). */
+  topDimensionName?: string;
+}) {
   const { t } = useI18n();
   const dataThrough = cards.dataThrough ? formatTime(cards.dataThrough) : '—';
   const requests = parseInt(cards.requestCount || '0', 10);
-  const share = parseInt(cards.topDimensionSharePct || '0', 10);
+  const share = topSharePct ?? parseInt(cards.topDimensionSharePct || '0', 10);
   return (
     <div className="usage-kpi-grid" data-testid="cost-cards">
       <div className="usage-kpi" data-testid="cost-card-total-cost">
@@ -41,11 +51,9 @@ export default function CostCards({ cards }: { cards: CostAnalyticsCard }) {
       <div className="usage-kpi" data-testid="cost-card-top-dimension">
         <div className="usage-kpi-label">{t('costCards.topDimension')}</div>
         <div className="usage-kpi-value usage-kpi-value-small">
-          {cards.topDimensionValue
-            ? cards.topDimensionValue.length > 22
-              ? `${cards.topDimensionValue.slice(0, 22)}…`
-              : cards.topDimensionValue
-            : '—'}
+          {(topDimensionName || cards.topDimensionValue || '—').length > 22
+            ? `${(topDimensionName || cards.topDimensionValue).slice(0, 22)}…`
+            : topDimensionName || cards.topDimensionValue || '—'}
         </div>
         <div className="usage-kpi-note">
           {share > 0 ? t('costCards.share', { pct: share }) : t('common.dataThrough', { time: dataThrough })}

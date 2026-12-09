@@ -42,6 +42,7 @@ const RANGE_PRESETS = [
   { id: '24h', labelKey: 'forecast.range24h', hours: 24 },
   { id: '7d', labelKey: 'forecast.range7d', hours: 7 * 24 },
   { id: '30d', labelKey: 'forecast.range30d', hours: 30 * 24 },
+  { id: '90d', labelKey: 'forecast.range90d', hours: 90 * 24 },
 ];
 const DIMENSIONS = ['organization', 'project', 'user', 'model', 'api_key'];
 const HORIZONS = [7, 30, 90];

@@ -225,7 +225,7 @@ export default function OptimizationPage() {
 
       <div className="panel usage-filters" data-testid="optimization-filter-bar">
         <label className="usage-dim-select">
-          {t('optimization.allRules')}
+          {t('optimization.filterRule')}
           <select data-testid="optimization-filter-rule" value={rule} onChange={(e) => setRule(e.target.value)}>
             <option value="">{t('optimization.allRules')}</option>
             {RULES.map((r) => (
@@ -236,7 +236,7 @@ export default function OptimizationPage() {
           </select>
         </label>
         <label className="usage-dim-select">
-          {t('optimization.statusAll')}
+          {t('optimization.filterStatus')}
           <select data-testid="optimization-filter-status" value={status} onChange={(e) => setStatus(e.target.value)}>
             <option value="active">{t('optimization.statusActive')}</option>
             <option value="dismissed">{t('optimization.statusDismissed')}</option>
@@ -244,7 +244,7 @@ export default function OptimizationPage() {
           </select>
         </label>
         <label className="usage-dim-select">
-          {t('optimization.allOrganizations')}
+          {t('optimization.filterOrganization')}
           <select
             data-testid="optimization-filter-organization"
             value={organization}
@@ -259,7 +259,7 @@ export default function OptimizationPage() {
           </select>
         </label>
         <label className="usage-dim-select">
-          {t('optimization.allModels')}
+          {t('optimization.filterModel')}
           <select data-testid="optimization-filter-model" value={model} onChange={(e) => setModel(e.target.value)}>
             <option value="">{t('optimization.allModels')}</option>
             {modelOptions.map((m) => (
@@ -270,7 +270,7 @@ export default function OptimizationPage() {
           </select>
         </label>
         <label className="usage-dim-select">
-          {t('optimization.filterMinSaving')}
+          {t('optimization.minSavingLabel')}
           <input
             data-testid="optimization-filter-min-saving"
             type="number"

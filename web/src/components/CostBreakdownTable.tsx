@@ -24,6 +24,9 @@ export default function CostBreakdownTable({
   if (rows.length === 0) {
     return <div className="empty-state">{t('cost.empty')}</div>;
   }
+  // The share is derived client-side (the API leaves share_pct at 0): a row's
+  // cost over the total of the rows shown.
+  const totalMicros = rows.reduce((sum, r) => sum + (parseInt(r.totalCostMicros || '0', 10) || 0), 0);
   return (
     <div className="table-scroll">
       <table className="table usage-breakdown-table" data-testid="cost-breakdown">
@@ -49,7 +52,8 @@ export default function CostBreakdownTable({
         </thead>
         <tbody>
           {rows.map((r, i) => {
-            const share = parseInt(r.sharePct || '0', 10);
+            const micros = parseInt(r.totalCostMicros || '0', 10) || 0;
+            const share = totalMicros > 0 ? Math.round((micros / totalMicros) * 100) : 0;
             const requests = parseInt(r.requestCount || '0', 10);
             return (
               <tr

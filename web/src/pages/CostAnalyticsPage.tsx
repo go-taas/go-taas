@@ -21,6 +21,7 @@ const RANGE_PRESETS = [
   { id: '24h', labelKey: 'cost.range24h', hours: 24 },
   { id: '7d', labelKey: 'cost.range7d', hours: 7 * 24 },
   { id: '30d', labelKey: 'cost.range30d', hours: 30 * 24 },
+  { id: '90d', labelKey: 'cost.range90d', hours: 90 * 24 },
   { id: 'custom', labelKey: 'cost.customRange', hours: 0 },
 ];
 const DIMENSIONS = ['organization', 'project', 'user', 'model', 'api_key'];
@@ -192,7 +193,21 @@ export default function CostAnalyticsPage() {
         </label>
       </div>
 
-      {cards && <CostCards cards={cards} />}
+      {cards && (
+        <CostCards
+          cards={cards}
+          topDimensionName={breakdown.length > 0 ? breakdown[0].dimensionName || undefined : undefined}
+          topSharePct={
+            breakdown.length > 0 && cards.totalCostMicros !== '0'
+              ? Math.round(
+                  (parseInt(breakdown[0].totalCostMicros || '0', 10) /
+                    Math.max(parseInt(cards.totalCostMicros || '0', 10), 1)) *
+                    100,
+                )
+              : undefined
+          }
+        />
+      )}
 
       <div className="usage-main-grid">
         <section className="panel usage-trend-panel">
