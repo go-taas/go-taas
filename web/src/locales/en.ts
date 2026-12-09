@@ -2664,6 +2664,7 @@ export const en: Record<string, string> = {
   'sso.deleteSuccess': 'SSO provider {name} deleted.',
 
   // ---- Usage (admin) ----
+  'usage.unknownName': 'Unknown {dimension}',
   'usage.overviewTitle': 'Platform usage',
   'usage.overviewSubtitle': 'Cost, tokens and requests across organizations, projects, users and models for a time window',
   'usage.overviewLoadFailed': 'Failed to load platform usage',

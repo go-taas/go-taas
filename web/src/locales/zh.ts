@@ -2629,6 +2629,7 @@ export const zh: Record<string, string> = {
   'sso.deleteSuccess': 'SSO 提供方 {name} 已删除',
 
   // ---- Usage (admin) ----
+  'usage.unknownName': '未知{dimension}',
   'usage.overviewTitle': '平台用量',
   'usage.overviewSubtitle': '按组织、项目、用户与模型查看平台在一段时间内的成本、Token 与请求分布',
   'usage.overviewLoadFailed': '加载平台用量失败',

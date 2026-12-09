@@ -73,11 +73,11 @@ func (s *Service) GetCostAnalyticsOverview(ctx context.Context, req *billingv1.G
 	rows := make([]*billingv1.CostBreakdownRow, 0, len(breakdown))
 	for _, b := range breakdown {
 		rows = append(rows, &billingv1.CostBreakdownRow{
-			DimensionValue: b.DimensionValue,
-			DimensionName:  s.dimensionName(dimension, b.DimensionValue),
-			TotalCostCents: b.TotalCostCents,
+			DimensionValue:  b.DimensionValue,
+			DimensionName:   s.dimensionName(dimension, b.DimensionValue),
+			TotalCostCents:  b.TotalCostCents,
 			TotalCostMicros: b.TotalCostMicros,
-			TotalTokens:    b.TotalTokens,
+			TotalTokens:     b.TotalTokens,
 		})
 	}
 	series := buildCostSeries(buckets)
@@ -172,6 +172,11 @@ func (s *Service) dimensionName(dimension, value string) string {
 		return value
 	}
 	switch dimension {
+	case "organization":
+		var name string
+		if err := db.Table("organizations").Select("display_name").Where("id = ?", value).Scan(&name).Error; err == nil && name != "" {
+			return name
+		}
 	case "model":
 		var name string
 		if err := db.Table("models").Select("name").Where("id = ?", value).Scan(&name).Error; err == nil && name != "" {
@@ -190,6 +195,11 @@ func (s *Service) dimensionName(dimension, value string) string {
 	case "user":
 		var name string
 		if err := db.Table("users").Select("display_name").Where("id = ?", value).Scan(&name).Error; err == nil && name != "" {
+			return name
+		}
+		// A user without a display name is still a person: the username is
+		// the next best readable label, and never a uuid.
+		if err := db.Table("users").Select("username").Where("id = ?", value).Scan(&name).Error; err == nil && name != "" {
 			return name
 		}
 	}
@@ -218,10 +228,10 @@ func buildCostSeries(buckets []CostBucketRow) []*billingv1.CostSeriesPoint {
 	out := make([]*billingv1.CostSeriesPoint, 0, len(buckets))
 	for _, b := range buckets {
 		out = append(out, &billingv1.CostSeriesPoint{
-			Bucket:         b.Bucket,
-			TotalCostCents: b.TotalCostCents,
+			Bucket:          b.Bucket,
+			TotalCostCents:  b.TotalCostCents,
 			TotalCostMicros: b.TotalCostMicros,
-			TotalTokens:    b.TotalTokens,
+			TotalTokens:     b.TotalTokens,
 		})
 	}
 	return out

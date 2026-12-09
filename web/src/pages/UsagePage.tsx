@@ -81,6 +81,18 @@ function bucketLabel(bucket: string): string {
   return `${date.getMonth() + 1}/${date.getDate()}`;
 }
 
+// rowLabel never leaks an opaque id: a dimension value with no resolved
+// display name reads as "Unknown <dimension>" instead of a uuid.
+function rowLabel(
+  row: { dimensionValue: string; dimensionName?: string },
+  dimension: Dimension,
+  t: (key: string, params?: Record<string, string>) => string,
+): string {
+  const name = (row.dimensionName || '').trim();
+  if (name && name !== row.dimensionValue) return name;
+  return t('usage.unknownName', { dimension: t(`usage.dimension.${dimension}`) });
+}
+
 export default function UsagePage() {
   const apiClient = api;
   const { orgId } = useOrg();
@@ -273,9 +285,7 @@ export default function UsagePage() {
                   {topRows.map((row, i) => (
                     <li key={row.dimensionValue} data-testid={`usage-top-row-${i}`}>
                       <span className="usage-rank">{i + 1}</span>
-                      <span className="usage-top-name" title={row.dimensionName || row.dimensionValue}>
-                        {row.dimensionName || row.dimensionValue}
-                      </span>
+                      <span className="usage-top-name">{rowLabel(row, dimension, t)}</span>
                       <span className="usage-top-cost">{formatMicros(row.totalCostMicros)}</span>
                       <span className="usage-share-track" aria-hidden="true">
                         <span
@@ -353,10 +363,7 @@ export default function UsagePage() {
                         >
                           <td className="muted">{i + 1}</td>
                           <td>
-                            <div className="cell-main">{row.dimensionName || row.dimensionValue}</div>
-                            {row.dimensionName && row.dimensionName !== row.dimensionValue && (
-                              <div className="muted small mono">{row.dimensionValue}</div>
-                            )}
+                            <div className="cell-main">{rowLabel(row, dimension, t)}</div>
                           </td>
                           <td className="num mono">{formatMicros(row.totalCostMicros)}</td>
                           <td className="num mono">{tokensOf(row).toLocaleString()}</td>
