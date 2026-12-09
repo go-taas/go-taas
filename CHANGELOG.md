@@ -1,3 +1,10 @@
+## [1.148.1](https://github.com/go-taas/go-taas/compare/v1.148.0...v1.148.1) (2026-12-09)
+
+
+### Bug Fixes
+
+* **usage:** theme-aware dashboard colors and display names instead of ids ([b7111d9](https://github.com/go-taas/go-taas/commit/b7111d9dcdc1714ebfce7fc7ead3f5a0c2d21476))
+
 # [1.148.0](https://github.com/go-taas/go-taas/compare/v1.147.1...v1.148.0) (2026-12-09)
 
 
