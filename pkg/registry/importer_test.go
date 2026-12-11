@@ -41,6 +41,30 @@ func TestParseReference(t *testing.T) {
 	}
 }
 
+// TestParseReferenceDigest covers references pinned by digest: the
+// "sha256:<hex>" after "@" is content, not a tag, and must not end up in
+// the repository or the tag.
+func TestParseReferenceDigest(t *testing.T) {
+	const digest = "sha256:4c6b2f4b2a7c06a5f5b3b4b1f2e0e3d9c8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3"
+	host, repo, tag, err := ParseReference("ghcr.io/go-taas/vllm:v0.6.3@" + digest)
+	if err != nil {
+		t.Fatalf("ParseReference(tag@digest): %v", err)
+	}
+	if host != "ghcr.io" || repo != "go-taas/vllm" || tag != "v0.6.3" {
+		t.Fatalf("ParseReference(tag@digest) = (%q,%q,%q), want (%q,%q,%q)",
+			host, repo, tag, "ghcr.io", "go-taas/vllm", "v0.6.3")
+	}
+	for _, in := range []string{
+		"ghcr.io/go-taas/vllm@" + digest,
+		"vllm@" + digest,
+		"localhost:5000/vllm@" + digest,
+	} {
+		if host, repo, tag, err := ParseReference(in); err == nil {
+			t.Fatalf("ParseReference(%q) = (%q,%q,%q), want an error: a digest is not a tag", in, host, repo, tag)
+		}
+	}
+}
+
 func TestJoinReference(t *testing.T) {
 	if got := JoinReference("hub.example.com", "taas/vllm", "v0.6.3"); got != "hub.example.com/taas/vllm:v0.6.3" {
 		t.Fatalf("JoinReference = %q", got)

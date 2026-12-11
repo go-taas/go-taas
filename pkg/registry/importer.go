@@ -110,16 +110,27 @@ func IsNotFound(err error) bool {
 // ParseReference splits a container image reference into its registry
 // host, repository and tag. It returns the host, the repository (with
 // optional namespace) and the tag. A missing tag defaults to "latest".
+// A digest ("@sha256:...") pins content and is not a tag: it is dropped
+// from a "repo:tag@digest" reference, and a reference pinned only by a
+// digest is an error because it names no tag.
 func ParseReference(ref string) (host, repo, tag string, err error) {
 	ref = strings.TrimSpace(ref)
 	if ref == "" {
 		return "", "", "", fmt.Errorf("registry: empty image reference")
+	}
+	// Split off the digest, so its "sha256:" is not read as a tag.
+	digested := false
+	if i := strings.Index(ref, "@"); i >= 0 {
+		digested = true
+		ref = ref[:i]
 	}
 	// Split off the tag.
 	tag = "latest"
 	if i := strings.LastIndex(ref, ":"); i >= 0 && !strings.Contains(ref[i:], "/") {
 		tag = ref[i+1:]
 		ref = ref[:i]
+	} else if digested {
+		return "", "", "", fmt.Errorf("registry: image reference %q is pinned by digest and has no tag", ref)
 	}
 	// Split off the registry host (the part before the first "/" that
 	// contains a "." or ":" or is "localhost").
