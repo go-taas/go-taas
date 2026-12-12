@@ -2,7 +2,7 @@ package model
 
 import (
 	"context"
-	"fmt"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -16,10 +16,13 @@ import (
 
 func newModelTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	// A busy timeout keeps the background download-job writers (which run
-	// on their own goroutine) from colliding with the test's reads on the
-	// shared in-memory database.
-	dsn := fmt.Sprintf("file:%s?mode=memory&cache=shared&_busy_timeout=5000", t.Name())
+	// A file-backed WAL database per test, mirroring services/infer: the
+	// download worker writes from its own goroutine while the test reads.
+	// A shared-cache in-memory database reports that overlap as
+	// SQLITE_LOCKED ("database table is locked"), which the busy handler
+	// does not wait on, so those tests failed intermittently in CI. WAL with
+	// _txlock=immediate serialises writers and t.TempDir() cleans the file up.
+	dsn := "file:" + filepath.Join(t.TempDir(), "model-test.db") + "?_busy_timeout=10000&_txlock=immediate&_journal_mode=WAL"
 	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
 	require.NoError(t, err)
 	require.NoError(t, db.AutoMigrate(&Model{}, &Version{}, &Authorization{}, &DownloadJob{}, &ModelTransfer{}, &ModelCacheEntry{}, &WarmupNodeGroup{}, &WarmupNode{}))
