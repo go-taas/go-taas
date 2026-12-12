@@ -18,6 +18,7 @@ import (
 	"context"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 
 	"google.golang.org/grpc/metadata"
@@ -69,5 +70,9 @@ func normalizeClientIP(raw string) string {
 	if host, _, err := net.SplitHostPort(raw); err == nil {
 		raw = host
 	}
-	return strings.Trim(raw, "[]")
+	raw = strings.Trim(raw, "[]")
+	if _, err := netip.ParseAddr(raw); err != nil {
+		return ""
+	}
+	return raw
 }
