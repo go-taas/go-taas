@@ -1,11 +1,15 @@
 # Continuous Integration: runs on every pull request. Gates merges on
-# commit message lint, proto lint, Go lint, unit tests and a plain
-# build.
+# commit message lint, DCO sign-off, proto lint, Go lint, unit tests and
+# a plain build.
 #
 # The commitlint gate keeps every commit in a pull request within the
 # Conventional Commits format that semantic-release parses on the
 # default branch, so a merged PR always produces a well-defined
 # version bump.
+#
+# The DCO gate requires every non-merge commit in the pull request to
+# carry a `Signed-off-by: Name <email>` trailer whose email matches the
+# commit author, per the Developer Certificate of Origin.
 #
 # Every action below runs on Node 24 (the Node 20 runtime is deprecated)
 # and therefore needs GitHub-hosted runners, or self-hosted runners at
@@ -53,6 +57,93 @@ jobs:
           git fetch origin "${BASE_REF}"
           exec npx --yes commitlint@19 \
             --from "origin/${BASE_REF}" --to HEAD --verbose
+
+  dco:
+    name: DCO
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+        with:
+          # Full history: the pull request's commit range must be
+          # compared against the base branch.
+          fetch-depth: 0
+
+      - name: Verify Signed-off-by on every commit
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "${BASE_REF}"
+
+          # Merge commits are created by GitHub itself (e.g. "Update
+          # branch") and have no meaningful authorship to certify, so
+          # they are exempt; every commit authored in the PR is checked.
+          commits="$(git rev-list --no-merges "origin/${BASE_REF}..HEAD")"
+          if [ -z "${commits}" ]; then
+            echo "No non-merge commits between origin/${BASE_REF} and HEAD."
+            exit 0
+          fi
+
+          failed=0
+          checked=0
+          while IFS= read -r commit; do
+            [ -z "${commit}" ] && continue
+            checked=$((checked + 1))
+            short="$(git show -s --format=%h "${commit}")"
+            subject="$(git show -s --format=%s "${commit}")"
+            author_email="$(git show -s --format=%ae "${commit}")"
+
+            # A valid DCO trailer is exactly "Signed-off-by: Name <email>".
+            signoffs="$(git show -s --format=%B "${commit}" | grep -E '^Signed-off-by: .+ <[^<>[:space:]]+@[^<>[:space:]]+>$' || true)"
+
+            if [ -z "${signoffs}" ]; then
+              echo "::error title=Missing Signed-off-by::${short} ${subject}"
+              failed=1
+              continue
+            fi
+
+            # The sign-off must certify this commit: one trailer must
+            # use the commit author's email (case-insensitive).
+            matched=0
+            while IFS= read -r line; do
+              email="$(printf '%s\n' "${line}" | sed -n 's/.*<\([^<>]*\)>.*/\1/p' | tr '[:upper:]' '[:lower:]')"
+              if [ "${email}" = "$(printf '%s' "${author_email}" | tr '[:upper:]' '[:lower:]')" ]; then
+                matched=1
+                break
+              fi
+            done <<< "${signoffs}"
+
+            if [ "${matched}" -ne 1 ]; then
+              echo "::error title=Signed-off-by does not match the author::${short} ${subject} (author: ${author_email})"
+              failed=1
+              continue
+            fi
+
+            echo "OK ${short} ${subject}"
+          done <<< "${commits}"
+
+          if [ "${failed}" -ne 0 ]; then
+            {
+              echo "## DCO check failed"
+              echo ""
+              echo "Every non-merge commit in this pull request must carry a"
+              echo '`Signed-off-by: Name <email>` trailer whose email matches the'
+              echo "commit author (Developer Certificate of Origin)."
+              echo ""
+              echo "Fix all commits at once by rebasing with sign-off:"
+              echo ""
+              echo '```bash'
+              echo "git rebase --signoff origin/${BASE_REF}"
+              echo 'git push --force-with-lease'
+              echo '```'
+              echo ""
+              echo "Or amend the last commit with git commit --amend --signoff."
+            } >> "${GITHUB_STEP_SUMMARY}"
+            exit 1
+          fi
+          echo "All ${checked} commits carry a matching Signed-off-by trailer."
 
   lint:
     name: Lint

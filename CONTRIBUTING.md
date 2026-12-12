@@ -7,6 +7,7 @@ Thanks for your interest in contributing! This document covers the development s
 - [Getting Started](#getting-started)
 - [Development Workflow](#development-workflow)
 - [Commit Conventions](#commit-conventions)
+- [Developer Certificate of Origin (DCO)](#developer-certificate-of-origin-dco)
 - [Pull Request Guidelines](#pull-request-guidelines)
 - [Issue Reporting](#issue-reporting)
 - [Design Changes](#design-changes)
@@ -85,6 +86,28 @@ Example:
 ```
 feat(infer): publish deployment changes to the message queue
 ```
+
+## Developer Certificate of Origin (DCO)
+
+Every non-merge commit in a pull request must be signed off under the
+[Developer Certificate of Origin](https://developercertificate.org/). The
+`DCO` CI job fails when a commit is missing a `Signed-off-by` trailer, or
+when the trailer's email does not match the commit author.
+
+Sign off when you commit:
+
+```bash
+git commit -s -m "fix(console): describe the change"
+```
+
+If earlier commits are missing the trailer, sign off the whole branch:
+
+```bash
+git rebase --signoff origin/main
+git push --force-with-lease
+```
+
+Merge commits created by GitHub (for example "Update branch") are exempt.
 
 ## Pull Request Guidelines
 

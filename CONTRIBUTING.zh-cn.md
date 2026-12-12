@@ -7,6 +7,7 @@
 - [快速开始](#快速开始)
 - [开发流程](#开发流程)
 - [提交规范](#提交规范)
+- [开发者原创声明（DCO）](#开发者原创声明dco)
 - [Pull Request 指引](#pull-request-指引)
 - [Issue 报告](#issue-报告)
 - [设计变更](#设计变更)
@@ -85,6 +86,27 @@ make build   # 构建二进制
 ```
 feat(infer): publish deployment changes to the message queue
 ```
+
+## 开发者原创声明（DCO）
+
+Pull Request 中的每个非 merge commit 都必须按
+[Developer Certificate of Origin](https://developercertificate.org/) 签署。
+`DCO` CI job 会在提交缺少 `Signed-off-by` 尾注、或尾注邮箱与提交作者不一致时失败。
+
+提交时签署：
+
+```bash
+git commit -s -m "fix(console): 描述变更"
+```
+
+如果历史提交缺少尾注，可对整个分支补签：
+
+```bash
+git rebase --signoff origin/main
+git push --force-with-lease
+```
+
+GitHub 自动生成的 merge commit（例如 “Update branch”）不在此检查范围内。
 
 ## Pull Request 指引
 
