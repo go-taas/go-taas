@@ -1,3 +1,10 @@
+## [1.149.2](https://github.com/go-taas/go-taas/compare/v1.149.1...v1.149.2) (2026-12-12)
+
+
+### Bug Fixes
+
+* **registry:** do not read an image digest as the tag ([94a1ce0](https://github.com/go-taas/go-taas/commit/94a1ce0fc1f8c5a2010015e9f59495ab4d67427b))
+
 ## [1.149.1](https://github.com/go-taas/go-taas/compare/v1.149.0...v1.149.1) (2026-12-09)
 
 
