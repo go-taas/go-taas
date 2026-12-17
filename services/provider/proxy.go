@@ -294,23 +294,33 @@ func (s *Service) mqClient() (mq.Client, error) {
 }
 
 // parseUsage extracts the token usage from an OpenAI-compatible response
-// best-effort; a missing or malformed usage yields zeros.
+// best-effort; a missing or malformed usage yields zeros. OpenAI-compatible
+// providers report cache hits under usage.prompt_tokens_details, so that is
+// read when no top-level cached_tokens is present, as the gateway plugin's
+// extractUsage does for engine responses.
 func parseUsage(body []byte) meteringUsage {
 	var envelope struct {
 		Usage struct {
-			PromptTokens     int64 `json:"prompt_tokens"`
-			CompletionTokens int64 `json:"completion_tokens"`
-			CachedTokens     int64 `json:"cached_tokens"`
-			ReasoningTokens  int64 `json:"reasoning_tokens"`
+			PromptTokens        int64  `json:"prompt_tokens"`
+			CompletionTokens    int64  `json:"completion_tokens"`
+			CachedTokens        *int64 `json:"cached_tokens"`
+			ReasoningTokens     int64  `json:"reasoning_tokens"`
+			PromptTokensDetails struct {
+				CachedTokens int64 `json:"cached_tokens"`
+			} `json:"prompt_tokens_details"`
 		} `json:"usage"`
 	}
 	if err := json.Unmarshal(body, &envelope); err != nil {
 		return meteringUsage{}
 	}
+	cached := envelope.Usage.PromptTokensDetails.CachedTokens
+	if envelope.Usage.CachedTokens != nil {
+		cached = *envelope.Usage.CachedTokens
+	}
 	return meteringUsage{
 		PromptTokens:     envelope.Usage.PromptTokens,
 		CompletionTokens: envelope.Usage.CompletionTokens,
-		CachedTokens:     envelope.Usage.CachedTokens,
+		CachedTokens:     cached,
 		ReasoningTokens:  envelope.Usage.ReasoningTokens,
 	}
 }
