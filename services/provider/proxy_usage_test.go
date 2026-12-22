@@ -88,3 +88,11 @@ func TestParseUsageMalformedBodyYieldsZeros(t *testing.T) {
 	assert.Equal(t, meteringUsage{}, parseUsage([]byte(`not json`)))
 	assert.Equal(t, meteringUsage{}, parseUsage([]byte(`{}`)))
 }
+
+func TestParseUsageWrongTypeTopLevelCachedTokensYieldsZeros(t *testing.T) {
+	body := []byte(`{"usage":{"prompt_tokens":10,"completion_tokens":5,"cached_tokens":"many"}}`)
+
+	// Before the details fallback a wrong-typed cached_tokens failed the
+	// whole decode; it still must not produce a partial, chargeable usage.
+	assert.Equal(t, meteringUsage{}, parseUsage(body))
+}

@@ -326,11 +326,14 @@ func parseUsage(body []byte) meteringUsage {
 	if len(envelope.Usage.CachedTokens) > 0 {
 		// A top-level cached_tokens wins whenever the key is present, even
 		// as null (which counts as zero), exactly like the gateway plugin:
-		// only an absent key falls back to prompt_tokens_details.
+		// only an absent key falls back to prompt_tokens_details. A value of
+		// the wrong type fails the whole usage, as it did before the details
+		// fallback existed, so no charge is made from a body we cannot read.
 		var top int64
-		if json.Unmarshal(envelope.Usage.CachedTokens, &top) == nil {
-			usage.CachedTokens = top
+		if json.Unmarshal(envelope.Usage.CachedTokens, &top) != nil {
+			return meteringUsage{}
 		}
+		usage.CachedTokens = top
 		return usage
 	}
 	var details struct {

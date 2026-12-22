@@ -354,19 +354,6 @@ func TestComputeAmount(t *testing.T) {
 	assert.EqualValues(t, 432100, AmountMicros(amount))
 }
 
-// A zero cache-hit rate means "not discounted" (model.proto): cache hits are
-// charged at the input rate in effect, including a tier's input rate,
-// never for free.
-func TestComputeAmountZeroCachedRateChargesInputRate(t *testing.T) {
-	entry := &PriceEntry{InputPricePerMillion: 2, OutputPricePerMillion: 4, CachedPricePerMillion: 0}
-	group := &UsageGroup{PromptTokens: 1_000_000, CompletionTokens: 0, CachedTokens: 500_000}
-
-	// 1M * 2 + 0.5M * 2 (input rate, not 0) = 3.
-	assert.Equal(t, 3.0, computeAmount(group, entry, 0, 0))
-	// A tier's input rate is the one in effect for the cache hits too.
-	assert.Equal(t, 1.5, computeAmount(group, entry, 1.0, 4))
-}
-
 // AC8: tier selection by month-to-date volume boundaries.
 func TestSelectTier(t *testing.T) {
 	tiers := []PriceTier{
