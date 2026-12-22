@@ -10,10 +10,23 @@ func TestParseUsageReadsCachedTokensFromPromptDetails(t *testing.T) {
 	body := []byte(`{"usage":{"prompt_tokens":2006,"completion_tokens":300,` +
 		`"prompt_tokens_details":{"cached_tokens":1920}}}`)
 
+	// The nested count is part of prompt_tokens, so only the 86 uncached
+	// tokens stay in PromptTokens and the cache hit is billed once.
 	assert.Equal(t, meteringUsage{
-		PromptTokens:     2006,
+		PromptTokens:     86,
 		CompletionTokens: 300,
 		CachedTokens:     1920,
+	}, parseUsage(body))
+}
+
+func TestParseUsageNestedCachedTokensNeverExceedPrompt(t *testing.T) {
+	body := []byte(`{"usage":{"prompt_tokens":5,"completion_tokens":1,` +
+		`"prompt_tokens_details":{"cached_tokens":9}}}`)
+
+	assert.Equal(t, meteringUsage{
+		PromptTokens:     0,
+		CompletionTokens: 1,
+		CachedTokens:     5,
 	}, parseUsage(body))
 }
 
@@ -33,7 +46,30 @@ func TestParseUsageTopLevelZeroCachedTokensIsKept(t *testing.T) {
 	body := []byte(`{"usage":{"prompt_tokens":10,"completion_tokens":5,"cached_tokens":0,` +
 		`"prompt_tokens_details":{"cached_tokens":9}}}`)
 
-	assert.Equal(t, int64(0), parseUsage(body).CachedTokens)
+	got := parseUsage(body)
+	assert.Equal(t, int64(0), got.CachedTokens)
+	assert.Equal(t, int64(10), got.PromptTokens)
+}
+
+func TestParseUsageInvalidPromptDetailsKeepTopLevelUsage(t *testing.T) {
+	body := []byte(`{"usage":{"prompt_tokens":10,"completion_tokens":5,"cached_tokens":4,` +
+		`"prompt_tokens_details":{"cached_tokens":"many"}}}`)
+
+	assert.Equal(t, meteringUsage{
+		PromptTokens:     10,
+		CompletionTokens: 5,
+		CachedTokens:     4,
+	}, parseUsage(body))
+}
+
+func TestParseUsageInvalidPromptDetailsWithoutTopLevelAreIgnored(t *testing.T) {
+	body := []byte(`{"usage":{"prompt_tokens":10,"completion_tokens":5,` +
+		`"prompt_tokens_details":"n/a"}}`)
+
+	assert.Equal(t, meteringUsage{
+		PromptTokens:     10,
+		CompletionTokens: 5,
+	}, parseUsage(body))
 }
 
 func TestParseUsageMalformedBodyYieldsZeros(t *testing.T) {

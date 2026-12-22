@@ -298,31 +298,50 @@ func (s *Service) mqClient() (mq.Client, error) {
 // providers report cache hits under usage.prompt_tokens_details, so that is
 // read when no top-level cached_tokens is present, as the gateway plugin's
 // extractUsage does for engine responses.
+//
+// The nested count is a subset of prompt_tokens (OpenAI semantics), while a
+// voucher prices PromptTokens at the input rate and CachedTokens at the cached
+// rate. When the count comes from prompt_tokens_details it is therefore taken
+// out of PromptTokens, so a cache hit is billed once. The details object is
+// decoded on its own: a malformed one is ignored instead of dropping the rest
+// of the usage.
 func parseUsage(body []byte) meteringUsage {
 	var envelope struct {
 		Usage struct {
-			PromptTokens        int64  `json:"prompt_tokens"`
-			CompletionTokens    int64  `json:"completion_tokens"`
-			CachedTokens        *int64 `json:"cached_tokens"`
-			ReasoningTokens     int64  `json:"reasoning_tokens"`
-			PromptTokensDetails struct {
-				CachedTokens int64 `json:"cached_tokens"`
-			} `json:"prompt_tokens_details"`
+			PromptTokens        int64           `json:"prompt_tokens"`
+			CompletionTokens    int64           `json:"completion_tokens"`
+			CachedTokens        *int64          `json:"cached_tokens"`
+			ReasoningTokens     int64           `json:"reasoning_tokens"`
+			PromptTokensDetails json.RawMessage `json:"prompt_tokens_details"`
 		} `json:"usage"`
 	}
 	if err := json.Unmarshal(body, &envelope); err != nil {
 		return meteringUsage{}
 	}
-	cached := envelope.Usage.PromptTokensDetails.CachedTokens
-	if envelope.Usage.CachedTokens != nil {
-		cached = *envelope.Usage.CachedTokens
-	}
-	return meteringUsage{
+	usage := meteringUsage{
 		PromptTokens:     envelope.Usage.PromptTokens,
 		CompletionTokens: envelope.Usage.CompletionTokens,
-		CachedTokens:     cached,
 		ReasoningTokens:  envelope.Usage.ReasoningTokens,
 	}
+	if envelope.Usage.CachedTokens != nil {
+		usage.CachedTokens = *envelope.Usage.CachedTokens
+		return usage
+	}
+	var details struct {
+		CachedTokens int64 `json:"cached_tokens"`
+	}
+	if len(envelope.Usage.PromptTokensDetails) == 0 ||
+		json.Unmarshal(envelope.Usage.PromptTokensDetails, &details) != nil ||
+		details.CachedTokens <= 0 {
+		return usage
+	}
+	cached := min(details.CachedTokens, usage.PromptTokens)
+	if cached < 0 {
+		cached = 0
+	}
+	usage.CachedTokens = cached
+	usage.PromptTokens -= cached
+	return usage
 }
 
 // ListExternalModelNames returns the served names of every published
