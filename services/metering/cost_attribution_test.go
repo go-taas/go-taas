@@ -136,3 +136,10 @@ func TestAttributePage(t *testing.T) {
 	assert.Equal(t, int64(0), costs["v-3"])
 	assert.False(t, priced["v-3"])
 }
+
+// A zero cache-hit rate means "not discounted": cache hits are costed at the
+// input rate, the same rule billing applies.
+func TestCachedRateZeroMeansInputRate(t *testing.T) {
+	assert.Equal(t, 2.0, cachedRate(2, 0))
+	assert.Equal(t, 0.5, cachedRate(2, 0.5))
+}

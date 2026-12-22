@@ -51,6 +51,18 @@ func TestParseUsageTopLevelZeroCachedTokensIsKept(t *testing.T) {
 	assert.Equal(t, int64(10), got.PromptTokens)
 }
 
+func TestParseUsageTopLevelNullCachedTokensIsKept(t *testing.T) {
+	// A present-but-null top-level key counts as zero cache hits, like the
+	// gateway plugin: the nested count is not used and the prompt is untouched.
+	body := []byte(`{"usage":{"prompt_tokens":10,"completion_tokens":5,"cached_tokens":null,` +
+		`"prompt_tokens_details":{"cached_tokens":9}}}`)
+
+	got := parseUsage(body)
+	assert.Equal(t, int64(0), got.CachedTokens)
+	assert.Equal(t, int64(10), got.PromptTokens)
+	assert.Equal(t, int64(5), got.CompletionTokens)
+}
+
 func TestParseUsageInvalidPromptDetailsKeepTopLevelUsage(t *testing.T) {
 	body := []byte(`{"usage":{"prompt_tokens":10,"completion_tokens":5,"cached_tokens":4,` +
 		`"prompt_tokens_details":{"cached_tokens":"many"}}}`)

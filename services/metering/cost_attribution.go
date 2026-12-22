@@ -91,7 +91,7 @@ func (c *CostAttributor) estimateCost(ctx context.Context, v *Voucher) (costCent
 	}
 	amount := float64(v.PromptTokens)*entry.InputPricePerMillion/1_000_000 +
 		float64(v.CompletionTokens)*entry.OutputPricePerMillion/1_000_000 +
-		float64(v.CachedTokens)*entry.CachedPricePerMillion/1_000_000
+		float64(v.CachedTokens)*cachedRate(entry.InputPricePerMillion, entry.CachedPricePerMillion)/1_000_000
 	amount = math.Round(amount*100) / 100
 	return int64(math.Round(amount * 100)), true, nil
 }
@@ -137,7 +137,7 @@ func (c *CostAttributor) attributePage(ctx context.Context, vouchers []*Voucher)
 		}
 		amount := float64(v.PromptTokens)*entry.InputPricePerMillion/1_000_000 +
 			float64(v.CompletionTokens)*entry.OutputPricePerMillion/1_000_000 +
-			float64(v.CachedTokens)*entry.CachedPricePerMillion/1_000_000
+			float64(v.CachedTokens)*cachedRate(entry.InputPricePerMillion, entry.CachedPricePerMillion)/1_000_000
 		amount = math.Round(amount*100) / 100
 		costs[v.ID] = int64(math.Round(amount * 100))
 		priced[v.ID] = true
@@ -148,4 +148,13 @@ func (c *CostAttributor) attributePage(ctx context.Context, vouchers []*Voucher)
 // dayStart returns the UTC day start (unix seconds) of a unix time.
 func dayStart(ts int64) int64 {
 	return time.Unix(ts, 0).UTC().Truncate(24 * time.Hour).Unix()
+}
+
+// cachedRate is the per-million rate a cache hit is costed at. Zero means
+// "not discounted" (model.proto), so the input rate applies, as in billing.
+func cachedRate(input, cached float64) float64 {
+	if cached == 0 {
+		return input
+	}
+	return cached
 }

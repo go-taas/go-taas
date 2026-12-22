@@ -310,7 +310,7 @@ func parseUsage(body []byte) meteringUsage {
 		Usage struct {
 			PromptTokens        int64           `json:"prompt_tokens"`
 			CompletionTokens    int64           `json:"completion_tokens"`
-			CachedTokens        *int64          `json:"cached_tokens"`
+			CachedTokens        json.RawMessage `json:"cached_tokens"`
 			ReasoningTokens     int64           `json:"reasoning_tokens"`
 			PromptTokensDetails json.RawMessage `json:"prompt_tokens_details"`
 		} `json:"usage"`
@@ -323,8 +323,14 @@ func parseUsage(body []byte) meteringUsage {
 		CompletionTokens: envelope.Usage.CompletionTokens,
 		ReasoningTokens:  envelope.Usage.ReasoningTokens,
 	}
-	if envelope.Usage.CachedTokens != nil {
-		usage.CachedTokens = *envelope.Usage.CachedTokens
+	if len(envelope.Usage.CachedTokens) > 0 {
+		// A top-level cached_tokens wins whenever the key is present, even
+		// as null (which counts as zero), exactly like the gateway plugin:
+		// only an absent key falls back to prompt_tokens_details.
+		var top int64
+		if json.Unmarshal(envelope.Usage.CachedTokens, &top) == nil {
+			usage.CachedTokens = top
+		}
 		return usage
 	}
 	var details struct {

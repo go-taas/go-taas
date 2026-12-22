@@ -184,9 +184,15 @@ func computeAmount(group *UsageGroup, entry *PriceEntry, tierInputRate, tierOutp
 		inputRate = tierInputRate
 		outputRate = tierOutputRate
 	}
+	// A zero cache-hit rate means "not discounted" (model.proto), so cache
+	// hits are charged at the input rate in effect rather than for free.
+	cachedRate := entry.CachedPricePerMillion
+	if cachedRate == 0 {
+		cachedRate = inputRate
+	}
 	amount := float64(group.PromptTokens)*inputRate/1_000_000 +
 		float64(group.CompletionTokens)*outputRate/1_000_000 +
-		float64(group.CachedTokens)*entry.CachedPricePerMillion/1_000_000
+		float64(group.CachedTokens)*cachedRate/1_000_000
 	return math.Round(amount*amountScale) / amountScale
 }
 
