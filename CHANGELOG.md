@@ -1,3 +1,13 @@
+## [1.151.1](https://github.com/go-taas/go-taas/compare/v1.151.0...v1.151.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* **billing:** charge cache hits at the input rate when no cache rate is set ([0a36bce](https://github.com/go-taas/go-taas/commit/0a36bce7116914f77f2bcbd3419cf77d0f731ce2))
+* **billing:** keep the configured cache rate; reject a wrong-typed cached_tokens ([61c3663](https://github.com/go-taas/go-taas/commit/61c3663651cf438b32f6746d2e08dd575a4ee3ab))
+* **provider:** bill nested cache hits once and tolerate bad details ([476ea3c](https://github.com/go-taas/go-taas/commit/476ea3ca7796d164bf20bffcadc60daac24f925d))
+* **provider:** read cached tokens from prompt_tokens_details ([fca6066](https://github.com/go-taas/go-taas/commit/fca606699a9ad4b0cc2120a934bc3ad37824a476))
+
 # [1.151.0](https://github.com/go-taas/go-taas/compare/v1.150.0...v1.151.0) (2026-12-22)
 
 
