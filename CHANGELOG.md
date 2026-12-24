@@ -1,3 +1,10 @@
+## [1.151.2](https://github.com/go-taas/go-taas/compare/v1.151.1...v1.151.2) (2026-12-24)
+
+
+### Bug Fixes
+
+* **billing:** split cached prompt tokens at pricing time ([b53fec4](https://github.com/go-taas/go-taas/commit/b53fec4076ba339a5ae454baf0374b2728428425))
+
 ## [1.151.1](https://github.com/go-taas/go-taas/compare/v1.151.0...v1.151.1) (2026-12-24)
 
 
