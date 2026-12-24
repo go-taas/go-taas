@@ -86,7 +86,7 @@ Pitfalls to avoid: dashboards assembled from N+1 calls; cost without per-request
 ### FR2 — Per-request estimated cost on vouchers
 
 - **FR2.1** `ListVouchers` and `GetVoucher` responses gain two additive fields: `estimated_cost_cents` (int64, JSON string) and `priced` (bool) — computed on read, never stored (D2).
-- **FR2.2** Computation: resolve the accelerator type with pricing D6's rules (event field → `service_id` lookup → `default`), then look up the effective price for (model, card) at `completed_at` with the (model, `default`) fallback; with no entry, `priced = false` and the cost is 0. Otherwise `priced = true` and the cost is pricing D2's formula — `prompt×in + completion×out + reasoning×out + cached×cache`, ÷ 1M, rounded to cents.
+- **FR2.2** Computation: resolve the accelerator type with pricing D6's rules (event field → `service_id` lookup → `default`), then look up the effective price for (model, card) at `completed_at` with the (model, `default`) fallback; with no entry, `priced = false` and the cost is 0. Otherwise `priced = true` and the cost is pricing D2's formula — `(prompt−cached)×in + completion×out + reasoning×out + cached×cache`, ÷ 1M, rounded to cents.
 - **FR2.3** The value is an estimate by construction (D3): flat rates, no per-request tier split. The console labels the column "Est. cost" everywhere, with a tooltip explaining effective dating and tiers.
 - **FR2.4** Price lookups are batched and cached per result page — one lookup per distinct (model, card, day), not per row — so a 100-row voucher page stays fast (Metrics).
 

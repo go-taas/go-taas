@@ -10,10 +10,10 @@ func TestParseUsageReadsCachedTokensFromPromptDetails(t *testing.T) {
 	body := []byte(`{"usage":{"prompt_tokens":2006,"completion_tokens":300,` +
 		`"prompt_tokens_details":{"cached_tokens":1920}}}`)
 
-	// The nested count is part of prompt_tokens, so only the 86 uncached
-	// tokens stay in PromptTokens and the cache hit is billed once.
+	// PromptTokens stays the gross prompt count; the cached subset is what
+	// billing subtracts at pricing time, so the cache hit is billed once.
 	assert.Equal(t, meteringUsage{
-		PromptTokens:     86,
+		PromptTokens:     2006,
 		CompletionTokens: 300,
 		CachedTokens:     1920,
 	}, parseUsage(body))
@@ -24,7 +24,17 @@ func TestParseUsageNestedCachedTokensNeverExceedPrompt(t *testing.T) {
 		`"prompt_tokens_details":{"cached_tokens":9}}}`)
 
 	assert.Equal(t, meteringUsage{
-		PromptTokens:     0,
+		PromptTokens:     5,
+		CompletionTokens: 1,
+		CachedTokens:     5,
+	}, parseUsage(body))
+}
+
+func TestParseUsageTopLevelCachedTokensNeverExceedPrompt(t *testing.T) {
+	body := []byte(`{"usage":{"prompt_tokens":5,"completion_tokens":1,"cached_tokens":9}}`)
+
+	assert.Equal(t, meteringUsage{
+		PromptTokens:     5,
 		CompletionTokens: 1,
 		CachedTokens:     5,
 	}, parseUsage(body))

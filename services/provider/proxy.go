@@ -299,10 +299,10 @@ func (s *Service) mqClient() (mq.Client, error) {
 // read when no top-level cached_tokens is present, as the gateway plugin's
 // extractUsage does for engine responses.
 //
-// The nested count is a subset of prompt_tokens (OpenAI semantics), while a
-// voucher prices PromptTokens at the input rate and CachedTokens at the cached
-// rate. When the count comes from prompt_tokens_details it is therefore taken
-// out of PromptTokens, so a cache hit is billed once. The details object is
+// The nested count is a subset of prompt_tokens (OpenAI semantics).
+// PromptTokens stays the gross prompt count (cache hits included), matching
+// the gateway plugin's extractUsage; billing subtracts the cached subset at
+// pricing time so a cache hit is not charged twice. The details object is
 // decoded on its own: a malformed one is ignored instead of dropping the rest
 // of the usage.
 func parseUsage(body []byte) meteringUsage {
@@ -333,7 +333,7 @@ func parseUsage(body []byte) meteringUsage {
 		if json.Unmarshal(envelope.Usage.CachedTokens, &top) != nil {
 			return meteringUsage{}
 		}
-		usage.CachedTokens = top
+		usage.CachedTokens = clampCachedTokens(top, usage.PromptTokens)
 		return usage
 	}
 	var details struct {
@@ -344,13 +344,21 @@ func parseUsage(body []byte) meteringUsage {
 		details.CachedTokens <= 0 {
 		return usage
 	}
-	cached := min(details.CachedTokens, usage.PromptTokens)
-	if cached < 0 {
-		cached = 0
-	}
-	usage.CachedTokens = cached
-	usage.PromptTokens -= cached
+	usage.CachedTokens = clampCachedTokens(details.CachedTokens, usage.PromptTokens)
 	return usage
+}
+
+// clampCachedTokens keeps the cache-hit subset inside the gross prompt count
+// and never negative, so downstream billing cannot produce a negative
+// uncached prompt count.
+func clampCachedTokens(cached, prompt int64) int64 {
+	if cached <= 0 || prompt <= 0 {
+		return 0
+	}
+	if cached > prompt {
+		return prompt
+	}
+	return cached
 }
 
 // ListExternalModelNames returns the served names of every published

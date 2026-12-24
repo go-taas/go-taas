@@ -66,10 +66,12 @@ func (c *CostAttributor) applicablePrice(ctx context.Context, modelID, cardType 
 }
 
 // estimateCost computes the per-request estimated cost in minor units
-// for a voucher. It mirrors billing's computeAmount (AD4): prompt x in
-// + completion x out + cached x cache, per 1M, rounded to 2 decimals,
-// then converted to integer cents. priced is false (cost 0) when no
-// price entry applies.
+// for a voucher. It mirrors billing's computeAmount (AD4): the gross
+// prompt count is split into uncached (input rate) and cached (cache
+// rate, or the input rate when no cache rate is configured), plus
+// completion at the output rate, per 1M, rounded to 2 decimals, then
+// converted to integer cents. priced is false (cost 0) when no price
+// entry applies.
 func (c *CostAttributor) estimateCost(ctx context.Context, v *Voucher) (costCents int64, priced bool, err error) {
 	at := v.CompletedAt.Unix()
 	card := defaultCardType
@@ -89,9 +91,10 @@ func (c *CostAttributor) estimateCost(ctx context.Context, v *Voucher) (costCent
 	if entry == nil {
 		return 0, false, nil
 	}
-	amount := float64(v.PromptTokens)*entry.InputPricePerMillion/1_000_000 +
+	uncached, cached := splitPromptTokens(v.PromptTokens, v.CachedTokens)
+	amount := float64(uncached)*entry.InputPricePerMillion/1_000_000 +
 		float64(v.CompletionTokens)*entry.OutputPricePerMillion/1_000_000 +
-		float64(v.CachedTokens)*entry.CachedPricePerMillion/1_000_000
+		float64(cached)*effectiveCachedRate(entry.InputPricePerMillion, entry.CachedPricePerMillion)/1_000_000
 	amount = math.Round(amount*100) / 100
 	return int64(math.Round(amount * 100)), true, nil
 }
@@ -135,14 +138,40 @@ func (c *CostAttributor) attributePage(ctx context.Context, vouchers []*Voucher)
 			priced[v.ID] = false
 			continue
 		}
-		amount := float64(v.PromptTokens)*entry.InputPricePerMillion/1_000_000 +
+		uncached, cached := splitPromptTokens(v.PromptTokens, v.CachedTokens)
+		amount := float64(uncached)*entry.InputPricePerMillion/1_000_000 +
 			float64(v.CompletionTokens)*entry.OutputPricePerMillion/1_000_000 +
-			float64(v.CachedTokens)*entry.CachedPricePerMillion/1_000_000
+			float64(cached)*effectiveCachedRate(entry.InputPricePerMillion, entry.CachedPricePerMillion)/1_000_000
 		amount = math.Round(amount*100) / 100
 		costs[v.ID] = int64(math.Round(amount * 100))
 		priced[v.ID] = true
 	}
 	return costs, priced, nil
+}
+
+// splitPromptTokens mirrors billing's helper: prompt_tokens includes the
+// cached subset, so only the difference is priced at the input rate.
+func splitPromptTokens(promptTokens, cachedTokens int64) (uncached, cached int64) {
+	if promptTokens < 0 {
+		promptTokens = 0
+	}
+	if cachedTokens < 0 {
+		cachedTokens = 0
+	}
+	if cachedTokens > promptTokens {
+		cachedTokens = promptTokens
+	}
+	return promptTokens - cachedTokens, cachedTokens
+}
+
+// effectiveCachedRate mirrors billing's rule: a zero configured cache rate
+// means "not discounted", so cache hits use the input rate rather than
+// becoming free.
+func effectiveCachedRate(inputRate, cachedRate float64) float64 {
+	if cachedRate > 0 {
+		return cachedRate
+	}
+	return inputRate
 }
 
 // dayStart returns the UTC day start (unix seconds) of a unix time.

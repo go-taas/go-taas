@@ -339,12 +339,24 @@ func TestComputeAmount(t *testing.T) {
 		CompletionTokens: 400_000,
 		CachedTokens:     200_000,
 	}
-	// 1.5M * 3.5 / 1M = 5.25; 0.4M * 7.25 / 1M = 2.9; 0.2M * 0.5 / 1M = 0.1
-	// → 8.25
-	assert.Equal(t, 8.25, computeAmount(group, entry, 0, 0))
+	// prompt_tokens is gross: the 1.5M prompt includes the 0.2M cached hits.
+	// 1.3M * 3.5 / 1M = 4.55; 0.4M * 7.25 / 1M = 2.9; 0.2M * 0.5 / 1M = 0.1
+	// → 7.55
+	assert.Equal(t, 7.55, computeAmount(group, entry, 0, 0))
 
 	// Tier rates override the entry rates (input/output only).
-	assert.Equal(t, 1.5+2.9+0.1, computeAmount(group, entry, 1.0, 7.25))
+	assert.Equal(t, 1.3+2.9+0.1, computeAmount(group, entry, 1.0, 7.25))
+
+	// A zero cache rate means "not discounted": cache hits bill at the
+	// effective input rate instead of becoming free.
+	entryNoCache := &PriceEntry{InputPricePerMillion: 3.5, OutputPricePerMillion: 7.25}
+	allCached := &UsageGroup{PromptTokens: 1_000_000, CachedTokens: 1_000_000}
+	assert.Equal(t, 3.5, computeAmount(allCached, entryNoCache, 0, 0))
+
+	// An over-reported cached count is capped at the gross prompt so the
+	// uncached count cannot go negative.
+	overCached := &UsageGroup{PromptTokens: 100, CachedTokens: 1_000}
+	assert.Equal(t, 100*0.5/1_000_000, computeAmount(overCached, entry, 0, 0))
 
 	// Sub-cent precision: 123457 tokens at 3.5/1M = 0.4320995, kept to
 	// micro-unit precision instead of being rounded to 0.

@@ -50,7 +50,7 @@
 | # | 决策 | 依据 |
 | --- | --- | --- |
 | D1 | 价格矩阵以 **`(model_id, accelerator_type)`** 为键，**按生效时间版本化**：每次 `SetPrice` 写入一条新的 `price_entries` 行（`(model_id, accelerator_type, effective_from)` 唯一）；时刻 *t* 适用的是 `effective_from ≤ t` 中最大者；`effective_from` 缺省为当前时间，同日重复编辑更新当日条目 | README 的模型 × 卡型承诺；版本化行提供可审计的价格历史（OpenAI 陷阱），并支持排期未来价格而无需调度器 |
-| D2 | 费率为**每 1M tokens、输入与输出分开**，外加固定的**缓存命中费率**（默认 0 — 未定价前缓存命中免费）。计费公式固定：`金额 = prompt×输入 + completion×输出 + reasoning×输出 + cached×缓存`，全部 ÷ 1M。推理 tokens 属于生成 tokens，按输出费率计 | 全行业通用惯例；特性 #4 的四个 token 计数无需改表即可映射；缓存费率默认 0 符合促销惯例，且运营者可配置 |
+| D2 | 费率为**每 1M tokens、输入与输出分开**，外加固定的**缓存命中费率**（默认 0 — 0 表示未打折，缓存命中按生效输入费率计费）。`prompt_tokens` 是包含缓存命中的总 prompt 数，`cached_tokens` 是其子集；计费公式固定：`金额 = (prompt−cached)×输入 + completion×输出 + reasoning×输出 + cached×缓存`，全部 ÷ 1M，cached 不超过 prompt。推理 tokens 属于生成 tokens，按输出费率计 | 全行业通用惯例；特性 #4 的四个 token 计数无需改表即可映射；默认 0 的缓存费率仍由运营者配置，且不会把缓存命中变成未计价的输入 token |
 | D3 | **阶梯定价**是每条目内的有序档位列表 `{up_to_tokens, input_rate, output_rate}`，`up_to_tokens` 为组织在 `(model_id, accelerator_type)` 上的**当月累计 token 量**（四类求和）；档位按计算本次计费**之前**的月初至今用量选择（不做记录内拆分）；最后一档 `up_to_tokens = 0` 表示无上限；空档位列表即平价 | README 的阶梯定价承诺，取最简单、确定性、可测试的语义；记录内拆分属于期末找平，留待未来计费细化 |
 | D4 | **单一平台币种**，来自配置（`billing.currency`，默认 `USD`）；`SetPrice` 接受空币种（继承配置）或与配置完全一致的值 — 其他一律拒绝；计费记录与账单携带该币种 | v1 不做汇率换算；配置是唯一事实来源，避免「首条目锁定币种」的矩阵陷阱 |
 | D5 | `billing` 模块**直接消费 `metering.events`**（架构 §2.6）写入自己的按请求 `usage_lines`（按 `request_id` 幂等），因为 `billing.settlements` 事件按 `(api_key, hour)` 聚合、不含模型/卡型明细 — 而价格矩阵需要它们。RPC `IngestMeteringEvent` 仍是计量测试路径、不进入 billing；生产路径（网关 → MQ）始终会 | 计费需要结算事件缺失的 `(model, card)` 粒度；复制消费者是标准的拓扑解法，且特性 #4 已交付的表结构与契约保持原样 |
@@ -252,7 +252,7 @@ flowchart TD
 | AC4 | `metering.events` 消费者为每个事件写入一条带 D6 解析卡型的用量明细；重复 `request_id` 不写第二条 | 单元 |
 | AC5 | 卡型解析：事件字段优先；缺失 → 按 `service_id` 查 infer 服务；无法解析 → `default` | 单元 |
 | AC6 | `(key, hour)` 的结算事件为该 key-小时的每个 `(model, card)` 分组产出一条计费记录，token 求和、请求数与 D2 金额正确；参与明细被标记 | 单元 + FVT |
-| AC7 | 金额公式精确成立：`prompt×输入 + completion×输出 + reasoning×输出 + cached×缓存`，÷ 1M，四舍五入到 2 位小数 | 单元 |
+| AC7 | 金额公式精确成立：`(prompt−cached)×输入 + completion×输出 + reasoning×输出 + cached×缓存`，÷ 1M，四舍五入到 2 位小数 | 单元 |
 | AC8 | 档位按组织 `(model, card)` 的月初至今用量选择：当月首次计费用第 1 档；跨过 `up_to_tokens` 后后续计费用下一档；平价条目忽略用量 | 单元 |
 | AC9 | 无 `(model, card)` 价格但有 `(model, "default")` 价格的分组按 default 计价；两者皆无时计费记录 `priced = false`、`amount = 0`，且结算不受影响 | 单元 |
 | AC10 | 计费幂等：重投的结算事件与对账 runner 对已计费小时的扫描都不产生重复计费记录（唯一索引），金额保持不变 | 单元 |

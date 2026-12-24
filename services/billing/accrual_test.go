@@ -141,6 +141,20 @@ func TestEstimateAccrualMicrosUsesHighestTier(t *testing.T) {
 		"an unpriced request accrues nothing")
 }
 
+func TestEstimateAccrualMicrosSplitsCachedPromptAndZeroCacheRate(t *testing.T) {
+	entry := &PriceEntry{
+		InputPricePerMillion: 3, OutputPricePerMillion: 6,
+		CachedPricePerMillion: 1,
+	}
+	// Gross prompt 1000 includes 100 cached: 900*3/1M + 100*1/1M = 0.0028.
+	assert.Equal(t, int64(2800), EstimateAccrualMicros(entry, 1000, 0, 100))
+
+	// A zero cache rate is "not discounted", so the cache hits also use the
+	// input rate: 1000*3/1M = 0.003.
+	entryNoCache := &PriceEntry{InputPricePerMillion: 3, OutputPricePerMillion: 6}
+	assert.Equal(t, int64(3000), EstimateAccrualMicros(entryNoCache, 1000, 0, 100))
+}
+
 // A scoped cap counts the same scope's in-flight spend, not only settled
 // charges, so a per-user ceiling is enforced within the current hour.
 func TestCheckFundsScopedAccrual(t *testing.T) {

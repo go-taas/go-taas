@@ -86,7 +86,7 @@
 ### FR2 — 凭证上的单请求预估成本
 
 - **FR2.1** `ListVouchers` 与 `GetVoucher` 响应新增两个增量字段：`estimated_cost_cents`（int64，JSON 字符串）与 `priced`（bool）— 读取时计算，绝不存储（D2）。
-- **FR2.2** 计算：按定价 D6 的规则解析卡型（事件字段 → `service_id` 查找 → `default`），再查找 `completed_at` 时（模型、卡型）的生效价格，带（模型、`default`）回退；无条目时 `priced = false` 且成本为 0。否则 `priced = true` 且成本为定价 D2 公式 — `prompt×in + completion×out + reasoning×out + cached×cache`，÷ 1M，取整到分。
+- **FR2.2** 计算：按定价 D6 的规则解析卡型（事件字段 → `service_id` 查找 → `default`），再查找 `completed_at` 时（模型、卡型）的生效价格，带（模型、`default`）回退；无条目时 `priced = false` 且成本为 0。否则 `priced = true` 且成本为定价 D2 公式 — `(prompt−cached)×in + completion×out + reasoning×out + cached×cache`，÷ 1M，取整到分。
 - **FR2.3** 该值构造上就是估算（D3）：固定费率，无单请求阶梯拆分。控制台处处将该列标注为「预估成本」，附解释生效日期与阶梯的提示框。
 - **FR2.4** 价格查找按结果页批量并缓存 — 每个不同（模型、卡型、日）一次，而非每行一次 — 让 100 行的凭证页保持快速（指标）。
 

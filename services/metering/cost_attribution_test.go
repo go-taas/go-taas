@@ -43,8 +43,9 @@ func mustInsertPrice(t *testing.T, db *gorm.DB, modelID, card string, effectiveF
 	require.NoError(t, db.Create(&row).Error)
 }
 
-// AC4: the estimate mirrors the D2 formula (prompt x in + completion x
-// out + cached x cache, per 1M, rounded to 2 decimals -> cents).
+// AC4: the estimate mirrors the D2 formula: the gross prompt is split into
+// uncached (input rate) and cached (cache rate), plus completion at the
+// output rate, per 1M, rounded to 2 decimals -> cents.
 func TestEstimateCostFormula(t *testing.T) {
 	db := newCostTestDB(t)
 	ctx := context.Background()
@@ -66,6 +67,28 @@ func TestEstimateCostFormula(t *testing.T) {
 	// 1000*3/1M + 500*6/1M + 100*1/1M = 0.003 + 0.003 + 0.0001 = 0.0061
 	// rounded to 2 decimals = 0.01 -> 1 cent.
 	assert.Equal(t, int64(1), cost)
+}
+
+func TestEstimateCostSplitsCachedPromptAndZeroCacheRate(t *testing.T) {
+	db := newCostTestDB(t)
+	ctx := context.Background()
+	at := time.Date(2026, 9, 24, 12, 0, 0, 0, time.UTC)
+	mustInsertPrice(t, db, "model-a", "default", 0, 3.00, 6.00, 0)
+
+	attributor := NewCostAttributor(db)
+	v := &Voucher{
+		ID:           "v-1",
+		ModelID:      "model-a",
+		PromptTokens: 1_000_000,
+		CachedTokens: 1_000_000,
+		CompletedAt:  at,
+	}
+	cost, priced, err := attributor.estimateCost(ctx, v)
+	require.NoError(t, err)
+	assert.True(t, priced)
+	// The zero cache rate is "not discounted", so all prompt tokens bill at
+	// the input rate: 1M * 3 / 1M = 3.00 -> 300 cents.
+	assert.Equal(t, int64(300), cost)
 }
 
 // AC4: the (model, default) fallback applies when the specific card has

@@ -175,8 +175,11 @@ func centsFromAmount(amount float64) int64 {
 // traffic, so the ledger keeps micros and the console formats them.
 const amountScale = 1_000_000
 
-// computeAmount applies the D2 formula: per-1M rates times token counts,
-// summed and rounded to micro-unit precision.
+// computeAmount applies the D2 formula: prompt_tokens is the gross prompt
+// count and cached_tokens is a subset of it, so only the uncached prompt is
+// priced at the input rate and the cache hits are priced once at the cache
+// rate. A configured cache rate of 0 means "not discounted" (model.proto),
+// so cache hits then use the effective input rate rather than becoming free.
 func computeAmount(group *UsageGroup, entry *PriceEntry, tierInputRate, tierOutputRate float64) float64 {
 	inputRate := entry.InputPricePerMillion
 	outputRate := entry.OutputPricePerMillion
@@ -184,10 +187,37 @@ func computeAmount(group *UsageGroup, entry *PriceEntry, tierInputRate, tierOutp
 		inputRate = tierInputRate
 		outputRate = tierOutputRate
 	}
-	amount := float64(group.PromptTokens)*inputRate/1_000_000 +
+	uncached, cached := splitPromptTokens(group.PromptTokens, group.CachedTokens)
+	amount := float64(uncached)*inputRate/1_000_000 +
 		float64(group.CompletionTokens)*outputRate/1_000_000 +
-		float64(group.CachedTokens)*entry.CachedPricePerMillion/1_000_000
+		float64(cached)*effectiveCachedRate(inputRate, entry.CachedPricePerMillion)/1_000_000
 	return math.Round(amount*amountScale) / amountScale
+}
+
+// splitPromptTokens separates the gross prompt count into its uncached and
+// cached parts. cached_tokens is a subset of prompt_tokens, so an oversized
+// value is capped instead of producing a negative uncached count.
+func splitPromptTokens(promptTokens, cachedTokens int64) (uncached, cached int64) {
+	if promptTokens < 0 {
+		promptTokens = 0
+	}
+	if cachedTokens < 0 {
+		cachedTokens = 0
+	}
+	if cachedTokens > promptTokens {
+		cachedTokens = promptTokens
+	}
+	return promptTokens - cachedTokens, cachedTokens
+}
+
+// effectiveCachedRate resolves the configured cache-hit rate. Zero means
+// "not discounted", so it falls back to the effective input rate rather than
+// making cache hits free; a positive configured rate wins.
+func effectiveCachedRate(inputRate, cachedRate float64) float64 {
+	if cachedRate > 0 {
+		return cachedRate
+	}
+	return inputRate
 }
 
 // AmountMicros converts a stored amount into integer micro-units. It is
@@ -232,9 +262,10 @@ func EstimateAccrualMicros(entry *PriceEntry, promptTokens, completionTokens, ca
 			}
 		}
 	}
-	amount := float64(promptTokens)*inputRate/1_000_000 +
+	uncached, cached := splitPromptTokens(promptTokens, cachedTokens)
+	amount := float64(uncached)*inputRate/1_000_000 +
 		float64(completionTokens)*outputRate/1_000_000 +
-		float64(cachedTokens)*entry.CachedPricePerMillion/1_000_000
+		float64(cached)*effectiveCachedRate(inputRate, entry.CachedPricePerMillion)/1_000_000
 	return AmountMicros(amount)
 }
 
