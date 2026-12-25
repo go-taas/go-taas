@@ -3,6 +3,7 @@ package infer
 import (
 	"encoding/json"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"gorm.io/datatypes"
@@ -211,4 +212,161 @@ func RoleEngineArgsList(stored datatypes.JSON) []RoleEngineArgs {
 		return nil
 	}
 	return out
+}
+
+// validateSGLangPDParallelism validates role-local TP/PP overrides before the
+// desired state is persisted. The controller repeats this check at reconcile
+// time because broker events can also be produced by older publishers.
+func validateSGLangPDParallelism(engine, topology string, globalTP, globalPP, gpuPerPod int, sharedExtra []string, sharedStored, roleStored datatypes.JSON) error {
+	if !strings.EqualFold(engine, "sglang") || topology != TopologyPD {
+		return nil
+	}
+	if globalTP < 1 {
+		globalTP = 1
+	}
+	if globalPP < 1 {
+		globalPP = 1
+	}
+	if gpuPerPod < 1 {
+		gpuPerPod = 1
+	}
+	shared := EngineArgsMap(sharedStored)
+	roles := RoleEngineArgsList(roleStored)
+	for _, role := range roles {
+		if role.Role == "worker" {
+			return apierrors.Newf(apierrors.CodeInferEngineArgsInvalid, "infer: SGLang PD uses prefill/decode role overrides; worker role is not valid")
+		}
+	}
+	roleMap := make(map[string]map[string]string, len(roles))
+	roleExtra := make(map[string][]string, len(roles))
+	for _, role := range roles {
+		roleMap[role.Role] = role.EngineArgs
+		roleExtra[role.Role] = role.ExtraArgs
+	}
+	backendFor := func(role string) string {
+		value := strings.TrimSpace(shared["disaggregation-transfer-backend"])
+		if override := strings.TrimSpace(roleMap[role]["disaggregation-transfer-backend"]); override != "" {
+			value = override
+		}
+		if value == "" {
+			value = "nixl"
+		}
+		return value
+	}
+	prefillBackend, decodeBackend := backendFor("prefill"), backendFor("decode")
+	if prefillBackend != decodeBackend {
+		return apierrors.Newf(apierrors.CodeInferTopologyInvalid, "infer: SGLang prefill and decode must use the same disaggregation transfer backend (%s != %s)", prefillBackend, decodeBackend)
+	}
+	switch prefillBackend {
+	case "nixl", "mooncake", "mooncake_tcp", "mori", "ascend":
+	default:
+		return apierrors.Newf(apierrors.CodeInferTopologyInvalid, "infer: unsupported SGLang PD transfer backend %q", prefillBackend)
+	}
+	roleParallelism := map[string][2]int{}
+	effectiveArgs := map[string]map[string]string{}
+	for _, role := range []string{"prefill", "decode"} {
+		args := make(map[string]string, len(shared)+len(roleMap[role]))
+		for k, v := range shared {
+			args[k] = v
+		}
+		for k, v := range roleMap[role] {
+			args[k] = v
+		}
+		effectiveArgs[role] = args
+		for _, raw := range append(append([]string(nil), sharedExtra...), roleExtra[role]...) {
+			flag := strings.TrimLeft(strings.SplitN(strings.TrimSpace(raw), "=", 2)[0], "-")
+			if flag == "tp-size" || flag == "pp-size" || flag == "disaggregation-transfer-backend" || flag == "disaggregation-mode" || flag == "disaggregation-bootstrap-port" || flag == "nnodes" || flag == "node-rank" || flag == "dist-init-addr" || flag == "port" || flag == "host" || flag == "served-model-name" || flag == "enable-hierarchical-cache" || strings.HasPrefix(flag, "hicache-") || flag == "disaggregation-decode-enable-offload-kvcache" || flag == "disaggregation-decode-allocation-policy" {
+				return apierrors.Newf(apierrors.CodeInferEngineArgsInvalid, "infer: SGLang %s flag --%s must be set through engine_args, not extra_args", role, flag)
+			}
+		}
+		for _, reserved := range []string{"nnodes", "node-rank", "dist-init-addr", "host", "served-model-name"} {
+			if _, ok := args[reserved]; ok {
+				return apierrors.Newf(apierrors.CodeInferEngineArgsInvalid, "infer: SGLang %s flag --%s is managed by the native PD controller", role, reserved)
+			}
+		}
+		if raw := strings.TrimSpace(args["port"]); raw != "" && raw != "8000" {
+			return apierrors.Newf(apierrors.CodeInferEngineArgsInvalid, "infer: SGLang %s port is fixed at 8000 for native PD routing", role)
+		}
+		if mode := strings.TrimSpace(args["disaggregation-mode"]); mode != "" && mode != role {
+			return apierrors.Newf(apierrors.CodeInferEngineArgsInvalid, "infer: SGLang %s cannot set disaggregation-mode=%s", role, mode)
+		}
+		if raw, ok := args["disaggregation-bootstrap-port"]; ok {
+			if role != "prefill" {
+				return apierrors.Newf(apierrors.CodeInferEngineArgsInvalid, "infer: disaggregation-bootstrap-port is a Prefill-only flag")
+			}
+			port, err := strconv.Atoi(strings.TrimSpace(raw))
+			if err != nil || port < 1 || port > 65535 {
+				return apierrors.Newf(apierrors.CodeInferEngineArgsInvalid, "infer: invalid SGLang disaggregation-bootstrap-port %q", raw)
+			}
+		}
+		tp, pp := globalTP, globalPP
+		for flag, target := range map[string]*int{"tp-size": &tp, "pp-size": &pp} {
+			if raw, ok := args[flag]; ok {
+				v, err := strconv.Atoi(strings.TrimSpace(raw))
+				if err != nil || v < 1 || v > maxParallelSize {
+					return apierrors.Newf(apierrors.CodeInferTopologyInvalid, "infer: SGLang %s %s must be 1-%d", role, flag, maxParallelSize)
+				}
+				*target = v
+			}
+		}
+		devices := tp * pp
+		if devices > maxParallelSize*maxParallelSize || devices < gpuPerPod || devices%gpuPerPod != 0 {
+			return apierrors.Newf(apierrors.CodeInferTopologyInvalid, "infer: SGLang %s TP×PP (%d×%d=%d) must be divisible by gpu_per_pod (%d) and provide at least one pod", role, tp, pp, devices, gpuPerPod)
+		}
+		if devices/gpuPerPod > maxPodsPerReplica {
+			return apierrors.Newf(apierrors.CodeInferTopologyInvalid, "infer: SGLang %s role may span at most %d pods", role, maxPodsPerReplica)
+		}
+		roleParallelism[role] = [2]int{tp, pp}
+		if backend := strings.TrimSpace(args["hicache-storage-backend"]); backend != "" {
+			switch backend {
+			case "file", "fast_file", "mooncake", "hf3fs", "nixl", "aibrix", "dynamic":
+			default:
+				return apierrors.Newf(apierrors.CodeInferTopologyInvalid, "infer: unsupported SGLang HiCache L3 backend %q", backend)
+			}
+			if enabled, ok := args["enable-hierarchical-cache"]; ok && (enabled == "flag:false" || enabled == "false" || enabled == "0") {
+				return apierrors.Newf(apierrors.CodeInferTopologyInvalid, "infer: hicache-storage-backend requires enable-hierarchical-cache")
+			}
+		}
+		if raw := strings.TrimSpace(args["hicache-storage-backend-extra-config"]); raw != "" {
+			var cfg map[string]any
+			if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+				return apierrors.Newf(apierrors.CodeInferEngineArgsInvalid, "infer: hicache-storage-backend-extra-config must be JSON")
+			}
+		}
+	}
+	prefillCacheBackend := strings.TrimSpace(effectiveArgs["prefill"]["hicache-storage-backend"])
+	decodeCacheBackend := strings.TrimSpace(effectiveArgs["decode"]["hicache-storage-backend"])
+	decodeHiCache := false
+	for flag := range effectiveArgs["decode"] {
+		if flag == "enable-hierarchical-cache" || strings.HasPrefix(flag, "hicache-") {
+			decodeHiCache = true
+			break
+		}
+	}
+	if _, ok := effectiveArgs["prefill"]["disaggregation-decode-enable-offload-kvcache"]; ok {
+		return apierrors.Newf(apierrors.CodeInferEngineArgsInvalid, "infer: disaggregation-decode-enable-offload-kvcache is a Decode-only flag")
+	}
+	decodeOffload := false
+	if value, ok := effectiveArgs["decode"]["disaggregation-decode-enable-offload-kvcache"]; ok && value != "flag:false" && value != "false" && value != "0" {
+		decodeOffload = true
+	}
+	if decodeHiCache && (!decodeOffload || decodeCacheBackend == "" || prefillCacheBackend == "" || decodeCacheBackend != prefillCacheBackend) {
+		return apierrors.Newf(apierrors.CodeInferTopologyInvalid, "infer: Decode HiCache requires disaggregation-decode-enable-offload-kvcache and the same hicache-storage-backend on Prefill and Decode")
+	}
+	if decodeOffload && !decodeHiCache {
+		return apierrors.Newf(apierrors.CodeInferTopologyInvalid, "infer: disaggregation-decode-enable-offload-kvcache requires HiCache storage backend on both roles")
+	}
+	if decodeHiCache {
+		policy := strings.TrimSpace(effectiveArgs["decode"]["disaggregation-decode-allocation-policy"])
+		if policy == "prefill_start" || policy == "prefill_complete" {
+			return apierrors.Newf(apierrors.CodeInferTopologyInvalid, "infer: current SGLang decode allocation policy does not support Decode HiCache")
+		}
+	}
+	if roleParallelism["decode"][1] != 1 {
+		return apierrors.Newf(apierrors.CodeInferTopologyInvalid, "infer: current SGLang PD runtime requires decode pp-size=1")
+	}
+	if roleParallelism["prefill"][1] > 1 && prefillBackend != "mooncake" {
+		return apierrors.Newf(apierrors.CodeInferTopologyInvalid, "infer: SGLang prefill pp-size>1 currently requires Mooncake PD transfer")
+	}
+	return nil
 }

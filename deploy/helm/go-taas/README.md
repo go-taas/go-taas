@@ -579,6 +579,18 @@ Three mechanisms, highest precedence first:
 | `controller.rbac.existingClusterRole` | `""` | bind an existing ClusterRole instead |
 | `controller.createNamespace` | `true` | create the managed inference namespace |
 | `controller.config.controller.namespace` | `taas-infer` | namespace the controller manages |
+| `controller.config.controller.sglangRouterImage` | `lmsysorg/sgl-router:latest` | standalone Rust Router image for native SGLang PD; pin a tested tag in production |
+| `controller.config.controller.sglangRouterArgs` | `[]` | extra `sgl-router` arguments, e.g. external KV indexer or cache-aware routing |
+| `controller.config.controller.mooncakePool.enabled` | `false` | provision a shared namespace-scoped Mooncake Master and Store pool for SGLang HiCache |
+| `controller.config.controller.mooncakePool.image` | `""` | operator-provided image containing `mooncake_master` and `mooncake_store_service` |
+| `controller.config.controller.mooncakePool.storeReplicas` | `2` | number of Store client pods contributing memory segments |
+| `controller.config.controller.mooncakePool.globalSegmentSize` | `64gb` | memory segment contributed by each Store pod |
+| `controller.config.controller.mooncakePool.protocol` | `rdma` | Mooncake data transport (`rdma` or `tcp`) |
+| `controller.config.controller.mooncakePool.deviceName` | `""` | RDMA device list; empty enables Mooncake auto-discovery |
+| `controller.config.controller.mooncakePool.enableDecodeHiCache` | `false` | opt in to Decode async KV offload to the same HiCache pool |
+| `controller.config.controller.mooncakePool.enableMultiTenants` | `false` | enable Mooncake strict tenant registration/quota admission (requires external etcd and `STORE_USE_ETCD=ON`) |
+| `controller.config.controller.mooncakePool.tenantQuotaConnectorURI` | `""` | etcd endpoint list used by Mooncake's tenant quota connector |
+| `controller.config.controller.mooncakePool.tenantQuotaBytes` | `68719476736` | fixed quota bytes assigned to each registered organization |
 | `controller.config.controller.weights.*` | `model-weights` / `/data/weights` / `""` | shared weights PVC name, mount path, StorageClass |
 | `controller.config.controller.scheduling.schedulerName` | `volcano` | Scheduler inference pods ask for; `volcano` turns on gang scheduling with the PodGroups the controller writes. Set `""` only on a cluster without Volcano |
 | `controller.config.controller.scheduling.priorityClassHigh` / `Normal` / `Low` | `high-priority` / `normal-priority` / `low-priority` | PriorityClasses a service priority maps onto, carried by both the pod and its Volcano PodGroup. They must exist in the cluster; an empty entry leaves the pod with the cluster default class |

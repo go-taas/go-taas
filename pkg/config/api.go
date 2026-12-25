@@ -388,6 +388,16 @@ type ControllerConfig struct {
 	// reach the Kubernetes cluster. Empty means the in-cluster config is
 	// used, falling back to ~/.kube/config for local development.
 	Kubeconfig string `mapstructure:"kubeconfig"`
+	// SGLangRouterImage is the standalone sgl-router image used for native
+	// SGLang PD services. Pin this to a tested release in production.
+	SGLangRouterImage string `mapstructure:"sglangRouterImage"`
+	// SGLangRouterArgs are additional arguments passed to every native
+	// SGLang Router (for example external KV indexer configuration).
+	SGLangRouterArgs []string `mapstructure:"sglangRouterArgs"`
+	// MooncakePool configures the namespace-scoped Mooncake Store used by
+	// SGLang HiCache. The controller provisions one Master and N Store
+	// clients; the pool is shared by SGLang services in this namespace.
+	MooncakePool ControllerMooncakePoolConfig `mapstructure:"mooncakePool"`
 	// Weights configures the shared model-weights filesystem the
 	// controller mounts into inference pods. It is backed by a
 	// JuiceFS-backed StorageClass so every inference pod reads the same
@@ -413,6 +423,29 @@ type ControllerConfig struct {
 	// LeaderElection turns the controller into a multi-replica component:
 	// every replica starts, but only the one holding the Lease reconciles.
 	LeaderElection ControllerLeaderElectionConfig `mapstructure:"leaderElection"`
+}
+
+// ControllerMooncakePoolConfig configures a shared Mooncake Store pool.
+// The image must contain both `mooncake_master` and
+// `python -m mooncake.mooncake_store_service`.
+type ControllerMooncakePoolConfig struct {
+	Enabled                  bool   `mapstructure:"enabled"`
+	Image                    string `mapstructure:"image"`
+	ImagePullPolicy          string `mapstructure:"imagePullPolicy"`
+	StoreReplicas            int    `mapstructure:"storeReplicas"`
+	GlobalSegmentSize        string `mapstructure:"globalSegmentSize"`
+	Protocol                 string `mapstructure:"protocol"`
+	DeviceName               string `mapstructure:"deviceName"`
+	EvictionHighWatermark    string `mapstructure:"evictionHighWatermarkRatio"`
+	StoreMemoryRequest       string `mapstructure:"storeMemoryRequest"`
+	StoreCPURequest          string `mapstructure:"storeCPURequest"`
+	MasterMemoryRequest      string `mapstructure:"masterMemoryRequest"`
+	MasterCPURequest         string `mapstructure:"masterCPURequest"`
+	EnableDecodeHiCache      bool   `mapstructure:"enableDecodeHiCache"`
+	EnableMultiTenants       bool   `mapstructure:"enableMultiTenants"`
+	TenantQuotaConnectorType string `mapstructure:"tenantQuotaConnectorType"`
+	TenantQuotaConnectorURI  string `mapstructure:"tenantQuotaConnectorURI"`
+	TenantQuotaBytes         int64  `mapstructure:"tenantQuotaBytes"`
 }
 
 // ControllerLeaderElectionConfig holds the leader-election settings. Only the

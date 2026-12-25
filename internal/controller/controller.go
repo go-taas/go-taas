@@ -43,6 +43,14 @@ type Reconciler interface {
 	// requests RDMA devices without naming one. It must be called before
 	// serving.
 	SetRDMAConfig(deviceClass string)
+
+	// SetSGLangRouterConfig configures the standalone SGLang Router image and
+	// optional process-wide arguments. It must be called before serving.
+	SetSGLangRouterConfig(image string, args []string) error
+
+	// SetSGLangMooncakePoolConfig configures the namespace-scoped Mooncake
+	// Store pool used by SGLang HiCache. It must be called before serving.
+	SetSGLangMooncakePoolConfig(cfg SGLangMooncakePoolConfig) error
 }
 
 // Controller wires the message queue subscriptions to a Reconciler.

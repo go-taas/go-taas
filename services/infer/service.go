@@ -1065,6 +1065,9 @@ func (s *Service) CreateInferenceService(ctx context.Context, req *inferv1.Creat
 	if err != nil {
 		return nil, err
 	}
+	if err := validateSGLangPDParallelism(img.Engine, topology.Topology, topology.TensorParallelSize, topology.PipelineParallelSize, scheduling.GPUPerPod, ExtraArgsList(extraArgs), engineArgs, roleArgs); err != nil {
+		return nil, err
+	}
 
 	repo, err := s.repository()
 	if err != nil {
@@ -1938,6 +1941,17 @@ func (s *Service) UpdateInferenceServiceTopology(ctx context.Context, req *infer
 			return nil, err
 		}
 	}
+	effectiveRoleArgs := row.RoleEngineArgs
+	if len(roleArgs) > 0 {
+		effectiveRoleArgs = roleArgs
+	}
+	effectiveGPUPerPod := row.GPUPerPod
+	if scheduling != nil {
+		effectiveGPUPerPod = scheduling.GPUPerPod
+	}
+	if err := validateSGLangPDParallelism(img.Engine, topology.Topology, topology.TensorParallelSize, topology.PipelineParallelSize, effectiveGPUPerPod, ExtraArgsList(row.ExtraArgs), row.EngineArgs, effectiveRoleArgs); err != nil {
+		return nil, err
+	}
 	if err := repo.UpdateTopology(ctx, orgID, req.GetServiceId(), topology, replicas, roleArgs, scheduling, rdma); err != nil {
 		return nil, err
 	}
@@ -2073,11 +2087,8 @@ func (s *Service) UpdateInferenceServiceEngineArgs(ctx context.Context, req *inf
 	if row.State == StateRunning || row.State == StateStarting || row.State == StateDeploying {
 		nextState = StatePending
 	}
-	if err := repo.UpdateEngineArgs(ctx, orgID, req.GetServiceId(), engineArgs, extraArgs, roleArgs, env, nextState); err != nil {
-		return nil, err
-	}
-
-	// Re-read the model and image to compose the resolved spec.
+	// Resolve the engine before persisting so role-local SGLang TP/PP and
+	// PD transfer settings can be checked against the effective topology.
 	modelRepo, err := s.modelRepository()
 	if err != nil {
 		return nil, err
@@ -2088,6 +2099,12 @@ func (s *Service) UpdateInferenceServiceEngineArgs(ctx context.Context, req *inf
 	}
 	img, err := image.Lookup(row.ImageID)
 	if err != nil {
+		return nil, err
+	}
+	if err := validateSGLangPDParallelism(img.Engine, row.Topology, row.TensorParallelSize, row.PipelineParallelSize, row.GPUPerPod, ExtraArgsList(extraArgs), engineArgs, roleArgs); err != nil {
+		return nil, err
+	}
+	if err := repo.UpdateEngineArgs(ctx, orgID, req.GetServiceId(), engineArgs, extraArgs, roleArgs, env, nextState); err != nil {
 		return nil, err
 	}
 

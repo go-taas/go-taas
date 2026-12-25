@@ -8,6 +8,7 @@ import (
 
 	apierrors "github.com/go-taas/go-taas/pkg/errors"
 	inferv1 "github.com/go-taas/go-taas/proto/taas/infer/v1"
+	"gorm.io/datatypes"
 )
 
 // TestNormalizeEngineArgs verifies the parameter map is validated and
@@ -116,4 +117,40 @@ func TestCreateServiceRejectsBadEngineArgs(t *testing.T) {
 	})
 	require.Error(t, err)
 	assert.Equal(t, apierrors.CodeInferEngineArgsInvalid, apierrors.CodeOf(err))
+}
+
+func TestValidateSGLangPDParallelismSupportsRoleSpecificTPPP(t *testing.T) {
+	shared := datatypes.JSON(`{"disaggregation-transfer-backend":"mooncake"}`)
+	roles := datatypes.JSON(`[{"role":"prefill","engine_args":{"tp-size":"8","pp-size":"2","disaggregation-transfer-backend":"mooncake"}},{"role":"decode","engine_args":{"tp-size":"4","pp-size":"1","disaggregation-transfer-backend":"mooncake"}}]`)
+	require.NoError(t, validateSGLangPDParallelism("sglang", TopologyPD, 4, 1, 2, nil, shared, roles))
+}
+
+func TestValidateSGLangPDParallelismRejectsUnsupportedPPAndTransferMismatch(t *testing.T) {
+	shared := datatypes.JSON(`{"disaggregation-transfer-backend":"nixl"}`)
+	decodePP := datatypes.JSON(`[{"role":"prefill","engine_args":{"tp-size":"8","pp-size":"1"}},{"role":"decode","engine_args":{"tp-size":"4","pp-size":"2"}}]`)
+	require.ErrorContains(t, validateSGLangPDParallelism("sglang", TopologyPD, 4, 1, 2, nil, shared, decodePP), "decode pp-size=1")
+
+	prefillPP := datatypes.JSON(`[{"role":"prefill","engine_args":{"tp-size":"8","pp-size":"2"}},{"role":"decode","engine_args":{"tp-size":"4","pp-size":"1"}}]`)
+	require.ErrorContains(t, validateSGLangPDParallelism("sglang", TopologyPD, 4, 1, 2, nil, shared, prefillPP), "prefill pp-size>1")
+
+	mismatch := datatypes.JSON(`[{"role":"prefill","engine_args":{"disaggregation-transfer-backend":"nixl"}},{"role":"decode","engine_args":{"disaggregation-transfer-backend":"mooncake"}}]`)
+	require.ErrorContains(t, validateSGLangPDParallelism("sglang", TopologyPD, 1, 1, 1, nil, shared, mismatch), "same disaggregation transfer backend")
+}
+
+func TestValidateSGLangPDParallelismAllowsFullHiCacheWithDecodeOffload(t *testing.T) {
+	shared := datatypes.JSON(`{"disaggregation-transfer-backend":"mooncake"}`)
+	roles := datatypes.JSON(`[{"role":"prefill","engine_args":{"tp-size":"8","pp-size":"2","hicache-storage-backend":"hf3fs"}},{"role":"decode","engine_args":{"tp-size":"4","pp-size":"1","hicache-storage-backend":"hf3fs","disaggregation-decode-enable-offload-kvcache":"flag:true"}}]`)
+	require.NoError(t, validateSGLangPDParallelism("sglang", TopologyPD, 4, 1, 2, nil, shared, roles))
+}
+
+func TestValidateSGLangPDParallelismRejectsTopologyFlagsInExtraArgs(t *testing.T) {
+	shared := datatypes.JSON(`{"disaggregation-transfer-backend":"nixl"}`)
+	roles := datatypes.JSON(`[{"role":"prefill","engine_args":{"tp-size":"2","pp-size":"1"}},{"role":"decode","engine_args":{"tp-size":"2","pp-size":"1"}}]`)
+	require.ErrorContains(t, validateSGLangPDParallelism("sglang", TopologyPD, 2, 1, 1, []string{"--tp-size=8"}, shared, roles), "engine_args, not extra_args")
+}
+
+func TestValidateSGLangPDParallelismRejectsWorkerRoleOverrides(t *testing.T) {
+	shared := datatypes.JSON(`{"disaggregation-transfer-backend":"nixl"}`)
+	roles := datatypes.JSON(`[{"role":"worker","engine_args":{"tp-size":"8"}}]`)
+	require.ErrorContains(t, validateSGLangPDParallelism("sglang", TopologyPD, 4, 1, 2, nil, shared, roles), "worker role is not valid")
 }

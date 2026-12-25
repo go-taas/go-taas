@@ -129,6 +129,13 @@ type reclaimTarget struct {
 // the conflict instead of deleting data it does not own.
 func (r *k8sReconciler) reclaimServiceName(ctx context.Context, evt changeEvent) error {
 	targets := r.reclaimTargets(evt)
+	{
+		extra, err := r.sglangReclaimTargets(ctx, evt)
+		if err != nil {
+			return fmt.Errorf("controller: inspect stale SGLang resources for %s: %w", evt.Name, err)
+		}
+		targets = append(targets, extra...)
+	}
 	reclaimed := make([]reclaimTarget, 0, len(targets))
 	for _, target := range targets {
 		labels, deleting, found, err := target.get(ctx)

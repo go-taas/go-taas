@@ -33,7 +33,9 @@ func (f *fakeReconciler) SetScheduling(_, _, _, _, _ string) {}
 
 func (f *fakeReconciler) SetServiceStateProvider(ServiceStateProvider) {}
 
-func (f *fakeReconciler) SetRDMAConfig(string) {}
+func (f *fakeReconciler) SetRDMAConfig(string)                                       {}
+func (f *fakeReconciler) SetSGLangRouterConfig(string, []string) error               { return nil }
+func (f *fakeReconciler) SetSGLangMooncakePoolConfig(SGLangMooncakePoolConfig) error { return nil }
 
 func TestControllerDispatchesSubjects(t *testing.T) {
 	client := mq.NewFake()

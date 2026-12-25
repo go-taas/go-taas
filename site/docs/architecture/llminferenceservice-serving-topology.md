@@ -2,11 +2,11 @@
 
 | Attribute | Content |
 | --- | --- |
-| Feature point | Every inference service is one KServe `LLMInferenceService`: single-node, multi-machine (one pod per worker) and PD-disaggregated (prefill + decode, each tuned on its own); autoscaling is KServe autoscaling, not a per-service HPA |
+| Feature point | KServe-supported engines such as vLLM use `LLMInferenceService`; SGLang PD uses native StatefulSets + SGLang Router, with role-local TP/PP and multiple Engine Groups |
 | Document scope | Architecture and detailed design: the serving-topology data model, the create/update API, the controller's desired state, the pod overlay, routing, autoscaling, teardown and the verification that was actually run |
 | Owning modules | `services/infer` (topology validation, create/update, change event) · `internal/controller` (`serving.go`, `routing.go`, `reconciler.go`, `podgroup.go`) · `services/image` (`GetImageRegistryConfig`) · `web` admin console (`DeployForm`, `ServiceDetailPage`, `InferenceServicesPage`, `ImagesPage`) and user console (`OrgIdentity`) · `pkg/errors` (10319) |
-| Related documents | [Serving Runtime](../guides/serving-runtime.md) (what gets created and how a request reaches a pod) · [Model Catalog & One-Click Deployment](./model-catalog-deployment.md) (the deploy form and service pages) · [Inference Autoscaling](./inference-autoscaling.md) (the scaling policy on a service) · [Image Management](./image-management.md) (the catalog and import flow) |
-| Status | Implemented |
+| Related documents | [Serving Runtime](../guides/serving-runtime.md) (what gets created and how a request reaches a pod) · [Model Catalog & One-Click Deployment](./model-catalog-deployment.md) (the deploy form and service pages) · [Inference Autoscaling](./inference-autoscaling.md) (the scaling policy on a service) · [Image Management](./image-management.md) (the catalog and import flow) · [Native SGLang PD Serving](./sglang-native-pd-serving.md) (multi-PD/TP/PP, Router and HiCache) |
+| Status | KServe path implemented; native SGLang PD is documented separately and still requires GPU E2E acceptance |
 
 ---
 
@@ -14,7 +14,7 @@
 
 A service used to be one `apps/v1 Deployment` plus a ClusterIP `Service` per inference service, and a `HorizontalPodAutoscaler` when autoscaling was on. A Deployment can only express "N identical pods": it cannot place the shards of one replica on their own machines, cannot run two different roles (prefill and decode) under one service, and an HPA cannot target anything that is not a built-in workload.
 
-The platform therefore reconciles exactly one object per service: a KServe **`LLMInferenceService`**. The object carries the engine pod template, so the platform keeps full control of the container, and KServe owns everything around it: the leader-worker set (LWS) for a multi-pod replica, the prefill/decode pair, the workload `Deployment`, the `Service` that exposes it, and the autoscaler.
+For engines supported by the installed KServe runtime (currently primarily vLLM), the platform reconciles a KServe **`LLMInferenceService`**. The object carries the engine pod template, so the platform keeps control of the container, and KServe owns the leader-worker set (LWS), prefill/decode pair, workload `Deployment`, exposing `Service` and autoscaler. **SGLang PD is an explicit exception**: it does not reuse the KServe vLLM PD preset/sidecar. The controller creates Prefill/Decode StatefulSets, one rank-0 discovery Service per Engine Group, and a standalone `sgl-router` Deployment. See [Native SGLang PD Serving](./sglang-native-pd-serving.md).
 
 | Topology | What the object declares | Pods per replica |
 | --- | --- | --- |
