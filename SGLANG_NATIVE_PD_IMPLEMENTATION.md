@@ -71,7 +71,7 @@ Pin a tested Router tag in production. Default routing uses `power_of_two` and `
 
 ## KV Cache Pool / Store scope
 
-The patch integrates SGLang's HiCache client with external L3 backends and supports PD transfer independently. It does not deploy or manage Mooncake master/metadata services, Store nodes, HF3FS, NIXL storage targets, capacity shards, eviction, persistence, per-tenant quotas or data lifecycle. Those are separate infrastructure components and need a dedicated KV Pool API/CRD/Controller if Go TaaS is expected to provision and operate them.
+The initial native-PD implementation only configured SGLang's HiCache client and external L3 backends. Stage 2 below adds a controller-managed, namespace-scoped Mooncake Master + Store pool. The pool remains separate from the PD transfer backend: NIXL/Mooncake PD transfer moves KV between Prefill and Decode, while HiCache Mooncake stores/reuses KV across requests and instances.
 
 The Router's external KV indexer is also a separate component from the HiCache L3 Store. `--cache-prefix-provider indexer` controls Router prefix matching; `hicache-storage-backend` controls engine KV storage.
 
@@ -90,3 +90,98 @@ Run in a Go 1.26.0 environment:
 go test ./internal/controller ./services/infer
 go test ./...
 ```
+
+## Stage 2: managed namespace-scoped Mooncake Store pool
+
+The controller can optionally provision one shared Mooncake pool in its
+managed namespace. The pool is shared by SGLang PD services; stopping one
+inference service does not delete shared cache infrastructure.
+
+Enable it in `configs/controller.yaml` (or the Helm `controller.config.controller`
+block):
+
+```yaml
+controller:
+  mooncakePool:
+    enabled: true
+    # Supply an image that contains both `mooncake_master` and
+    # `python -m mooncake.mooncake_store_service`.
+    image: registry.example.com/ai/mooncake-store:<pinned-version>
+    imagePullPolicy: IfNotPresent
+    storeReplicas: 3
+    globalSegmentSize: "64gb" # per store pod
+    protocol: rdma            # rdma or tcp
+    deviceName: "mlx5_0"      # empty lets Mooncake auto-discover
+    evictionHighWatermarkRatio: "0.95"
+    storeMemoryRequest: "72Gi"
+    storeCPURequest: "4"
+    masterMemoryRequest: "2Gi"
+    masterCPURequest: "1"
+    enableDecodeHiCache: false
+    # Optional strict tenant isolation. Requires Mooncake built with
+    # STORE_USE_ETCD=ON and a reachable etcd cluster.
+    enableMultiTenants: true
+    tenantQuotaConnectorType: etcd
+    tenantQuotaConnectorURI: "etcd-0.etcd.svc:2379;etcd-1.etcd.svc:2379;etcd-2.etcd.svc:2379"
+    tenantQuotaBytes: 68719476736 # per organization, 64 GiB
+```
+
+On the first native SGLang PD reconcile, the controller creates:
+
+- `taas-mooncake-master` headless Service and single-replica StatefulSet. The
+  Master embeds the HTTP Transfer Engine metadata endpoint on port 8080 and
+  exposes the Store RPC endpoint on port 50051.
+- `taas-mooncake-store` headless Service and a parallel StatefulSet of
+  `mooncake_store_service` clients. Each client contributes
+  `globalSegmentSize` bytes to the shared pool and uses local buffer size 0.
+  Store pods are spread across nodes with a soft hostname topology constraint.
+- Engine-side Prefill HiCache configuration. The controller sets
+  `hicache-storage-backend=mooncake`, supplies the Master/metadata endpoints,
+  sets `global_segment_size=0` because Store services contribute the memory,
+  and injects `MOONCAKE_LOCAL_HOSTNAME` from the Kubernetes node's host IP.
+  When `enableMultiTenants=true`, the organization ID is registered with the
+  Master quota API and used as Mooncake `tenant_id` (falling back to service
+  ID if absent). When strict multi-tenancy is disabled, Mooncake ignores
+  tenant IDs and all objects use its default namespace. `tenant_id` is a cache
+  namespace/quota identifier, not an authentication credential.
+
+The controller waits for the Master and all configured Store pods to become
+Ready before creating the SGLang engine groups. The pool is intentionally
+not garbage-collected when a model stops because it is shared namespace
+infrastructure. Disablement does not implicitly delete a pool with live
+consumers; operators should migrate consumers first and then remove the
+StatefulSets/Services deliberately.
+
+`enableDecodeHiCache` is an opt-in. When true, the controller configures
+Decode with the same Mooncake HiCache namespace and enables
+`disaggregation-decode-enable-offload-kvcache`. Keep it false unless the
+pinned SGLang version and model architecture have passed the PD + Decode
+async-offload integration tests.
+
+### Stage 2 limitations
+
+- This implementation currently deploys a single Mooncake Master replica
+  with embedded HTTP metadata. It is a single point of failure; it is not the
+  etcd-backed Mooncake Master HA topology.
+- The Mooncake image is operator-supplied and must contain both required
+  executables/modules. No upstream image tag is assumed by the chart.
+- The controller does not create etcd. Strict tenant isolation is opt-in and
+  requires an external etcd cluster plus a Mooncake image built with
+  `STORE_USE_ETCD=ON`; the controller registers each organization with the
+  Master quota API using the configured fixed per-tenant quota. Per-project
+  variable quotas and quota lifecycle APIs remain future work.
+  The configured quota is applied uniformly to every organization; operators
+  must size it against expected tenant count and aggregate Store capacity. The
+  controller does not yet enforce an aggregate quota budget across tenants.
+- Tenant IDs are not credentials. Protect the Master/metadata endpoints with
+  network policy and trusted workload boundaries; do not expose them publicly.
+- The controller does not yet configure HA Master election or provision
+  SSD/HF3FS tiers.
+- Store pods request CPU/memory but RDMA device allocation remains an
+  infrastructure responsibility. Ensure the pod network, RDMA device plugin
+  or DRA integration, NIC permissions, and `deviceName` agree with the cluster.
+- `globalSegmentSize` is per Store pod; aggregate advertised capacity is
+  approximately `storeReplicas × globalSegmentSize`, before allocator overhead.
+- This is a namespace-scoped shared pool, not yet a user-facing KV Pool CRD/API.
+  Pool CRUD, per-project quota, usage accounting, and lifecycle policy remain
+  the next implementation increment.

@@ -1065,7 +1065,7 @@ func (s *Service) CreateInferenceService(ctx context.Context, req *inferv1.Creat
 	if err != nil {
 		return nil, err
 	}
-	if err := validateSGLangPDParallelism(img.Engine, topology.Topology, topology.TensorParallelSize, topology.PipelineParallelSize, scheduling.GPUPerPod, extraArgs, engineArgs, roleArgs); err != nil {
+	if err := validateSGLangPDParallelism(img.Engine, topology.Topology, topology.TensorParallelSize, topology.PipelineParallelSize, scheduling.GPUPerPod, ExtraArgsList(extraArgs), engineArgs, roleArgs); err != nil {
 		return nil, err
 	}
 
@@ -2101,7 +2101,7 @@ func (s *Service) UpdateInferenceServiceEngineArgs(ctx context.Context, req *inf
 	if err != nil {
 		return nil, err
 	}
-	if err := validateSGLangPDParallelism(img.Engine, row.Topology, row.TensorParallelSize, row.PipelineParallelSize, row.GPUPerPod, extraArgs, engineArgs, roleArgs); err != nil {
+	if err := validateSGLangPDParallelism(img.Engine, row.Topology, row.TensorParallelSize, row.PipelineParallelSize, row.GPUPerPod, ExtraArgsList(extraArgs), engineArgs, roleArgs); err != nil {
 		return nil, err
 	}
 	if err := repo.UpdateEngineArgs(ctx, orgID, req.GetServiceId(), engineArgs, extraArgs, roleArgs, env, nextState); err != nil {

@@ -161,7 +161,10 @@ Full HiCache 模式下，Decode role 使用相同的 `hicache-storage-backend` �
 
 跨 TP 部署共享同一 HiCache store 时，SGLang 可通过 `hicache-storage-backend-extra-config` 配置 `tp_lcm_size`。例如共享缓存的 TP 集合为 4 和 8，LCM 为 8；是否需要该选项取决于模型结构和后端布局（例如 MHA + Mooncake + `page_head`）。不要在不同模型或不兼容 KV 布局之间盲目共享同一个 namespace。
 
-当前代码负责配置 SGLang HiCache client，并允许接入外部 Mooncake/NIXL/HF3FS/AIBrix 等 L3 backend；**不会自动部署或管理 Mooncake master、metadata service、Store 节点、容量分片、数据淘汰和持久化生命周期**。这些服务需要作为独立基础设施部署和运维。若要让 TaaS 管理 KV pool/store 的创建、扩缩容、容量配额和租户隔离，需要后续增加独立 KV Pool API/CRD/Controller，而不是把它们伪装成 EngineArgs。
+控制器可通过 `controller.mooncakePool` 配置按 namespace 共享的 Mooncake Pool：自动部署单副本 `mooncake_master`（内嵌 HTTP metadata endpoint）及多个 `mooncake_store_service` StatefulSet Pod；等待 Master 和所有 Store Pod Ready 后才启动 SGLang Engine。Store Pod 各自贡献 `globalSegmentSize`，Engine 端 HiCache 客户端设置 `global_segment_size=0`，并通过 `MOONCAKE_LOCAL_HOSTNAME=status.hostIP` 注册可达地址。Prefill 默认启用 Mooncake HiCache L3；Decode 异步 offload 可通过 `enableDecodeHiCache` 显式启用。当 `enableMultiTenants=true` 时，控制器会通过 Master tenant-quota API 注册 OrganizationID（缺失时使用 ServiceID），并将其作为 `tenant_id`；`tenantQuotaBytes` 是每个组织的固定配额。这要求外部 etcd 集群，以及编译时启用了 `STORE_USE_ETCD=ON` 的 Mooncake 镜像。若未启用严格多租户，Mooncake 会忽略 tenant ID，所有对象仍落在 default namespace。`tenant_id` 只是缓存命名空间/配额标识，不是认证凭证；必须通过 NetworkPolicy 和可信工作负载边界保护 Master 与 metadata endpoint，不能直接暴露到公网。
+每个组织使用相同的固定配额，部署时必须结合预期租户数和 Store 总容量进行规划；当前控制器尚未实现跨租户的总配额预算约束。
+
+该实现目前是 namespace 级共享 Pool，不是用户可创建的 KV Pool CRD/API；Master 当前为单副本，尚未实现 Master etcd HA、Store 节点 DRA/RDMA 自动分配、按项目动态配额、配额生命周期 API、SSD/HF3FS 持久化和租户用量计量。启用 Pool 时必须指定自建 Mooncake 镜像，该镜像需同时包含 `mooncake_master` 与 `python -m mooncake.mooncake_store_service`。
 ## Router 配置
 
 Router 使用独立 Rust 镜像，不复用 SGLang Python Engine 镜像。默认值：

@@ -40,6 +40,27 @@ controller:
   # --policy cache_aware with --cache-prefix-provider indexer and
   # --kv-indexer-endpoint when an external KV indexer is deployed.
   sglangRouterArgs: []
+  # Shared namespace-scoped Mooncake Store pool for SGLang HiCache L3.
+  # The image must include mooncake_master and mooncake_store_service.
+  mooncakePool:
+    enabled: false
+    image: ""
+    imagePullPolicy: IfNotPresent
+    storeReplicas: 2
+    globalSegmentSize: "64gb"
+    protocol: "rdma"
+    deviceName: ""
+    evictionHighWatermarkRatio: "0.95"
+    storeMemoryRequest: "72Gi"
+    storeCPURequest: "4"
+    masterMemoryRequest: "2Gi"
+    masterCPURequest: "1"
+    enableDecodeHiCache: false
+    # Strict mode needs external etcd and a Mooncake image built with STORE_USE_ETCD=ON.
+    enableMultiTenants: false
+    tenantQuotaConnectorType: etcd
+    tenantQuotaConnectorURI: ""
+    tenantQuotaBytes: 68719476736
   # weights configures the shared model-weights filesystem the controller
   # mounts into inference pods. It is backed by a JuiceFS-backed
   # StorageClass so every inference pod reads the same model weights the

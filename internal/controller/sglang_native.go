@@ -364,25 +364,52 @@ func routerArgValue(args []string, name string) string {
 }
 
 func (r *k8sReconciler) applySGLangPD(ctx context.Context, evt changeEvent) error {
-	if err := validateSGLangNativePD(evt); err != nil {
+	effective := evt
+	if r.mooncakePool.Enabled {
+		if err := r.mooncakePool.validate(); err != nil {
+			return err
+		}
+		for _, roleName := range []string{serveRolePrefill, serveRoleDecode} {
+			var err error
+			effective, err = r.configureSGLangMooncakeEvent(effective, serveRole{Name: roleName})
+			if err != nil {
+				return err
+			}
+		}
+	}
+	if err := validateSGLangNativePD(effective); err != nil {
 		return err
 	}
-	if err := validateSGLangRouterArgs(append(append([]string(nil), r.sglangRouterArgs...), evt.SGLangRouterArgs...)); err != nil {
+	if err := r.validateMooncakeForSGLang(effective); err != nil {
 		return err
 	}
-	roles := sglangPDServeRoles(evt)
+	if r.mooncakePool.Enabled {
+		if err := r.ensureSGLangMooncakePool(ctx); err != nil {
+			return err
+		}
+		if err := r.awaitSGLangMooncakePoolReady(ctx); err != nil {
+			return err
+		}
+		if err := r.ensureMooncakeTenantQuota(ctx, effective); err != nil {
+			return err
+		}
+	}
+	if err := validateSGLangRouterArgs(append(append([]string(nil), r.sglangRouterArgs...), effective.SGLangRouterArgs...)); err != nil {
+		return err
+	}
+	roles := sglangPDServeRoles(effective)
 	for _, role := range roles {
 		if role.PodGroupSize < 1 {
 			return fmt.Errorf("controller: invalid SGLang %s pod group size", role.Name)
 		}
-		if err := r.applySGLangRole(ctx, evt, role); err != nil {
+		if err := r.applySGLangRole(ctx, effective, role); err != nil {
 			return err
 		}
 	}
-	if err := r.applySGLangRouterRBAC(ctx, evt); err != nil {
+	if err := r.applySGLangRouterRBAC(ctx, effective); err != nil {
 		return err
 	}
-	if err := r.applySGLangRouter(ctx, evt); err != nil {
+	if err := r.applySGLangRouter(ctx, effective); err != nil {
 		return err
 	}
 	return nil

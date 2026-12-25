@@ -1034,6 +1034,27 @@ controller:
       sglangRouterImage: lmsysorg/sgl-router:latest
       # -- Extra sgl-router flags, e.g. --cache-prefix-provider indexer and --kv-indexer-endpoint.
       sglangRouterArgs: []
+      # Shared Mooncake Store pool used by SGLang HiCache L3. The image must
+      # contain mooncake_master and the mooncake_store_service Python module.
+      mooncakePool:
+        enabled: false
+        image: ""
+        imagePullPolicy: IfNotPresent
+        storeReplicas: 2
+        globalSegmentSize: "64gb"
+        protocol: rdma
+        deviceName: ""
+        evictionHighWatermarkRatio: "0.95"
+        storeMemoryRequest: "72Gi"
+        storeCPURequest: "4"
+        masterMemoryRequest: "2Gi"
+        masterCPURequest: "1"
+        enableDecodeHiCache: false
+        # Strict mode needs external etcd and a Mooncake image built with STORE_USE_ETCD=ON.
+        enableMultiTenants: false
+        tenantQuotaConnectorType: etcd
+        tenantQuotaConnectorURI: ""
+        tenantQuotaBytes: 68719476736
       # Pod scheduling for inference pods. Volcano is the default: the pods of
       # one replica are gang-scheduled (all placed or none) and a service's
       # priority may preempt a lower one. Set schedulerName to "" only on a

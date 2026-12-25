@@ -103,6 +103,27 @@ func main() {
 	if err := reconciler.SetSGLangRouterConfig(cfg.Controller.SGLangRouterImage, cfg.Controller.SGLangRouterArgs); err != nil {
 		logger.S().Fatalw("invalid SGLang Router configuration", "err", err)
 	}
+	if err := reconciler.SetSGLangMooncakePoolConfig(controller.SGLangMooncakePoolConfig{
+		Enabled:                  cfg.Controller.MooncakePool.Enabled,
+		Image:                    cfg.Controller.MooncakePool.Image,
+		ImagePullPolicy:          cfg.Controller.MooncakePool.ImagePullPolicy,
+		StoreReplicas:            cfg.Controller.MooncakePool.StoreReplicas,
+		GlobalSegmentSize:        cfg.Controller.MooncakePool.GlobalSegmentSize,
+		Protocol:                 cfg.Controller.MooncakePool.Protocol,
+		DeviceName:               cfg.Controller.MooncakePool.DeviceName,
+		EvictionHighWatermark:    cfg.Controller.MooncakePool.EvictionHighWatermark,
+		StoreMemoryRequest:       cfg.Controller.MooncakePool.StoreMemoryRequest,
+		StoreCPURequest:          cfg.Controller.MooncakePool.StoreCPURequest,
+		MasterMemoryRequest:      cfg.Controller.MooncakePool.MasterMemoryRequest,
+		MasterCPURequest:         cfg.Controller.MooncakePool.MasterCPURequest,
+		EnableDecodeHiCache:      cfg.Controller.MooncakePool.EnableDecodeHiCache,
+		EnableMultiTenants:       cfg.Controller.MooncakePool.EnableMultiTenants,
+		TenantQuotaConnectorType: cfg.Controller.MooncakePool.TenantQuotaConnectorType,
+		TenantQuotaConnectorURI:  cfg.Controller.MooncakePool.TenantQuotaConnectorURI,
+		TenantQuotaBytes:         cfg.Controller.MooncakePool.TenantQuotaBytes,
+	}); err != nil {
+		logger.S().Fatalw("invalid SGLang Mooncake Pool configuration", "err", err)
+	}
 	reconciler.SetVGPUConfig(
 		cfg.VGPU.HAMI.PolicyAnnotation,
 		"binpack",
