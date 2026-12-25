@@ -1030,6 +1030,10 @@ controller:
     controller:
       # -- Namespace the controller manages inference resources in (`controller.namespace`).
       namespace: taas-infer
+      # -- Standalone SGLang Router image for native PD serving. Pin a tested tag for production.
+      sglangRouterImage: lmsysorg/sgl-router:latest
+      # -- Extra sgl-router flags, e.g. --cache-prefix-provider indexer and --kv-indexer-endpoint.
+      sglangRouterArgs: []
       # Pod scheduling for inference pods. Volcano is the default: the pods of
       # one replica are gang-scheduled (all placed or none) and a service's
       # priority may preempt a lower one. Set schedulerName to "" only on a

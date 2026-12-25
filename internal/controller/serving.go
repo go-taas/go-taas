@@ -111,6 +111,11 @@ type serveRole struct {
 	EngineRole string
 	// Port is the model server port this role's engine listens on.
 	Port int32
+	// TPSize and PPSize are role-local SGLang parallelism values.
+	TPSize int32
+	PPSize int32
+	// Namespace is the namespace used for native StatefulSet rendezvous DNS.
+	Namespace string
 }
 
 // rolePort is the port a role's engine listens on.
@@ -156,6 +161,9 @@ func workerPods(evt changeEvent, topology string) int32 {
 // Every worker is its own pod, so a multi-node or PD replica spans PodGroupSize
 // pods and the pods rendezvous through the leader pod KServe elects.
 func serveRoles(evt changeEvent) []serveRole {
+	if isSGLangNativePD(evt) {
+		return sglangPDServeRoles(evt)
+	}
 	switch evt.Topology {
 	case topologyMultiNode, topologyDistributed:
 		return []serveRole{{Name: serveRoleWorker, Replicas: 1, PodGroupSize: workerPods(evt, evt.Topology), Port: enginePort}}

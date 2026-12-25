@@ -100,6 +100,9 @@ func main() {
 	// infrastructure created by the chart; the controller only needs its
 	// name for services that accept the platform default.
 	reconciler.SetRDMAConfig(cfg.Controller.RDMA.DeviceClass)
+	if err := reconciler.SetSGLangRouterConfig(cfg.Controller.SGLangRouterImage, cfg.Controller.SGLangRouterArgs); err != nil {
+		logger.S().Fatalw("invalid SGLang Router configuration", "err", err)
+	}
 	reconciler.SetVGPUConfig(
 		cfg.VGPU.HAMI.PolicyAnnotation,
 		"binpack",

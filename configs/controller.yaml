@@ -33,6 +33,13 @@ controller:
   # falling back to ~/.kube/config for local development. In the compose
   # stack this is set to the mounted host kubeconfig (CONFIG_CONTROLLER_KUBECONFIG).
   kubeconfig: ""
+  # sglangRouterImage is the standalone Rust Router image used for native
+  # SGLang PD services. Pin a tested release in production.
+  sglangRouterImage: "lmsysorg/sgl-router:latest"
+  # sglangRouterArgs are extra flags passed to sgl-router. For example, use
+  # --policy cache_aware with --cache-prefix-provider indexer and
+  # --kv-indexer-endpoint when an external KV indexer is deployed.
+  sglangRouterArgs: []
   # weights configures the shared model-weights filesystem the controller
   # mounts into inference pods. It is backed by a JuiceFS-backed
   # StorageClass so every inference pod reads the same model weights the

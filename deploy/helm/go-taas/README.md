@@ -579,6 +579,8 @@ Three mechanisms, highest precedence first:
 | `controller.rbac.existingClusterRole` | `""` | bind an existing ClusterRole instead |
 | `controller.createNamespace` | `true` | create the managed inference namespace |
 | `controller.config.controller.namespace` | `taas-infer` | namespace the controller manages |
+| `controller.config.controller.sglangRouterImage` | `lmsysorg/sgl-router:latest` | standalone Rust Router image for native SGLang PD; pin a tested tag in production |
+| `controller.config.controller.sglangRouterArgs` | `[]` | extra `sgl-router` arguments, e.g. external KV indexer or cache-aware routing |
 | `controller.config.controller.weights.*` | `model-weights` / `/data/weights` / `""` | shared weights PVC name, mount path, StorageClass |
 | `controller.config.controller.scheduling.schedulerName` | `volcano` | Scheduler inference pods ask for; `volcano` turns on gang scheduling with the PodGroups the controller writes. Set `""` only on a cluster without Volcano |
 | `controller.config.controller.scheduling.priorityClassHigh` / `Normal` / `Low` | `high-priority` / `normal-priority` / `low-priority` | PriorityClasses a service priority maps onto, carried by both the pod and its Volcano PodGroup. They must exist in the cluster; an empty entry leaves the pod with the cluster default class |

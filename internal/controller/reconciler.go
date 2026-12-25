@@ -108,6 +108,10 @@ type changeEvent struct {
 	// roles of a PD service (or the worker role of a multi-machine service)
 	// can each be tuned.
 	RoleEngineArgs []roleEngineArgs `json:"role_engine_args,omitempty"`
+	// SGLangRouterImage overrides the image used for the sgl-router process.
+	SGLangRouterImage string `json:"sglang_router_image,omitempty"`
+	// SGLangRouterArgs appends additional arguments to sgl-router.
+	SGLangRouterArgs []string `json:"sglang_router_args,omitempty"`
 	// Topology is the serving layout: single, multinode or pd. It decides
 	// the roles of the StormService the controller writes.
 	Topology string `json:"topology,omitempty"`
@@ -173,6 +177,11 @@ type k8sReconciler struct {
 	clientset       kubernetes.Interface
 	statusPublisher mq.Client
 	endpointBaseURL string
+	// sglangRouterImage is the standalone Rust sgl-router image. Empty uses
+	// the upstream image default configured by the controller.
+	sglangRouterImage string
+	// sglangRouterArgs are additional process-wide Router arguments.
+	sglangRouterArgs []string
 	// namespace is the namespace the controller manages resources in.
 	// Defaults to "taas-infer" when empty (backward compatible).
 	namespace string
@@ -332,6 +341,17 @@ func (r *k8sReconciler) SetEPP(enabled bool, gatewayName, gatewayNamespace strin
 	r.eppEnabled = enabled
 	r.gatewayName = gatewayName
 	r.gatewayNamespace = gatewayNamespace
+}
+
+// SetSGLangRouterConfig configures the standalone SGLang Router image and
+// optional process-wide arguments. It must be called before serving.
+func (r *k8sReconciler) SetSGLangRouterConfig(image string, args []string) error {
+	if err := validateSGLangRouterArgs(args); err != nil {
+		return err
+	}
+	r.sglangRouterImage = strings.TrimSpace(image)
+	r.sglangRouterArgs = append([]string(nil), args...)
+	return nil
 }
 
 // SetVGPUConfig installs the vGPU slicing-pool HAMI contract (feature
@@ -858,6 +878,9 @@ func (r *k8sReconciler) teardown(ctx context.Context, evt changeEvent) error {
 	if err := r.deleteRdmaClaimTemplate(ctx, evt); err != nil {
 		errs = append(errs, fmt.Errorf("controller: delete rdma claim template %s: %w", rdmaClaimTemplateName(evt), err))
 	}
+	if err := r.deleteSGLangPDResources(ctx, evt); err != nil {
+		errs = append(errs, fmt.Errorf("controller: delete SGLang PD resources: %w", err))
+	}
 
 	// Backstop: sweep every resource still labeled with the service id.
 	if err := r.sweepByServiceID(ctx, evt.ServiceID); err != nil {
@@ -1044,10 +1067,9 @@ func (r *k8sReconciler) sweepDynamicByServiceID(ctx context.Context, serviceID, 
 }
 
 // deleteLegacyDeployment removes the Deployment an older controller created
-// for the same service. Serving moved to the StormService, so a leftover
-// Deployment would keep its ReplicaSet running next to the storm's pods;
-// both match the Service selector, so the gateway would route to stale pods
-// that serve the previous spec.
+// for the same service. The active KServe or native SGLang workload owns
+// serving now; a leftover ReplicaSet could match the same Service selector
+// and receive traffic for the previous spec.
 func (r *k8sReconciler) deleteLegacyDeployment(ctx context.Context, name string) error {
 	err := r.clientset.AppsV1().Deployments(r.namespace).
 		Delete(ctx, deploymentName(name), metav1.DeleteOptions{})
@@ -1062,17 +1084,14 @@ func (r *k8sReconciler) deleteLegacyDeployment(ctx context.Context, name string)
 //
 // A failure to converge reports failed with the reason (AC7).
 func (r *k8sReconciler) applyUpsert(ctx context.Context, evt changeEvent) error {
-	// The object is composed from the event alone, so an event without the
-	// engine image would write a pod template that cannot start: KServe would
-	// fall back to the preset's image, and the service would run a different
-	// engine than the one the operator chose. Every publisher resolves the
-	// image before it publishes, so a missing one is a bug on the publishing
-	// side, not something to apply.
+	// The desired workload is composed from the event alone, so an event
+	// without an engine image cannot start the selected engine. Every
+	// publisher resolves the image before publishing; a missing image is a
+	// publisher bug, not something the controller can safely infer.
 	if strings.TrimSpace(evt.Image.Reference) == "" {
 		return mq.Permanent(fmt.Errorf(
 			"controller: %q event for service %s carries no engine image", evt.EventType, evt.Name))
 	}
-
 	// A stop/delete may have been applied before this (stale) change was
 	// delivered, e.g. an update event published just before the operator
 	// deleted the service. Recreating its resources would resurrect a
@@ -1082,12 +1101,22 @@ func (r *k8sReconciler) applyUpsert(ctx context.Context, evt changeEvent) error 
 			"service_id", evt.ServiceID, "name", evt.Name, "event", evt.EventType)
 		return nil
 	}
+	// Validate native SGLang PD before reclaiming names or provisioning PVCs,
+	// RDMA claims and workloads. Invalid topology must have no side effects.
+	if isSGLangNativePD(evt) {
+		if err := validateSGLangNativePD(evt); err != nil {
+			return r.reportFailure(ctx, evt, err)
+		}
+		if err := validateSGLangRouterArgs(append(append([]string(nil), r.sglangRouterArgs...), evt.SGLangRouterArgs...)); err != nil {
+			return r.reportFailure(ctx, evt, err)
+		}
+	}
 
 	// A service name can be reused after its previous owner was deleted.
 	// The previous teardown may still be in flight (or may have been lost),
 	// and its objects carry the old service id. Reclaim them before
 	// creating so the new service starts from clean objects instead of
-	// colliding with a terminating Deployment/StormService or inheriting a
+	// colliding with a terminating Deployment/LLMInferenceService or inheriting a
 	// stale route. This is retryable: if an object takes too long to
 	// terminate the broker redelivers the event, rather than marking the
 	// service failed permanently.
@@ -1111,19 +1140,36 @@ func (r *k8sReconciler) applyUpsert(ctx context.Context, evt changeEvent) error 
 		return r.reportFailure(ctx, evt, err)
 	}
 
-	// The RDMA claim template must exist before the storm is written: a pod
+	// The RDMA claim template must exist before the workload is created: a pod
 	// referencing a missing template is rejected by admission, and the
 	// failure would only surface later as a stalled deploy.
 	if err := r.applyRdmaClaims(ctx, evt); err != nil {
 		return r.reportFailure(ctx, evt, err)
 	}
 
-	// Serving is one KServe LLMInferenceService per service: its template
-	// carries the pod the engine runs in and its role set carries the topology
-	// (single-node, multi-node, PD). The plain Deployment path is only used by a
-	// controller started without a dynamic client (unit tests, a CRD-less
-	// install).
-	if r.dynamic != nil {
+	// KServe-supported engines use one LLMInferenceService per service. Native
+	// SGLang PD is handled separately with role-local StatefulSets and an
+	// SGLang Router. The plain Deployment path is only used without a dynamic
+	// client (unit tests or a CRD-less install).
+	if !isSGLangNativePD(evt) {
+		if err := r.deleteSGLangPDResources(ctx, evt); err != nil {
+			return r.reportFailure(ctx, evt, err)
+		}
+	}
+	if isSGLangNativePD(evt) {
+		if r.gangScheduling() && !usesSlice(evt) {
+			if err := applyPodGroup(ctx, r.dynamic, r.buildPodGroup(evt)); err != nil {
+				return r.reportFailure(ctx, evt, err)
+			}
+		} else if usesSlice(evt) {
+			if err := deleteUnstructuredOwnedBy(ctx, r.dynamic, podGroupGVR, r.namespace, podGroupName(evt), evt.ServiceID); err != nil {
+				return r.reportFailure(ctx, evt, err)
+			}
+		}
+		if err := r.applySGLangPD(ctx, evt); err != nil {
+			return r.reportFailure(ctx, evt, err)
+		}
+	} else if r.dynamic != nil {
 		storm, err := r.buildLLMInferenceService(ctx, evt)
 		if err != nil {
 			return r.reportFailure(ctx, evt, err)
@@ -1169,8 +1215,10 @@ func (r *k8sReconciler) applyUpsert(ctx context.Context, evt changeEvent) error 
 	// cluster without KEDA or WVA cannot honor a policy. KServe owns the
 	// workload's replica count here; a leftover Kubernetes HPA from an older
 	// controller is removed, so nothing else competes with it.
-	if err := r.deleteLegacyHPA(ctx, evt.Name); err != nil {
-		return r.reportFailure(ctx, evt, err)
+	if !isSGLangNativePD(evt) {
+		if err := r.deleteLegacyHPA(ctx, evt.Name); err != nil {
+			return r.reportFailure(ctx, evt, err)
+		}
 	}
 	if evt.Autoscaling != nil && evt.Autoscaling.Enabled {
 		// Say why the policy is not applied, once per service, then keep the
@@ -1178,7 +1226,9 @@ func (r *k8sReconciler) applyUpsert(ctx context.Context, evt changeEvent) error 
 		notePinnedReplicas(evt)
 	}
 	var err error
-	if r.dynamic != nil {
+	if isSGLangNativePD(evt) {
+		// StatefulSet replica counts are role-local and already applied.
+	} else if r.dynamic != nil {
 		err = r.pinLLMInferenceReplicas(ctx, evt)
 	} else {
 		err = r.pinDeploymentReplicas(ctx, evt)
@@ -1200,13 +1250,37 @@ func (r *k8sReconciler) applyUpsert(ctx context.Context, evt changeEvent) error 
 		return r.reportFailure(ctx, evt, err)
 	}
 
-	endpoints := []string{r.endpointFor(evt.Name)}
+	if isSGLangNativePD(evt) {
+		if err := r.awaitSGLangRouterReady(ctx, evt); err != nil {
+			return r.reportFailure(ctx, evt, err)
+		}
+		if err := r.applySGLangFrontendService(ctx, evt); err != nil {
+			return r.reportFailure(ctx, evt, err)
+		}
+		if err := deleteLLMInferenceService(ctx, r.dynamic, r.namespace, llmSVCName(evt)); err != nil {
+			return r.reportFailure(ctx, evt, err)
+		}
+		if err := r.deleteLegacyDeployment(ctx, evt.Name); err != nil {
+			return r.reportFailure(ctx, evt, err)
+		}
+		if err := r.deleteLegacyHPA(ctx, evt.Name); err != nil {
+			return r.reportFailure(ctx, evt, err)
+		}
+	}
+	endpoints := []string{r.endpointForEvent(evt)}
 	// The replica count is pinned, so the served count is what the cluster
 	// reports: a running service with one ready pod says 1 of the 1..N range,
 	// not 0. It is reported through the autoscaling block because that is where
 	// the console reads the observed count from, and the state is left empty
 	// because no autoscaler is measuring this service.
-	serving := &autoscalingStatus{CurrentReplicas: r.readyReplicaCount(ctx, evt), DesiredReplicas: evt.Replicas}
+	desiredReplicas := evt.Replicas
+	if isSGLangNativePD(evt) {
+		desiredReplicas = 0
+		for _, role := range serveRoles(evt) {
+			desiredReplicas += int(role.Replicas * role.PodGroupSize)
+		}
+	}
+	serving := &autoscalingStatus{CurrentReplicas: r.readyReplicaCount(ctx, evt), DesiredReplicas: desiredReplicas}
 	if err := r.publishStatusWithAutoscaling(ctx, evt.ServiceID, "running", endpoints, nil, serving); err != nil {
 		logger.S().Warnw("controller: publish running status failed",
 			"service_id", evt.ServiceID, "err", err)
@@ -1217,9 +1291,8 @@ func (r *k8sReconciler) applyUpsert(ctx context.Context, evt changeEvent) error 
 }
 
 // deleteLegacyHPA deletes a Kubernetes HPA an older controller created for
-// the same service, ignoring not-found. Autoscaling lives on the
-// LLMInferenceService now; a leftover HPA would compete with it for the
-// replica count, so it is swept on every reconcile.
+// the same service, ignoring not-found. Replica counts are owned by KServe or
+// the native SGLang controller; a leftover HPA would compete with either.
 func (r *k8sReconciler) deleteLegacyHPA(ctx context.Context, name string) error {
 	err := r.clientset.AutoscalingV2().HorizontalPodAutoscalers(r.namespace).
 		Delete(ctx, autoscalerName(name), metav1.DeleteOptions{})
@@ -1423,6 +1496,7 @@ func (r *k8sReconciler) buildDeployment(ctx context.Context, evt changeEvent) *a
 // returned annotations are the pod-level ones the container needs (the HAMI
 // placement policy for a shared-GPU service).
 func (r *k8sReconciler) buildPodTemplate(ctx context.Context, evt changeEvent, role serveRole) (corev1.PodSpec, map[string]string) {
+	role.Namespace = r.namespace
 	// Feature #52 (AD13): a shared-GPU service requests a HAMI slice
 	// instead of a whole card. The engine container requests the HAMI
 	// extended resources, the pod carries the placement-policy
@@ -1785,9 +1859,14 @@ func engineCommand(evt changeEvent, mountPath, weightPath, servedName string, ro
 // never re-parsed.
 func rendezvousCommand(evt changeEvent, base []string, role serveRole) []string {
 	nnodes := strconv.Itoa(int(role.PodGroupSize))
-	master := fmt.Sprintf(`"${HOSTNAME%%-*}-0.%s"`, evt.Name)
-	script := `rank="${HOSTNAME##*-}"; master=` + master + `; exec "$0" "$@" ` +
-		`--nnodes ` + nnodes + ` --node-rank "$rank"`
+	var script string
+	if isSGLangNativePD(evt) {
+		headless, setName := sglangHeadlessServiceName(evt, role.Name), sglangStatefulSetName(evt, role.Name)
+		script = `ordinal="${HOSTNAME##*-}"; rank=$((ordinal % ` + nnodes + `)); group_start=$((ordinal / ` + nnodes + ` * ` + nnodes + `)); master="` + setName + `-${group_start}.` + headless + `.` + role.Namespace + `.svc.cluster.local"; exec "$0" "$@" --nnodes ` + nnodes + ` --node-rank "$rank"`
+	} else {
+		master := fmt.Sprintf(`"${HOSTNAME%%-*}-0.%s"`, evt.Name)
+		script = `rank="${HOSTNAME##*-}"; master=` + master + `; exec "$0" "$@" ` + `--nnodes ` + nnodes + ` --node-rank "$rank"`
+	}
 	switch evt.Image.Engine {
 	case "vllm":
 		script += ` --master-addr "$master" --master-port ` + strconv.Itoa(rendezvousPort)
@@ -1806,28 +1885,29 @@ func rendezvousCommand(evt changeEvent, base []string, role serveRole) []string 
 //	multinode    the parallelism of the whole role (tensor/pipeline size)
 //	pd           the same, plus the role marker: vLLM's kv-transfer-config
 //	             (kv_role producer/consumer) or SGLang's
-//	             --disaggregation-mode prefill/decode
+//	             --disaggregation-mode, transfer backend and HiCache flags
 //
 // Every one of them is skipped when the role's engine arguments already set
 // the flag, so the explicit arguments stay authoritative.
 func topologyEngineArgs(engine string, role serveRole, engineArgs map[string]string, evt changeEvent) []string {
-	// A single-node replica only needs the flags when it shards: spreading
-	// the model across one device's worth of memory needs nothing.
 	if !isMultiNode(evt.Topology) && evt.Topology != topologyPD &&
 		evt.TensorParallelSize <= 1 && evt.PipelineParallelSize <= 1 {
 		return nil
 	}
-	args := make([]string, 0, 6)
-	tp := evt.TensorParallelSize
+	args := make([]string, 0, 8)
+	tp, pp := evt.TensorParallelSize, evt.PipelineParallelSize
+	if role.TPSize > 0 {
+		tp = int(role.TPSize)
+	}
+	if role.PPSize > 0 {
+		pp = int(role.PPSize)
+	}
 	if tp < 1 {
 		tp = 1
 	}
-	pp := evt.PipelineParallelSize
 	if pp < 1 {
 		pp = 1
 	}
-	// vLLM shards with --tensor-parallel-size / --pipeline-parallel-size;
-	// SGLang spells the tensor axis --tp-size.
 	tpFlag, ppFlag := "tensor-parallel-size", "pipeline-parallel-size"
 	if engine == "sglang" {
 		tpFlag, ppFlag = "tp-size", "pp-size"
@@ -1843,29 +1923,35 @@ func topologyEngineArgs(engine string, role serveRole, engineArgs map[string]str
 	}
 	switch engine {
 	case "vllm":
-		if _, set := engineArgs["kv-transfer-config"]; set {
-			return args
+		if _, set := engineArgs["kv-transfer-config"]; !set {
+			kvRole := "kv_producer"
+			if role.EngineRole == serveRoleDecode {
+				kvRole = "kv_consumer"
+			}
+			config, err := json.Marshal(map[string]any{"kv_connector": pdKVConnector, "kv_role": kvRole, "kv_rank": 0, "kv_parallel_size": 2})
+			if err == nil {
+				args = append(args, "--kv-transfer-config", string(config))
+			}
 		}
-		kvRole := "kv_producer"
-		if role.EngineRole == serveRoleDecode {
-			kvRole = "kv_consumer"
-		}
-		config, err := json.Marshal(map[string]any{
-			"kv_connector": pdKVConnector,
-			"kv_role":      kvRole,
-			// The two PD roles form one KV transfer group.
-			"kv_rank":          0,
-			"kv_parallel_size": 2,
-		})
-		if err != nil {
-			return args
-		}
-		args = append(args, "--kv-transfer-config", string(config))
 	case "sglang":
-		if _, set := engineArgs["disaggregation-mode"]; set {
-			return args
+		if _, set := engineArgs["disaggregation-mode"]; !set {
+			args = append(args, "--disaggregation-mode", role.EngineRole)
 		}
-		args = append(args, "--disaggregation-mode", role.EngineRole)
+		if strings.TrimSpace(engineArgs["hicache-storage-backend"]) != "" {
+			if _, set := engineArgs["enable-hierarchical-cache"]; !set {
+				args = append(args, "--enable-hierarchical-cache")
+			}
+		}
+		if isSGLangNativePD(evt) {
+			if _, set := engineArgs["disaggregation-transfer-backend"]; !set {
+				args = append(args, "--disaggregation-transfer-backend", sglangTransferNIXL)
+			}
+			if role.EngineRole == serveRolePrefill {
+				if _, set := engineArgs["disaggregation-bootstrap-port"]; !set {
+					args = append(args, "--disaggregation-bootstrap-port", strconv.Itoa(int(sglangBootstrapPort)))
+				}
+			}
+		}
 	}
 	return args
 }
@@ -2195,6 +2281,16 @@ func (r *k8sReconciler) cardTypeLabelKeyFor(ctx context.Context, cardType string
 // suffix, so the platform's own service name is not a DNS name under KServe.
 // The in-cluster address has to name the workload Service and the port the
 // engine listens on.
+func (r *k8sReconciler) endpointForEvent(evt changeEvent) string {
+	if r.endpointBaseURL != "" {
+		return strings.TrimSuffix(r.endpointBaseURL, "/") + "/" + evt.Name + "/v1"
+	}
+	if isSGLangNativePD(evt) {
+		return fmt.Sprintf("http://%s.%s.svc.cluster.local/v1", sglangFrontendServiceName(evt), r.namespace)
+	}
+	return r.endpointFor(evt.Name)
+}
+
 func (r *k8sReconciler) endpointFor(name string) string {
 	if r.endpointBaseURL != "" {
 		return strings.TrimSuffix(r.endpointBaseURL, "/") + "/" + name + "/v1"

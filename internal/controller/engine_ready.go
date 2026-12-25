@@ -147,7 +147,7 @@ func (r *k8sReconciler) awaitEngineReady(ctx context.Context, evt changeEvent) e
 		// that owns the workload rather than from a pod the platform does not
 		// label.
 		ready := false
-		if r.dynamic != nil {
+		if r.dynamic != nil && !isSGLangNativePD(evt) {
 			kserveReady, err := r.llmInferenceServiceReady(ctx, evt)
 			if err != nil {
 				return err
@@ -476,6 +476,9 @@ func (r *k8sReconciler) llmInferenceServiceReady(ctx context.Context, evt change
 // beside the engine carries the same name and part-of labels, so matching on
 // those alone would count the router as a serving replica.
 func (r *k8sReconciler) enginePodSelector(evt changeEvent) string {
+	if isSGLangNativePD(evt) {
+		return "app=" + evt.Name + "," + labelServiceID + "=" + evt.ServiceID + ",go-taas.com/component=" + sglangEngineComponent
+	}
 	if r.dynamic == nil {
 		return serviceLabelKey + "=" + evt.ServiceID
 	}

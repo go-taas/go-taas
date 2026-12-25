@@ -1,9 +1,8 @@
 // Serving topology: how one inference service is laid out on the fleet.
 //
-// Every layout is realized by one KServe LLMInferenceService (see the
-// controller's serving.go), so the topology is the only place the difference
-// between a single-node deploy, a distributed deploy and a PD-disaggregated
-// deploy is expressed in this module:
+// KServe-supported engines are realized by one LLMInferenceService. Native
+// SGLang PD is the exception: the controller creates role-local StatefulSets
+// and an sgl-router Deployment. The topology remains the common API contract:
 //
 //	single       one pod per replica; tensor/pipeline parallelism runs inside
 //	             that pod, so it owns TP x PP devices on one machine
@@ -11,7 +10,8 @@
 //	             its own machine, and the workers rendezvous so tensor and
 //	             pipeline parallelism span nodes
 //	pd           separate prefill and decode roles, each with its own
-//	             replica count
+//	             replica count; SGLang can override role-local TP/PP in
+//	             RoleEngineArgs, while the generic topology fields are defaults
 //
 // The wire enum is infersv1.ServingTopology; the database stores the same
 // string so an operator reading the row sees a name instead of a number.
@@ -64,9 +64,9 @@ type TopologySpec struct {
 	DecodeReplicas  int
 }
 
-// PodGroupSize is how many pods one replica of the role runs with: one pod
-// per worker (tensor/pipeline shard), each on its own machine. A single-node
-// replica is always one pod, however many devices it shards across inside it.
+// PodGroupSize is the generic topology's pod count. Native SGLang PD computes
+// each role's pod count from its effective role-local TP/PP and GPUPerPod in
+// the controller; this method remains the common/global default.
 func (t TopologySpec) PodGroupSize() int {
 	if t.Topology == TopologySingle {
 		return 1

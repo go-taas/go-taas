@@ -2,11 +2,11 @@
 
 | 属性 | 内容 |
 | --- | --- |
-| 特性点 | 每个推理服务就是一份 KServe `LLMInferenceService`：单机、多机（每个 worker 一个 Pod）与 PD 分离（prefill + decode，各自独立调参）；自动扩缩容由 KServe autoscaling 承担，不再为每个服务建 HPA |
+| 特性点 | vLLM 等 KServe runtime 使用 `LLMInferenceService`；SGLang PD 使用原生 StatefulSet + SGLang Router，支持角色级 TP/PP 与多 Engine Group |
 | 文档范围 | 架构与详细设计：服务拓扑的数据模型、创建/更新接口、控制器的期望状态、Pod 覆盖方式、路由、自动扩缩容、删除与本次实际执行的验证 |
 | 归属模块 | `services/infer`（拓扑校验、创建/更新、变更事件） · `internal/controller`（`serving.go`、`routing.go`、`reconciler.go`、`podgroup.go`） · `services/image`（`GetImageRegistryConfig`） · `web` 管理控制台（`DeployForm`、`ServiceDetailPage`、`InferenceServicesPage`、`ImagesPage`）与用户控制台（`OrgIdentity`） · `pkg/errors`（10319） |
-| 关联文档 | [服务运行时使用指南](../guides/serving-runtime.md)（实际创建了什么、一个请求怎么到达 Pod） · [模型目录与一键部署](./model-catalog-deployment.md)（部署表单与服务页面） · [推理自动扩缩容](./inference-autoscaling.md)（服务上的扩缩容策略） · [镜像管理](./image-management.md)（镜像清单与导入流程） |
-| 状态 | 已实现 |
+| 关联文档 | [服务运行时使用指南](../guides/serving-runtime.md)（实际创建了什么、一个请求怎么到达 Pod） · [模型目录与一键部署](./model-catalog-deployment.md)（部署表单与服务页面） · [推理自动扩缩容](./inference-autoscaling.md)（服务上的扩缩容策略） · [镜像管理](./image-management.md)（镜像清单与导入流程） · [SGLang 原生 PD Serving](./sglang-native-pd-serving.zh-cn.md)（SGLang 多 PD/TP/PP、Router 与 HiCache） |
+| 状态 | KServe 路径已实现；SGLang 原生 PD 路径见独立文档，GPU E2E 待验收 |
 
 ---
 
@@ -14,7 +14,7 @@
 
 此前每个推理服务是一个 `apps/v1 Deployment` 加一个 ClusterIP `Service`，开启自动扩缩容时再加一个 `HorizontalPodAutoscaler`。Deployment 只能表达“N 个完全相同的 Pod”：它无法把一个副本的多个分片放到各自机器上，无法在一个服务下跑两种角色（prefill 与 decode），HPA 也无法把非内置工作负载作为扩缩目标。
 
-因此平台对每个服务只调和**一个**对象：KServe 的 `LLMInferenceService`。对象里带着引擎的 Pod 模板，平台因此仍然完全掌控容器；围绕容器的一切交给 KServe：多 Pod 副本的 leader-worker set（LWS）、prefill/decode 成对、工作负载 `Deployment`、暴露它的 `Service`，以及自动扩缩器。
+对于 KServe 已支持的引擎（当前主要是 vLLM），平台调和 KServe 的 `LLMInferenceService`。对象里带着引擎的 Pod 模板，平台仍然掌控容器；围绕容器的一切交给 KServe：多 Pod 副本的 leader-worker set（LWS）、prefill/decode 成对、工作负载 `Deployment`、暴露它的 `Service`，以及自动扩缩器。**SGLang PD 是明确的例外**：它不复用 KServe 的 vLLM PD preset/sidecar，而由控制器创建 Prefill/Decode StatefulSet、每组 rank-0 discovery Service 和独立的 `sgl-router` Deployment。详见 [SGLang 原生 PD Serving](./sglang-native-pd-serving.zh-cn.md)。
 
 | 拓扑 | 对象声明的内容 | 每个副本的 Pod 数 |
 | --- | --- | --- |

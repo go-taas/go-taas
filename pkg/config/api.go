@@ -388,6 +388,12 @@ type ControllerConfig struct {
 	// reach the Kubernetes cluster. Empty means the in-cluster config is
 	// used, falling back to ~/.kube/config for local development.
 	Kubeconfig string `mapstructure:"kubeconfig"`
+	// SGLangRouterImage is the standalone sgl-router image used for native
+	// SGLang PD services. Pin this to a tested release in production.
+	SGLangRouterImage string `mapstructure:"sglangRouterImage"`
+	// SGLangRouterArgs are additional arguments passed to every native
+	// SGLang Router (for example external KV indexer configuration).
+	SGLangRouterArgs []string `mapstructure:"sglangRouterArgs"`
 	// Weights configures the shared model-weights filesystem the
 	// controller mounts into inference pods. It is backed by a
 	// JuiceFS-backed StorageClass so every inference pod reads the same

@@ -449,6 +449,8 @@ secrets:
 | `controller.rbac.existingClusterRole` | `""` | 改为绑定已有的 ClusterRole |
 | `controller.createNamespace` | `true` | 是否创建受管推理命名空间 |
 | `controller.config.controller.namespace` | `taas-infer` | 控制器管理的命名空间 |
+| `controller.config.controller.sglangRouterImage` | `lmsysorg/sgl-router:latest` | 原生 SGLang PD 使用的独立 Rust Router 镜像；生产环境请固定为已验证版本 |
+| `controller.config.controller.sglangRouterArgs` | `[]` | 传给 `sgl-router` 的额外参数，例如外部 KV Indexer 和 cache-aware 路由 |
 | `controller.config.controller.weights.*` | `model-weights` / `/data/weights` / `""` | 共享权重 PVC 名称、挂载路径、StorageClass |
 | `controller.config.controller.scheduling.schedulerName` | `volcano` | 推理 Pod 使用的调度器；`volcano` 启用 gang 调度（控制器写入 PodGroup）。仅在集群未安装 Volcano 时设为 `""` |
 | `controller.config.controller.scheduling.priorityClassHigh` / `Normal` / `Low` | `high-priority` / `normal-priority` / `low-priority` | 服务优先级映射到的 PriorityClass，同时写到 Pod 和 Volcano PodGroup；类必须已存在于集群，留空则 Pod 使用集群默认类 |
