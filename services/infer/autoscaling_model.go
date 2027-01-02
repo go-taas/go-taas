@@ -22,6 +22,10 @@ type AutoscalingPolicy struct {
 	ScaleToZero bool `gorm:"not null;default:false" json:"scale_to_zero"`
 	// CooldownSeconds is the downscale stabilization window (0-3600).
 	CooldownSeconds int `gorm:"not null;default:300" json:"cooldown_seconds"`
+	// PrefillEnabled opts a per-service native SGLang PD policy into
+	// independent Prefill autoscaling. It is JSON-only; the global SQL
+	// policy row deliberately does not persist this service-level option.
+	PrefillEnabled bool `gorm:"-" json:"prefill_enabled,omitempty"`
 	// UpdatedAt is the last save time.
 	UpdatedAt time.Time `json:"-"`
 }

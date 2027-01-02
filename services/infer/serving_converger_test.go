@@ -140,6 +140,35 @@ func TestServingConvergerRetriesASettledFailure(t *testing.T) {
 		"the retry re-states the whole desired state, not just the route")
 }
 
+// TestServingConvergerAutoscalingOnlyRestoresEnabledWorkingSet exercises the
+// controller-restart path when ordinary serving convergence is disabled.
+func TestServingConvergerAutoscalingOnlyRestoresEnabledWorkingSet(t *testing.T) {
+	seedImageRegistry(t)
+	db := newInferTestDB(t)
+	repo := NewInferenceServiceRepository(db)
+	modelID := seedModel(t, db, "qwen-3b", "v1")
+	active := seedService(t, repo, "org-1", "autoscaled", StateRunning, time.Now())
+	disabled := seedService(t, repo, "org-1", "fixed", StateRunning, time.Now())
+	for _, row := range []*InferenceService{active, disabled} {
+		require.NoError(t, db.Model(&InferenceService{}).Where("id = ?", row.ID).Update("model_id", modelID).Error)
+	}
+	require.NoError(t, db.Model(&InferenceService{}).Where("id = ?", active.ID).
+		Update("autoscaling", `{"enabled":true,"min_replicas":1,"max_replicas":8,"target_concurrency":10}`).Error)
+	require.NoError(t, db.Model(&InferenceService{}).Where("id = ?", disabled.ID).
+		Update("autoscaling", `{"enabled":false,"min_replicas":1,"max_replicas":8,"target_concurrency":10}`).Error)
+	client := &recordingClient{}
+	converger := NewServingConverger(repo, model.NewRepository(db), client, storage.Config{}, time.Minute)
+	converger.autoscalingOnly = true
+	converger.runOnce(context.Background())
+	require.Len(t, client.published, 1, "only enabled autoscaling services should be restored")
+	var evt changeEvent
+	require.NoError(t, json.Unmarshal(client.published[0].Body, &evt))
+	assert.Equal(t, active.ID, evt.ServiceID)
+	assert.Equal(t, "autoscaling_resync", evt.EventType)
+	require.NotNil(t, evt.Autoscaling)
+	assert.True(t, evt.Autoscaling.Enabled)
+}
+
 // TestServingConvergerWithoutComponentsIsANoOp covers a server started without
 // a database or broker: the runner must not panic, and must not publish.
 func TestServingConvergerWithoutComponentsIsANoOp(t *testing.T) {

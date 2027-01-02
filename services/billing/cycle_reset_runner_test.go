@@ -18,7 +18,9 @@ func TestCycleResetRunnerResetOnce(t *testing.T) {
 
 	// A postpaid account aged into a previous cycle.
 	seedAccount(t, repo, "org-1", AccountModePostpaid, 0, 5000, 2500)
-	past := monthStartOf(time.Now().UTC().AddDate(0, -1, 0))
+	now := time.Now().UTC()
+	currentMonthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	past := monthStartOf(currentMonthStart.AddDate(0, -1, 0))
 	require.NoError(t, db.Exec("UPDATE accounts SET cycle_started_at = ? WHERE organization_id = ?",
 		past, "org-1").Error)
 

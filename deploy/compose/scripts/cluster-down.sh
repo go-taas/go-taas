@@ -53,12 +53,16 @@ kubectl label node --all \
   go-taas.io/accelerator- >/dev/null 2>&1 || true
 
 echo ">> [cluster-down] deleting inference resources in the taas namespace"
-# The controller may have created deployments/services/HPAs in the taas
-# namespace; they reference the model-weights PVC, so they must be removed
-# before the PVC and the namespace can be deleted.
-kubectl delete deployment,service,horizontalpodautoscaler,pod,replicaset \
-  -n taas --all --ignore-not-found --wait=false >/dev/null 2>&1 || true
-kubectl delete pvc -n taas model-weights --ignore-not-found --wait=false >/dev/null 2>&1 || true
+# The controller may have created Deployments, StatefulSets, Services and
+# per-service router RBAC in the taas namespace. StatefulSet pods mount the
+# shared model-weights PVC, so remove the workloads first and wait for their
+# termination before deleting the claim or destroying the JuiceFS filesystem.
+kubectl delete deployment,statefulset,service,horizontalpodautoscaler,pod,replicaset \
+  -n taas --all --ignore-not-found --wait=true >/dev/null 2>&1 || true
+kubectl delete role,rolebinding,serviceaccount \
+  -n taas -l app.kubernetes.io/managed-by=taas-controller \
+  --ignore-not-found --wait=true >/dev/null 2>&1 || true
+kubectl delete pvc -n taas model-weights --ignore-not-found --wait=true >/dev/null 2>&1 || true
 
 echo ">> [cluster-down] deleting declarative manifests"
 kubectl delete -f "${K8S_DIR}/pvc.yaml" --ignore-not-found >/dev/null

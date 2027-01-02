@@ -77,6 +77,7 @@ func policyFromProto(p *inferv1.AutoscalingPolicy) *AutoscalingPolicy {
 		TargetConcurrency: int(p.GetTargetConcurrency()),
 		ScaleToZero:       p.GetScaleToZero(),
 		CooldownSeconds:   int(p.GetCooldownSeconds()),
+		PrefillEnabled:    p.GetPrefillEnabled(),
 	}
 }
 
@@ -92,6 +93,7 @@ func policyToProto(p *AutoscalingPolicy) *inferv1.AutoscalingPolicy {
 		TargetConcurrency: clampToInt32(p.TargetConcurrency),
 		ScaleToZero:       p.ScaleToZero,
 		CooldownSeconds:   clampToInt32(p.CooldownSeconds),
+		PrefillEnabled:    p.PrefillEnabled,
 	}
 }
 
@@ -128,6 +130,12 @@ func (s *Service) GetAutoscalingPolicy(ctx context.Context, _ *inferv1.GetAutosc
 // UpdateAutoscalingPolicy saves the global default autoscaling policy.
 // Synchronous (FR1.4); the policy is validated before any write (AD10).
 func (s *Service) UpdateAutoscalingPolicy(ctx context.Context, req *inferv1.UpdateAutoscalingPolicyRequest) (*inferv1.UpdateAutoscalingPolicyResponse, error) {
+	// PrefillEnabled is deliberately a per-service option. The global
+	// policy is stored in a relational row that has no such setting.
+	if req.GetPolicy().GetPrefillEnabled() {
+		return nil, apierrors.Newf(apierrors.CodeAutoscalingPolicyInvalid,
+			"autoscaling policy invalid: prefill_enabled is only supported by per-service policies")
+	}
 	if err := validateAutoscalingPolicy(req.GetPolicy()); err != nil {
 		return nil, err
 	}

@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -14,6 +15,7 @@ import (
 // neither a leader-worker set nor a prefill half.
 func TestBuildLLMInferenceServiceSingleNode(t *testing.T) {
 	evt := testChangeEvent("upsert", "demo")
+	evt.Replicas = 1
 	obj, err := testReconciler().buildLLMInferenceService(context.Background(), evt)
 	require.NoError(t, err)
 	require.NotNil(t, obj)
@@ -236,4 +238,104 @@ func TestBuildLLMInferenceServiceEPP(t *testing.T) {
 	_, hasRouter, err := unstructured.NestedMap(off.Object, "spec", "router")
 	require.NoError(t, err)
 	assert.False(t, hasRouter)
+}
+
+// TestBuildLLMInferenceServiceUsesDesiredWorkerReplicas verifies that the
+// first LLMInferenceService apply already carries the event's desired worker
+// count. The follow-up pin patch is an idempotent safeguard, not a temporary
+// scale-down to the serveRoles default of one.
+func TestBuildLLMInferenceServiceUsesDesiredWorkerReplicas(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		topology string
+	}{
+		{name: "single"},
+		{name: "multinode", topology: topologyMultiNode},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			evt := testChangeEvent("upsert", "replica-target")
+			evt.Replicas = 4
+			evt.Topology = tc.topology
+			if tc.topology == topologyMultiNode {
+				evt.TensorParallelSize = 8
+				evt.PipelineParallelSize = 1
+				evt.GPUPerPod = 2
+			}
+
+			obj, err := testReconciler().buildLLMInferenceService(context.Background(), evt)
+			require.NoError(t, err)
+			replicas, found, err := unstructured.NestedInt64(obj.Object, "spec", "replicas")
+			require.NoError(t, err)
+			require.True(t, found)
+			assert.Equal(t, int64(4), replicas)
+
+			if tc.topology == topologyMultiNode {
+				parallelism, found, err := unstructured.NestedInt64(obj.Object, "spec", "parallelism", "data")
+				require.NoError(t, err)
+				require.True(t, found)
+				assert.Equal(t, int64(4), parallelism, "one logical replica still spans four rank Pods")
+			}
+		})
+	}
+}
+
+func TestBuildLLMInferenceServiceAppliesUpdatedMultiNodeReplicaTarget(t *testing.T) {
+	evt := testChangeEvent("upsert", "multinode-resize")
+	evt.Topology = topologyMultiNode
+	evt.TensorParallelSize = 8
+	evt.PipelineParallelSize = 1
+	evt.GPUPerPod = 2
+
+	for _, target := range []int{2, 5} {
+		evt.Replicas = target
+		obj, err := testReconciler().buildLLMInferenceService(context.Background(), evt)
+		require.NoError(t, err)
+
+		replicas, found, err := unstructured.NestedInt64(obj.Object, "spec", "replicas")
+		require.NoError(t, err)
+		require.True(t, found)
+		assert.Equal(t, int64(target), replicas, "logical Engine Group target")
+
+		rankPods, found, err := unstructured.NestedInt64(obj.Object, "spec", "parallelism", "data")
+		require.NoError(t, err)
+		require.True(t, found)
+		assert.Equal(t, int64(4), rankPods, "each logical replica must retain its four-rank pod group")
+		assert.Equal(t, int64(target*4), replicas*rankPods, "physical rank Pod target")
+	}
+}
+
+// TestApplyLLMInferenceServiceUpdatesExistingMultiNodeReplicaTarget verifies
+// the actual create/update path: a later desired replica count replaces the
+// live LLMInferenceService spec without changing the number of rank Pods in
+// each logical Engine Group.
+func TestApplyLLMInferenceServiceUpdatesExistingMultiNodeReplicaTarget(t *testing.T) {
+	ctx := context.Background()
+	evt := testChangeEvent("upsert", "multinode-live-resize")
+	evt.Topology = topologyMultiNode
+	evt.TensorParallelSize = 8
+	evt.PipelineParallelSize = 1
+	evt.GPUPerPod = 2
+
+	dyn := newFakeDynamic()
+	for _, target := range []int{2, 5, 1} {
+		evt.Replicas = target
+		obj, err := testReconciler().buildLLMInferenceService(ctx, evt)
+		require.NoError(t, err)
+		require.NoError(t, applyLLMInferenceService(ctx, dyn, obj))
+
+		live, err := dyn.Resource(llmSVCGVR).Namespace(reconcileNamespace).
+			Get(ctx, llmSVCName(evt), metav1.GetOptions{})
+		require.NoError(t, err)
+
+		replicas, found, err := unstructured.NestedInt64(live.Object, "spec", "replicas")
+		require.NoError(t, err)
+		require.True(t, found)
+		assert.Equal(t, int64(target), replicas, "live logical Engine Group target")
+
+		rankPods, found, err := unstructured.NestedInt64(live.Object, "spec", "parallelism", "data")
+		require.NoError(t, err)
+		require.True(t, found)
+		assert.Equal(t, int64(4), rankPods, "rank group size must remain stable")
+		assert.Equal(t, int64(target*4), replicas*rankPods, "live physical rank Pod target")
+	}
 }

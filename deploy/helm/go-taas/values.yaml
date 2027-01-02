@@ -954,10 +954,13 @@ controller:
   # high availability, and keep leaderElection enabled whenever it is above 1:
   # without the lease every replica would consume the whole stream.
   replicaCount: 2
-  # -- Leader election (controller HA). The replicas contend for a
-  # coordination.k8s.io Lease in the release namespace; exactly one reconciles
-  # at a time, and the queue's at-least-once delivery replays whatever the
-  # previous leader had not acknowledged.
+  # -- Leader election (controller HA). This also guarantees that the
+  # controller-side autoscaler and native SGLang PD lifecycle have only one
+  # active reconciler; otherwise multiple replicas could publish competing
+  # replica targets or reconcile the same StatefulSets concurrently. The
+  # replicas contend for a coordination.k8s.io Lease in the release namespace;
+  # the queue's at-least-once delivery replays work not acknowledged by the
+  # previous leader.
   leaderElection:
     # -- Elect a single active controller replica through a Lease. Required
     # whenever replicaCount > 1.
@@ -998,6 +1001,10 @@ controller:
     name: ""
   rbac:
     # -- Create the ClusterRole and ClusterRoleBinding the controller needs.
+    # Native SGLang PD requires StatefulSet, Service, ServiceAccount and
+    # namespace-scoped Role/RoleBinding permissions in addition to the
+    # standard inference workload permissions. If using an existing role,
+    # ensure it grants the complete rule set in templates/rbac-controller.yaml.
     create: true
     # -- ClusterRole/Binding name. Empty uses the chart's full name.
     name: ""

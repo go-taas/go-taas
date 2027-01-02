@@ -481,23 +481,6 @@ func (r *k8sReconciler) applySGLangRole(ctx context.Context, evt changeEvent, ro
 		template.Annotations = map[string]string{}
 	}
 	template.Annotations[sglangPodTemplateHashAnnotation] = templateHash
-	set := &appsv1.StatefulSet{
-		ObjectMeta: metav1.ObjectMeta{Name: setName, Namespace: r.namespace, Labels: cloneStringMap(labels)},
-		Spec: appsv1.StatefulSetSpec{
-			ServiceName:         headlessName,
-			Replicas:            ptr(role.Replicas * role.PodGroupSize),
-			PodManagementPolicy: appsv1.ParallelPodManagement,
-			UpdateStrategy:      appsv1.StatefulSetUpdateStrategy{Type: appsv1.OnDeleteStatefulSetStrategyType},
-			Selector:            &metav1.LabelSelector{MatchLabels: cloneStringMap(labels)},
-			Template:            template,
-		},
-	}
-	if err := r.createOrUpdateStatefulSet(ctx, set); err != nil {
-		return fmt.Errorf("controller: apply SGLang %s StatefulSet: %w", role.Name, err)
-	}
-	if err := r.restartStaleSGLangGroups(ctx, evt, role, setName, labels, templateHash); err != nil {
-		return err
-	}
 	// The headless service exists only for stable per-rank DNS. Its labels
 	// intentionally omit role=prefill/decode so sgl-router does not register
 	// every rank as an independent engine.
@@ -513,10 +496,21 @@ func (r *k8sReconciler) applySGLangRole(ctx context.Context, evt changeEvent, ro
 		name := sglangLeaderServiceName(evt, role.Name, replica)
 		serviceLabels := cloneStringMap(labels)
 		serviceLabels["go-taas.com/discovery"] = "sglang-router"
-		svc := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: r.namespace, Labels: serviceLabels}, Spec: corev1.ServiceSpec{Selector: map[string]string{"statefulset.kubernetes.io/pod-name": setName + "-" + strconv.Itoa(int(leaderOrdinal))}, Ports: []corev1.ServicePort{{Name: "http", Port: enginePort, TargetPort: intstr.FromInt32(enginePort)}}}}
+		svc := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: r.namespace, Labels: serviceLabels, Annotations: map[string]string{}}, Spec: corev1.ServiceSpec{Selector: map[string]string{"statefulset.kubernetes.io/pod-name": setName + "-" + strconv.Itoa(int(leaderOrdinal))}, Ports: []corev1.ServicePort{{Name: "http", Port: enginePort, TargetPort: intstr.FromInt32(enginePort)}}}}
 		if err := r.applySGLangService(ctx, svc); err != nil {
 			return fmt.Errorf("controller: apply SGLang %s leader Service: %w", role.Name, err)
 		}
+	}
+	set := &appsv1.StatefulSet{
+		ObjectMeta: metav1.ObjectMeta{Name: setName, Namespace: r.namespace, Labels: cloneStringMap(labels)},
+		Spec: appsv1.StatefulSetSpec{
+			ServiceName:         headlessName,
+			Replicas:            ptr(role.Replicas * role.PodGroupSize),
+			PodManagementPolicy: appsv1.ParallelPodManagement,
+			UpdateStrategy:      appsv1.StatefulSetUpdateStrategy{Type: appsv1.OnDeleteStatefulSetStrategyType},
+			Selector:            &metav1.LabelSelector{MatchLabels: cloneStringMap(labels)},
+			Template:            template,
+		},
 	}
 	wanted := map[string]bool{}
 	for replica := int32(0); replica < role.Replicas; replica++ {
@@ -529,12 +523,15 @@ func (r *k8sReconciler) applySGLangRole(ctx context.Context, evt changeEvent, ro
 	}
 	for i := range services.Items {
 		if !wanted[services.Items[i].Name] {
-			if err := r.clientset.CoreV1().Services(r.namespace).Delete(ctx, services.Items[i].Name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
-				return err
+			if err := r.drainSGLangDiscoveryService(ctx, evt, role, services.Items[i].Name); err != nil {
+				return fmt.Errorf("controller: drain SGLang %s Engine Group discovery Service %s: %w", role.Name, services.Items[i].Name, err)
 			}
 		}
 	}
-	return nil
+	if err := r.createOrUpdateStatefulSet(ctx, set); err != nil {
+		return fmt.Errorf("controller: apply SGLang %s StatefulSet: %w", role.Name, err)
+	}
+	return r.restartStaleSGLangGroups(ctx, evt, role, setName, labels, templateHash)
 }
 
 // restartStaleSGLangGroups uses StatefulSet OnDelete semantics and restarts
@@ -765,12 +762,58 @@ func (r *k8sReconciler) applySGLangService(ctx context.Context, svc *corev1.Serv
 	if !ownedByService(existing.Labels, svc.Labels[labelServiceID]) {
 		return fmt.Errorf("service %s is not owned by this service", svc.Name)
 	}
-	patch, err := json.Marshal(map[string]any{"metadata": map[string]any{"labels": svc.Labels}, "spec": map[string]any{"selector": svc.Spec.Selector, "ports": svc.Spec.Ports, "publishNotReadyAddresses": svc.Spec.PublishNotReadyAddresses}})
+	metadata := map[string]any{"labels": svc.Labels}
+	if svc.Annotations != nil {
+		metadata["annotations"] = svc.Annotations
+	}
+	patch, err := json.Marshal(map[string]any{"metadata": metadata, "spec": map[string]any{"selector": svc.Spec.Selector, "ports": svc.Spec.Ports, "publishNotReadyAddresses": svc.Spec.PublishNotReadyAddresses}})
 	if err != nil {
 		return err
 	}
 	_, err = services.Patch(ctx, svc.Name, types.StrategicMergePatchType, patch, metav1.PatchOptions{})
 	return err
+}
+
+func (r *k8sReconciler) sglangRoleStatus(ctx context.Context, evt changeEvent) (map[string]roleAutoscalingStatus, error) {
+	out := make(map[string]roleAutoscalingStatus, 2)
+	for _, role := range sglangPDServeRoles(evt) {
+		status := roleAutoscalingStatus{
+			DesiredGroups: role.Replicas,
+			DesiredPods:   role.Replicas * role.PodGroupSize,
+		}
+		set, err := r.clientset.AppsV1().StatefulSets(r.namespace).Get(ctx, sglangStatefulSetName(evt, role.Name), metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			out[role.Name] = status
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("controller: get SGLang %s StatefulSet status: %w", role.Name, err)
+		}
+		status.DesiredPods = set.Status.Replicas
+		if set.Spec.Replicas != nil {
+			status.DesiredPods = *set.Spec.Replicas
+		}
+		status.ReadyPods = set.Status.ReadyReplicas
+		status.UpdatedPods = set.Status.UpdatedReplicas
+		// A logical Engine Group is ready only when its rank-0 discovery
+		// endpoint is published. Dividing ReadyReplicas by PodGroupSize can
+		// overcount when Kubernetes reports ready ranks from different groups.
+		for replica := int32(0); replica < role.Replicas; replica++ {
+			endpointName := sglangLeaderServiceName(evt, role.Name, replica)
+			endpoints, endpointErr := r.clientset.CoreV1().Endpoints(r.namespace).Get(ctx, endpointName, metav1.GetOptions{})
+			if apierrors.IsNotFound(endpointErr) {
+				continue
+			}
+			if endpointErr != nil {
+				return nil, fmt.Errorf("controller: get SGLang %s Engine Group %d endpoint: %w", role.Name, replica, endpointErr)
+			}
+			if r.sglangLeaderEndpointReady(ctx, endpoints) {
+				status.ReadyGroups++
+			}
+		}
+		out[role.Name] = status
+	}
+	return out, nil
 }
 
 func (r *k8sReconciler) awaitSGLangRouterReady(ctx context.Context, evt changeEvent) error {
@@ -834,19 +877,28 @@ func (r *k8sReconciler) allSGLangLeaderEndpointsReady(ctx context.Context, evt c
 			if err != nil {
 				return false, err
 			}
-			ready := false
-			for _, subset := range endpoints.Subsets {
-				if len(subset.Addresses) > 0 {
-					ready = true
-					break
-				}
-			}
-			if !ready {
+			if !r.sglangLeaderEndpointReady(ctx, endpoints) {
 				return false, nil
 			}
 		}
 	}
 	return true, nil
+}
+
+// sglangLeaderEndpointReady verifies the actual engine health of a logical
+// Engine Group's rank-0 endpoint. Kubernetes may publish an endpoint as soon
+// as its Pod is Ready; that alone does not prove SGLang has loaded the model
+// or joined its distributed group. The rank-0 HTTP health endpoint is the
+// serving contract used by the Router.
+func (r *k8sReconciler) sglangLeaderEndpointReady(ctx context.Context, endpoints *corev1.Endpoints) bool {
+	for _, subset := range endpoints.Subsets {
+		for _, address := range subset.Addresses {
+			if address.IP != "" && r.probeEngine(ctx, address.IP, int(enginePort)) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func routerHTTPReady(ctx context.Context, host string, port int) bool {

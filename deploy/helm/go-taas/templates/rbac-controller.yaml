@@ -31,6 +31,11 @@ rules:
   - apiGroups: [""]
     resources: ["services", "persistentvolumeclaims"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # The controller reads the per-Engine-Group Endpoints backing SGLang
+  # discovery Services to report role readiness and gate Router cutover.
+  - apiGroups: [""]
+    resources: ["endpoints"]
+    verbs: ["get", "list", "watch"]
   # Native SGLang PD creates and later sweeps its router's ServiceAccount and
   # namespace-scoped RBAC objects. Without these rules a terminated service
   # leaves the controller retrying a forbidden cleanup forever.
@@ -42,8 +47,9 @@ rules:
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   # Workloads and their autoscalers. Deployments are also listed cluster-wide
   # to find the workload a model is reported ready on, wherever the serving
-  # stack put it (usually the inference namespace). StatefulSets are swept to
-  # not leave a stale set behind after the service is gone.
+  # stack put it (usually the inference namespace). Native SGLang PD owns
+  # Prefill/Decode StatefulSets directly, so StatefulSet CRUD is required for
+  # role scaling and complete teardown.
   - apiGroups: ["apps"]
     resources: ["deployments", "statefulsets"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]

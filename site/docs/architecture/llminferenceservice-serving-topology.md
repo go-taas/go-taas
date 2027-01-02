@@ -6,7 +6,7 @@
 | Document scope | Architecture and detailed design: the serving-topology data model, the create/update API, the controller's desired state, the pod overlay, routing, autoscaling, teardown and the verification that was actually run |
 | Owning modules | `services/infer` (topology validation, create/update, change event) · `internal/controller` (`serving.go`, `routing.go`, `reconciler.go`, `podgroup.go`) · `services/image` (`GetImageRegistryConfig`) · `web` admin console (`DeployForm`, `ServiceDetailPage`, `InferenceServicesPage`, `ImagesPage`) and user console (`OrgIdentity`) · `pkg/errors` (10319) |
 | Related documents | [Serving Runtime](../guides/serving-runtime.md) (what gets created and how a request reaches a pod) · [Model Catalog & One-Click Deployment](./model-catalog-deployment.md) (the deploy form and service pages) · [Inference Autoscaling](./inference-autoscaling.md) (the scaling policy on a service) · [Image Management](./image-management.md) (the catalog and import flow) · [Native SGLang PD Serving](./sglang-native-pd-serving.md) (multi-PD/TP/PP, Router and HiCache) |
-| Status | KServe path implemented; native SGLang PD is documented separately and still requires GPU E2E acceptance |
+| Status | vLLM KServe path and native SGLang PD controller path implemented; GPU E2E acceptance remains environment-dependent |
 
 ---
 
@@ -14,17 +14,18 @@
 
 A service used to be one `apps/v1 Deployment` plus a ClusterIP `Service` per inference service, and a `HorizontalPodAutoscaler` when autoscaling was on. A Deployment can only express "N identical pods": it cannot place the shards of one replica on their own machines, cannot run two different roles (prefill and decode) under one service, and an HPA cannot target anything that is not a built-in workload.
 
-For engines supported by the installed KServe runtime (currently primarily vLLM), the platform reconciles a KServe **`LLMInferenceService`**. The object carries the engine pod template, so the platform keeps control of the container, and KServe owns the leader-worker set (LWS), prefill/decode pair, workload `Deployment`, exposing `Service` and autoscaler. **SGLang PD is an explicit exception**: it does not reuse the KServe vLLM PD preset/sidecar. The controller creates Prefill/Decode StatefulSets, one rank-0 discovery Service per Engine Group, and a standalone `sgl-router` Deployment. See [Native SGLang PD Serving](./sglang-native-pd-serving.md).
+For vLLM, the platform reconciles a KServe **`LLMInferenceService`**. The object carries the engine pod template; KServe materializes the workload, Services and (for multi-node) leader-worker topology, while Go TaaS owns the desired replica target. **Native SGLang PD is a separate controller-managed runtime path**: it does not use the KServe vLLM PD preset or sidecar. The controller creates Prefill/Decode StatefulSets, role headless Services, one rank-0 discovery Service per logical Engine Group, and a standalone `sgl-router` Deployment. See [Native SGLang PD Serving](./sglang-native-pd-serving.md).
 
 | Topology | What the object declares | Pods per replica |
 | --- | --- | --- |
 | `single` | `spec.replicas`, one `main` template; the pod owns `TP × PP` devices | 1 |
 | `multinode` | the same template plus `spec.worker` and `spec.parallelism.data = TP × PP / gpu_per_pod` | TP × PP / gpu_per_pod |
-| `pd` | `spec.prefill{replicas,template}` plus the decode template in `spec.template`, both with the same `parallelism.data` | prefill pods + decode pods |
+| `pd` (KServe-supported engines) | `spec.prefill{replicas,template}` plus the decode template in `spec.template` | Prefill pods + Decode pods |
+| `pd` (native SGLang) | Separate Prefill and Decode StatefulSets; role-local TP/PP and Engine Group counts | Role-specific Engine Groups × rank Pods per group |
 
 ## 2. Decisions
 
-**AD1 — One object per service, and the platform owns the pod.** `spec.template` is the platform's engine pod, converted to the unstructured shape through JSON so the Kubernetes `omitempty` tags keep empty defaults out of the CRD. KServe owns the workload, the pod identity and the rolling update; the platform never writes a `Deployment` for a service.
+**AD1 — One desired service, engine-specific resources.** For vLLM, `spec.template` is the platform's engine pod overlay and KServe owns the materialized workload and pod identity. Native SGLang PD is deliberately outside that object model: the controller directly owns the Prefill/Decode StatefulSets, headless and per-group discovery Services, Router Deployment and their teardown.
 
 **AD2 — The container is an overlay, not a second container.** The preset templates the model server as `main` and KServe merges an overlay into a container **by name**. The platform's engine container is therefore renamed to `main`; named anything else it would be added next to the preset's server and the pod would run two model servers.
 
@@ -40,7 +41,7 @@ For engines supported by the installed KServe runtime (currently primarily vLLM)
 
 **AD8 — The router resolves the model, the route names the service.** The endpoint the console publishes is `<host>/<service>/v1`, so the caller has a stable URL per service, and the model is named in the body. The router resolves the model to a service. With the endpoint picker enabled it forwards to `/<inference-namespace>/<service>/v1/...` on the Gateway's internal listener (the KServe route) and the pool's endpoint picker chooses the pod; without it the router addresses the service's workload, which answers the bare OpenAI path. A model it does not know keeps the internal listener as its fallback. No per-model route exists unless the endpoint picker is enabled.
 
-**AD9 — Autoscaling is the object's, not a second object's.** A policy becomes the bounds in `spec.scaling`; when autoscaling is off the controller pins `spec.replicas` with a merge patch so a stale autoscaler does not fight a manual scale.
+**AD9 — The Controller owns scaling decisions; the normal reconciler owns workload changes.** The runtime autoscaler computes a logical replica target from observed load and publishes a normal desired-state event. For vLLM the reconciler updates `LLMInferenceService.spec.replicas`; for native SGLang PD it updates each role's StatefulSet to `EngineGroups × PodGroupSize` and synchronizes rank-0 discovery Services. No KServe autoscaler or HPA competes for the replica count.
 
 **AD10 — Teams come from labels, gang scheduling from the scheduler.** A PodGroup and its Volcano annotation are written for a multi-pod replica only when Volcano gang scheduling is on and the replica is not a HAMi slice, because a HAMi slice is placed by HAMi's scheduler, not Volcano.
 
@@ -98,7 +99,7 @@ The endpoint the platform publishes is `/<service>/v1`: `endpointFor(name)` retu
 
 ## 7. Autoscaling
 
-A policy on a service becomes the bounds on the object, `spec.scaling{minReplicas,maxReplicas}`; a service allowed to scale to zero has `minReplicas: 0`. The signal the workload scales on is the runtime's own, so the platform writes no trigger: which metric a replica reacts to is the runtime's decision, and a platform-written query would go stale the moment the runtime changed its metric name. With autoscaling off the controller pins `spec.replicas` after each apply, so a manual scale is what the object ends up with. The autoscaler is the runtime's own, not a separate HPA.
+The controller-side `runtimeAutoscaler` consumes concurrency observations, evaluates the service policy and publishes a normal change event. It does not create a KServe scaling block or an HPA. The reconciler applies the resulting logical target to `LLMInferenceService.spec.replicas` for vLLM, or to the Prefill/Decode StatefulSets for native SGLang PD. For multi-node workloads, one logical replica remains a complete rank group. For native SGLang PD, Decode is autoscaled by default and Prefill is opt-in (`prefill_enabled`); each role's target is expressed in Engine Groups, while the StatefulSet count is the physical rank-Pod count. Native SGLang PD does not currently support scale-to-zero and keeps at least one group per role.
 
 ## 8. Errors
 

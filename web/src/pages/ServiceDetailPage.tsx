@@ -1290,6 +1290,16 @@ function AutoscalingStatusBlock({ status }: { status: AutoscalingStatus }) {
         <div className="label">{t('service.lastScalingEvent')}</div>
         <div className="value">{formatTime(status.lastScalingEventAt)}</div>
       </div>
+      {status.roleStatus && Object.entries(status.roleStatus).map(([role, roleStatus]) => (
+        <div className="detail-item full" key={role} data-testid={`autoscaling-role-${role}`}>
+          <div className="label">{role === 'prefill' ? t('service.rolePrefill') : role === 'decode' ? t('service.roleDecode') : role}</div>
+          <div className="value">
+            {t('service.roleConcurrency')}: {roleStatus.currentConcurrency} / {status.targetConcurrency}
+            {' · '}{t('service.roleGroups')}: {roleStatus.readyGroups} / {roleStatus.desiredGroups}
+            {' · '}{t('service.rolePods')}: {roleStatus.readyPods} / {roleStatus.desiredPods}
+          </div>
+        </div>
+      ))}
       {state === 'cold-starting' && (
         <div className="detail-item full">
           <div className="value muted" data-testid="cold-starting-hint">

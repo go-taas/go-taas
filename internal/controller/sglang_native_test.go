@@ -12,6 +12,9 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	k8sruntime "k8s.io/apimachinery/pkg/runtime"
+	k8sfake "k8s.io/client-go/kubernetes/fake"
+	ktesting "k8s.io/client-go/testing"
 )
 
 func sglangPDEvent() changeEvent {
@@ -251,9 +254,39 @@ func TestValidateSGLangRouterArgs(t *testing.T) {
 	assert.NoError(t, validateSGLangRouterArgs([]string{"--policy", "cache_aware", "--cache-prefix-provider", "indexer", "--kv-indexer-endpoint", "http://kv-indexer:8080"}))
 }
 
+func TestSGLangRouterWaitsForEngineHealthOnEveryLeader(t *testing.T) {
+	evt := sglangPDEvent()
+	r := testReconciler()
+	healthy := map[string]bool{"10.0.0.1": true, "10.0.0.2": false}
+	r.engineProber = func(_ context.Context, host string, _ int) bool { return healthy[host] }
+	for _, role := range sglangPDServeRoles(evt) {
+		for replica := int32(0); replica < role.Replicas; replica++ {
+			ip := "10.0.0.1"
+			if role.Name == serveRoleDecode && replica == role.Replicas-1 {
+				ip = "10.0.0.2"
+			}
+			name := sglangLeaderServiceName(evt, role.Name, replica)
+			_, err := r.clientset.CoreV1().Endpoints(reconcileNamespace).Create(context.Background(),
+				&corev1.Endpoints{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: reconcileNamespace},
+					Subsets: []corev1.EndpointSubset{{Addresses: []corev1.EndpointAddress{{IP: ip}}}}},
+				metav1.CreateOptions{})
+			require.NoError(t, err)
+		}
+	}
+	ready, err := r.allSGLangLeaderEndpointsReady(context.Background(), evt)
+	require.NoError(t, err)
+	assert.False(t, ready, "a published but unhealthy rank-0 endpoint must not make the PD fleet ready")
+
+	healthy["10.0.0.2"] = true
+	ready, err = r.allSGLangLeaderEndpointsReady(context.Background(), evt)
+	require.NoError(t, err)
+	assert.True(t, ready, "every Prefill and Decode Engine Group must answer engine health")
+}
+
 func TestSGLangRouterWaitsForEveryLeaderEndpoint(t *testing.T) {
 	evt := sglangPDEvent()
 	r := testReconciler()
+	r.engineProber = func(context.Context, string, int) bool { return true }
 	require.NoError(t, r.applySGLangPD(context.Background(), evt))
 	ready, err := r.allSGLangLeaderEndpointsReady(context.Background(), evt)
 	require.NoError(t, err)
@@ -281,6 +314,35 @@ func TestSGLangRouterWaitsForEveryLeaderEndpoint(t *testing.T) {
 	ready, err = r.allSGLangLeaderEndpointsReady(context.Background(), evt)
 	require.NoError(t, err)
 	assert.True(t, ready)
+}
+
+func TestSGLangScaleDownWithdrawsDiscoveryBeforeStatefulSetPatch(t *testing.T) {
+	evt := sglangPDEvent()
+	r := testReconciler()
+	require.NoError(t, r.applySGLangPD(context.Background(), evt))
+	client := r.clientset.(*k8sfake.Clientset)
+	client.ClearActions()
+
+	evt.PrefillReplicas = 1
+	require.NoError(t, r.applySGLangPD(context.Background(), evt))
+
+	deleteIndex, patchIndex := -1, -1
+	for i, action := range client.Actions() {
+		if action.GetVerb() == "delete" && action.GetResource().Resource == "services" {
+			if action.(ktesting.DeleteAction).GetName() == sglangLeaderServiceName(evt, serveRolePrefill, 1) {
+				deleteIndex = i
+			}
+		}
+		if action.GetVerb() == "patch" && action.GetResource().Resource == "statefulsets" {
+			if action.(ktesting.PatchAction).GetName() == sglangStatefulSetName(evt, serveRolePrefill) {
+				patchIndex = i
+			}
+		}
+	}
+	require.NotEqual(t, -1, deleteIndex, "scaled-down Engine Group discovery Service must be deleted")
+	require.NotEqual(t, -1, patchIndex, "StatefulSet must be patched to the reduced rank count")
+	assert.Less(t, deleteIndex, patchIndex,
+		"Router discovery must be withdrawn before Kubernetes starts deleting the rank group")
 }
 
 func TestSGLangPDReplicaScaleDownDeletesStaleLeaderServices(t *testing.T) {
@@ -338,5 +400,176 @@ func TestSGLangStatefulSetRolloutDeletesWholeStaleRankGroup(t *testing.T) {
 	for _, ordinal := range []int{8, 9} {
 		_, err := r.clientset.CoreV1().Pods(reconcileNamespace).Get(context.Background(), setName+"-"+strconv.Itoa(ordinal), metav1.GetOptions{})
 		assert.NoError(t, err, "unchanged group 1 should remain online")
+	}
+}
+
+func TestSGLangRoleStatusReportsGroupsAndPhysicalPods(t *testing.T) {
+	evt := sglangPDEvent()
+	r := testReconciler()
+	r.engineProber = func(context.Context, string, int) bool { return true }
+	for _, role := range sglangPDServeRoles(evt) {
+		set := &appsv1.StatefulSet{
+			ObjectMeta: metav1.ObjectMeta{Name: sglangStatefulSetName(evt, role.Name), Namespace: reconcileNamespace},
+			Spec:       appsv1.StatefulSetSpec{Replicas: ptr(role.Replicas * role.PodGroupSize)},
+			Status: appsv1.StatefulSetStatus{
+				Replicas:        role.Replicas * role.PodGroupSize,
+				ReadyReplicas:   (role.Replicas - 1) * role.PodGroupSize,
+				UpdatedReplicas: role.Replicas * role.PodGroupSize,
+			},
+		}
+		_, err := r.clientset.AppsV1().StatefulSets(reconcileNamespace).Create(context.Background(), set, metav1.CreateOptions{})
+		require.NoError(t, err)
+		for replica := int32(0); replica < role.Replicas-1; replica++ {
+			endpoint := &corev1.Endpoints{
+				ObjectMeta: metav1.ObjectMeta{Name: sglangLeaderServiceName(evt, role.Name, replica), Namespace: reconcileNamespace},
+				Subsets:    []corev1.EndpointSubset{{Addresses: []corev1.EndpointAddress{{IP: "10.0.0.1"}}}},
+			}
+			_, err := r.clientset.CoreV1().Endpoints(reconcileNamespace).Create(context.Background(), endpoint, metav1.CreateOptions{})
+			require.NoError(t, err)
+		}
+	}
+	status, err := r.sglangRoleStatus(context.Background(), evt)
+	require.NoError(t, err)
+	prefill := status[serveRolePrefill]
+	decode := status[serveRoleDecode]
+	assert.Equal(t, int32(2), prefill.DesiredGroups)
+	assert.Equal(t, int32(1), prefill.ReadyGroups)
+	assert.Equal(t, int32(16), prefill.DesiredPods)
+	assert.Equal(t, int32(8), prefill.ReadyPods)
+	assert.Equal(t, int32(3), decode.DesiredGroups)
+	assert.Equal(t, int32(2), decode.ReadyGroups)
+	assert.Equal(t, int32(6), decode.DesiredPods)
+	assert.Equal(t, int32(4), decode.ReadyPods)
+}
+
+func TestSGLangHeadlessServiceExistsBeforeStatefulSetCreation(t *testing.T) {
+	evt := sglangPDEvent()
+	r := testReconciler()
+	client := r.clientset.(*k8sfake.Clientset)
+	headlessCreated := false
+	headlessCreatedBeforeStatefulSet := false
+	headlessName := sglangHeadlessServiceName(evt, serveRolePrefill)
+	statefulSetName := sglangStatefulSetName(evt, serveRolePrefill)
+
+	// Fake-client reactors execute while the client's action lock is held.
+	// Record the create actions directly instead of making a nested API call,
+	// which would deadlock the fake client.
+	client.PrependReactor("create", "services", func(action ktesting.Action) (bool, k8sruntime.Object, error) {
+		obj, ok := action.(ktesting.CreateAction).GetObject().(*corev1.Service)
+		if ok && obj.Name == headlessName {
+			headlessCreated = true
+		}
+		return false, nil, nil
+	})
+	client.PrependReactor("create", "statefulsets", func(action ktesting.Action) (bool, k8sruntime.Object, error) {
+		obj, ok := action.(ktesting.CreateAction).GetObject().(*appsv1.StatefulSet)
+		if ok && obj.Name == statefulSetName {
+			headlessCreatedBeforeStatefulSet = headlessCreated
+		}
+		return false, nil, nil
+	})
+
+	require.NoError(t, r.applySGLangPD(context.Background(), evt))
+	assert.True(t, headlessCreatedBeforeStatefulSet,
+		"the StatefulSet serviceName must exist before the StatefulSet can create pods")
+}
+
+func TestSGLangPDDecodeScaleUpLeavesPrefillUnchanged(t *testing.T) {
+	ctx := context.Background()
+	evt := sglangPDEvent()
+	r := testReconciler()
+	require.NoError(t, r.applySGLangPD(ctx, evt))
+
+	prefillName := sglangStatefulSetName(evt, serveRolePrefill)
+	decodeName := sglangStatefulSetName(evt, serveRoleDecode)
+	beforePrefill, err := r.clientset.AppsV1().StatefulSets(reconcileNamespace).Get(ctx, prefillName, metav1.GetOptions{})
+	require.NoError(t, err)
+	require.NotNil(t, beforePrefill.Spec.Replicas)
+	assert.Equal(t, int32(16), *beforePrefill.Spec.Replicas)
+
+	evt.DecodeReplicas = 4
+	require.NoError(t, r.applySGLangPD(ctx, evt))
+
+	afterPrefill, err := r.clientset.AppsV1().StatefulSets(reconcileNamespace).Get(ctx, prefillName, metav1.GetOptions{})
+	require.NoError(t, err)
+	require.NotNil(t, afterPrefill.Spec.Replicas)
+	assert.Equal(t, int32(16), *afterPrefill.Spec.Replicas,
+		"Decode scale-up must not alter Prefill rank Pods")
+
+	afterDecode, err := r.clientset.AppsV1().StatefulSets(reconcileNamespace).Get(ctx, decodeName, metav1.GetOptions{})
+	require.NoError(t, err)
+	require.NotNil(t, afterDecode.Spec.Replicas)
+	assert.Equal(t, int32(8), *afterDecode.Spec.Replicas,
+		"four Decode Engine Groups each contain two rank Pods")
+
+	prefillServices, err := r.clientset.CoreV1().Services(reconcileNamespace).List(ctx, metav1.ListOptions{
+		LabelSelector: labelServiceID + "=" + evt.ServiceID + ",go-taas.com/discovery=sglang-router,go-taas.com/role=prefill",
+	})
+	require.NoError(t, err)
+	assert.Len(t, prefillServices.Items, 2,
+		"Prefill Engine Group discovery must remain unchanged")
+	decodeServices, err := r.clientset.CoreV1().Services(reconcileNamespace).List(ctx, metav1.ListOptions{
+		LabelSelector: labelServiceID + "=" + evt.ServiceID + ",go-taas.com/discovery=sglang-router,go-taas.com/role=decode",
+	})
+	require.NoError(t, err)
+	assert.Len(t, decodeServices.Items, 4,
+		"Decode discovery must expose all four Engine Groups")
+}
+
+// TestSGLangPDScaleUpAndDownReconcilesBothRoles verifies that Prefill can
+// scale up independently and that scaling either role down updates both the
+// physical rank count and Router discovery endpoints.
+func TestSGLangPDScaleUpAndDownReconcilesBothRoles(t *testing.T) {
+	ctx := context.Background()
+	evt := sglangPDEvent()
+	r := testReconciler()
+	require.NoError(t, r.applySGLangPD(ctx, evt))
+
+	// Grow Prefill while Decode remains at its original target.
+	evt.PrefillReplicas = 3
+	require.NoError(t, r.applySGLangPD(ctx, evt))
+
+	prefill, err := r.clientset.AppsV1().StatefulSets(reconcileNamespace).Get(ctx,
+		sglangStatefulSetName(evt, serveRolePrefill), metav1.GetOptions{})
+	require.NoError(t, err)
+	require.NotNil(t, prefill.Spec.Replicas)
+	assert.Equal(t, int32(24), *prefill.Spec.Replicas,
+		"three Prefill groups each span eight rank Pods")
+	decode, err := r.clientset.AppsV1().StatefulSets(reconcileNamespace).Get(ctx,
+		sglangStatefulSetName(evt, serveRoleDecode), metav1.GetOptions{})
+	require.NoError(t, err)
+	require.NotNil(t, decode.Spec.Replicas)
+	assert.Equal(t, int32(6), *decode.Spec.Replicas,
+		"Prefill scale-up must not change Decode rank Pods")
+
+	// Shrink both roles to different targets to catch accidental coupling.
+	evt.PrefillReplicas = 1
+	evt.DecodeReplicas = 2
+	require.NoError(t, r.applySGLangPD(ctx, evt))
+
+	prefill, err = r.clientset.AppsV1().StatefulSets(reconcileNamespace).Get(ctx,
+		sglangStatefulSetName(evt, serveRolePrefill), metav1.GetOptions{})
+	require.NoError(t, err)
+	require.NotNil(t, prefill.Spec.Replicas)
+	assert.Equal(t, int32(8), *prefill.Spec.Replicas)
+	decode, err = r.clientset.AppsV1().StatefulSets(reconcileNamespace).Get(ctx,
+		sglangStatefulSetName(evt, serveRoleDecode), metav1.GetOptions{})
+	require.NoError(t, err)
+	require.NotNil(t, decode.Spec.Replicas)
+	assert.Equal(t, int32(4), *decode.Spec.Replicas)
+
+	for _, tc := range []struct {
+		role string
+		want int
+	}{
+		{role: serveRolePrefill, want: 1},
+		{role: serveRoleDecode, want: 2},
+	} {
+		services, listErr := r.clientset.CoreV1().Services(reconcileNamespace).List(ctx, metav1.ListOptions{
+			LabelSelector: labelServiceID + "=" + evt.ServiceID +
+				",go-taas.com/discovery=sglang-router,go-taas.com/role=" + tc.role,
+		})
+		require.NoError(t, listErr)
+		assert.Len(t, services.Items, tc.want, "%s discovery must match its Engine Group target", tc.role)
 	}
 }

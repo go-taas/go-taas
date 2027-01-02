@@ -6,9 +6,23 @@
 | 文档范围 | 推理服务自动水平扩缩容与缩容到零的架构与详细设计：自动扩缩容策略数据模型（全局默认 + 按服务）、admin `/api/v1/admin/*` API 面（策略 CRUD、按服务自动扩缩容配置、扩展的服务创建/列表/详情）、用户 `/api/v1/*` 只读面、Controller 的 KServe autoscaling/缩容到零调和循环、两个控制台的前端页面、面/认证映射、错误处理、配置、安全、发布说明与分层函数级设计 |
 | 归属模块 | `infer`（推理服务上的自动扩缩容策略、策略 RPC、状态投影）、`model`（用户面自动扩缩容投影）、`internal/controller`（KServe autoscaling 调和、缩容到零调度、自动扩缩容状态回报）、`pkg/errors`（10307）、`web/`（两个控制台） |
 | 相关文档 | [需求分析与 UI/UX 设计](../design/inference-autoscaling.zh-cn.md) · [架构设计](../design/architecture.zh-cn.md) 第 2.4 节（`infer`）、第 2.7 节 Controller、第 4.2 节一键部署流程 · [模型目录与一键部署](./model-catalog-deployment.zh-cn.md) — 本特性点所扩展的推理服务生命周期 · [控制台面分离](./console-surface-separation.zh-cn.md) — 本特性点遵循的双面规则与 realm 守卫 · [用量看板与按请求成本归因](./usage-dashboard.zh-cn.md) — 用户面模型列表模式 |
-| 状态 | 已实现 |
+| 状态 | 已实现 — Controller 运行时自动扩缩容器 |
 
 ---
+
+## 当前由 Controller 管理的自动扩缩容实现
+
+> 本节是当前实现的权威说明。本文其他位置较早的 KServe 原生 autoscaler / `spec.scaling` 描述属于历史设计材料，不代表当前运行路径。
+
+Controller 内的 `runtimeAutoscaler` 消费负载观测，根据服务已有策略计算逻辑副本目标，并发布普通推理服务变更事件。原有 Reconciler 再将目标应用到对应引擎工作负载；副本决策不由 KServe autoscaler 或 Kubernetes HPA 管理。
+
+- **vLLM / KServe：**将 `changeEvent.Replicas` 应用到 `LLMInferenceService.spec.replicas`。多机副本仍是逻辑 Engine Group，每组包含 `TP × PP / gpu_per_pod` 个 rank Pod；扩缩容只改变组数，不改变组内 rank 数。
+- **SGLang 原生 PD：**Prefill 与 Decode 使用独立 StatefulSet。角色逻辑副本数就是 Engine Group 数；物理 StatefulSet 副本数等于 `Engine Group 数 × PodGroupSize`。每组有一个 rank-0 discovery Service。默认自动扩缩 Decode；可在服务的自动扩缩容对话框中通过 `prefill_enabled` 显式开启 Prefill（该开关仅对 SGLang 原生 PD 服务显示）。角色状态分别展示 Prefill/Decode 并发、就绪/目标 Engine Group 数以及就绪/目标 Pod 数。
+- **SGLang 指标：**配置 Prometheus 后，Controller 按角色汇总就绪 rank-0 Pod 上新鲜的 `sglang:num_queue_reqs` 与 `sglang:num_running_reqs`。未配置角色级指标源时，兼容旧行为的服务级并发报告映射到 Decode。角色指标缺失或过期时不会贸然扩缩容。
+- **目标安全性：**只有匹配的 reconcile 成功后才提交 pending 目标；新需求覆盖旧目标，旧事件迟到的确认不能覆盖新需求。reconcile 失败时释放对应 pending 标记，以便下一次观测重试。缩容冷却由 Controller 执行。
+- **缩容到零：**普通 vLLM 服务可按策略缩容到零。SGLang 原生 PD 每个角色至少保留一个 Engine Group；整服务暂停与恢复尚未统一协调，因此不支持缩容到零。
+
+Autoscaler 只负责观测与产生期望状态，不是第二套工作负载控制器。工作负载创建、发现、就绪判断、扩缩容与清理仍由现有引擎专属 Reconcile 路径完成。
 
 ## 1. 目标与非目标
 

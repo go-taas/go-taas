@@ -49,12 +49,12 @@
 | 模型目录与一键部署 | 登记并版本化模型，从任一控制台或 API 一键部署；平台经消息队列与 Kubernetes Controller 编排推理工作负载，无需手写 YAML，并内置版本历史与回滚。 |
 | 推理镜像管理 | 统一登记、版本化并维护各受支持加速卡的引擎镜像适配关系，节点级预热缩短冷启动。 |
 | OpenAI 兼容 API | `/v1/chat/completions`、`/v1/completions`、`/v1/embeddings` 由基于 Envoy 的网关承载；鉴权、计量与路由运行在 Wasm 插件中，推理流量不经过业务进程。 |
-| 分布式推理运行时 | 平台级服务形态：每个推理服务都运行在 KServe **LLMInferenceService** 上，既可以是单副本单卡，也可以是多机 Prefill/Decode + 路由器托管的副本池；管理控制台可查看运行时组件健康与被其纳管的模型。 |
+| 分布式推理运行时 | 平台级服务形态：vLLM 使用 KServe **LLMInferenceService**；SGLang 原生 Prefill/Decode（PD）由 Controller 管理 StatefulSet、每个 Engine Group 的发现 Service 与 SGLang Router。多机副本保持 rank 分组，PD 两种角色可独立扩缩容；管理控制台可查看运行时组件健康与模型。 |
 | vGPU 切分池 | 基于 **HAMI** 的 GPU 切分：通过标签把节点划入切分池，定义切片模板（显存 / 算力百分比），让多个小推理作业以 binpack 或 spread 策略共调度到同一块物理 GPU；管理控制台可查看池利用率与每服务的切片分配。HAMi 仅用于 GPU 切分，暂未使用其异构卡纳管、设备插件与调度能力。 |
 | 外部模型提供方 | 登记第三方大模型提供方（DeepSeek / OpenAI / OpenAI 兼容），通过五态连通性探测（`ok` / `unauthorized` / `unreachable` / `error` / `unknown`）验证可用性，维护上游模型清单并发布到目录；API Key 只写不可读、加密落库，租户经同一套 OpenAI 兼容计费网关消费。 |
 | 路由与容灾 | **路由策略**按序使用健康部署，在同一模型内做有界故障转移与可重试失败分类，绝不静默替换模型或版本。 |
 | 智能模型路由 | **路由组**（虚拟模型名，如 `auto-chat`）按序编排真实目录模型候选，支持加权、成本优先、时延优先三种策略与关键词/正则意图规则，并保留可筛选的决策轨迹；响应始终记录实际服务的真实模型。 |
-| 弹性伸缩 | 推理弹性伸缩并支持缩容到零（scale-to-zero）。 |
+| 弹性伸缩 | 由 Controller 运行时自动扩缩容器根据负载信号调整副本；在服务拓扑支持时可缩容到零。SGLang 原生 PD 每个角色至少保留一个 Engine Group。 |
 | 压测 | 对推理服务发起压测，查看吞吐、时延与 tokens/秒 结果。 |
 | 批量推理 | 提交 JSONL 批量请求，异步按折扣价处理，监控进度并下载结果/错误文件。 |
 
@@ -112,7 +112,7 @@
 - 推理流量经 **Envoy 数据面 → Wasm 插件（鉴权 · 限流 · 计量 · 路由）→ model-router（可选第二跳：按模型选端点，或转发外部模型）→ vLLM / SGLang 引擎**。Model Router 是无状态 Deployment，控制面滚动发布不会中断在途生成。
 - API 按受众分区：普通用户控制台及其租户调用 `/api/v1/*`，`/api/v1/admin/*` 专供 admin 控制台；携带错误面会话的请求会在进入任何 handler 之前被拒绝。
 - **`taas-server` 在单个 Deployment 中运行 20+ 微服务（26 个模块）** —— `auth`、`tenancy`、`account`、`model`、`image`、`infer`、`runtime`、`routing`、`provider`、`metering`、`billing`、`batch`、`audit`、`webhook`、`notification`、`observability`、`tracing`、`resourcemetrics`、`accelerator`、`cluster`、`optimization`、`prompt`、`evaluation`、`fault`、`vgpu`、`docs` —— 模块间进程内调用，并经 **RabbitMQ** 把期望状态与任务交给 `taas-controller`。
-- **`taas-controller` 以多副本运行并通过 Lease 选主**：消费 RabbitMQ、调谐 Kubernetes 资源（`LLMInferenceService`、`InferencePool`、权重下载 / 预热 `Job`），并负责预热与清理。PostgreSQL 是业务真源，RabbitMQ 承载期望状态与任务，Redis 提供缓存与限流。
+- **`taas-controller` 以多副本运行并通过 Lease 选主**：消费 RabbitMQ 并按引擎调谐资源：vLLM 使用 KServe `LLMInferenceService` / `InferencePool`，SGLang PD 使用原生 Prefill/Decode StatefulSet 与 SGLang Router，另负责权重下载 / 预热 `Job`。运行时 Autoscaler 将并发或角色队列观测转成普通期望状态事件；副本变化、就绪状态与清理仍由同一套 Reconciler 管理。PostgreSQL 是业务真源，RabbitMQ 承载期望状态与任务，Redis 提供缓存与限流。
 - 鉴权、计量与路由运行在数据面 Envoy 的 **Wasm 插件**中，推理流量不经过业务进程。
 - 数据面 Wasm 插件通过 **gRPC 调用 `auth` 模块**校验每个 API Key，两级缓存（Wasm 本地 TTL 缓存 → Redis）支撑；超时或 `auth` 不可用时按 fail-closed 拒绝。
 - **集群网络**：Pod 之间经集群 CNI 网络通信并使用 ClusterIP Service 与 CoreDNS 服务发现；南北向流量经两个独立的 Envoy Gateway + TLS 终结进入；NetworkPolicy 隔离控制面、数据面与租户命名空间；推理数据链路可选走 **RDMA 网络**（RoCE / InfiniBand），控制面保持常规以太网。
@@ -155,7 +155,7 @@ GPU 节点需安装 NVIDIA GPU Operator（或厂商 device plugin），使 `nvid
 | 组件 | 用途 | 官方安装文档 |
 | --- | --- | --- |
 | Gateway API CRD + Envoy Gateway | Chart 自建的控制面（`taas-console`）与数据面（`taas-inference`）Gateway 与 TLS，各自配独立 EnvoyProxy | [Gateway API](https://gateway-api.sigs.k8s.io/guides/) · [Envoy Gateway](https://gateway.envoyproxy.io/docs/install/install-helm/) |
-| KServe | 推理服务（`LLMInferenceService`、`InferencePool`、内置预设） | [KServe 安装](https://kserve.github.io/docs/install/kserve) |
+| KServe | vLLM 推理服务（`LLMInferenceService`、`InferencePool`、内置预设）；SGLang 原生 PD 由 Go TaaS 直接调谐 | [KServe 安装](https://kserve.github.io/docs/install/kserve) |
 | Volcano | Gang 调度与优先级抢占 | [Volcano](https://volcano.sh/en/docs/installation/) |
 | JuiceFS CSI（或任意 RWX 存储） | 控制面与推理 Pod 共享的模型权重 | [JuiceFS CSI](https://juicefs.com/docs/csi/getting_started/) |
 | Harbor（可选） | 把外部镜像导入/上传到自有仓库 | [Harbor](https://goharbor.io/docs/2.11.0/install-config/) |

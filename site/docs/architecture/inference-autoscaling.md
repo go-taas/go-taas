@@ -6,9 +6,23 @@
 | Document scope | Architecture and detailed design for automatic horizontal scaling of inference services and scale-to-zero: the autoscaling policy data model (global default + per-service), the admin `/api/v1/admin/*` API surface (policy CRUD, per-service autoscaling config, extended service create/list/get), the user `/api/v1/*` read-only surface, the Controller's KServe autoscaling/scale-to-zero reconciliation loop, the frontend pages for both consoles, surface/auth mapping, error handling, configuration, security, rollout, and function-level design per layer |
 | Owning modules | `infer` (autoscaling policy on inference services, policy RPCs, status projection), `model` (user-surface autoscaling projection), `internal/controller` (KServe autoscaling reconciliation, scale-to-zero scheduling, autoscaling status reporting), `pkg/errors` (10307), `web/` (both consoles) |
 | Related documents | [Requirement Analysis and UI/UX Design](../design/inference-autoscaling.md) · [Architecture Design](../design/architecture.md) §2.4 (`infer`), §2.7 Controller, §4.2 one-click deployment flow · [Model Catalog & One-Click Deployment](./model-catalog-deployment.md) — the inference-service lifecycle this feature extends · [Console Surface Separation](./console-surface-separation.md) — the two-surface rule and realm guard this feature follows · [Usage Dashboards & Per-Request Cost Attribution](./usage-dashboard.md) — the user-surface model list pattern |
-| Status | Implemented |
+| Status | Implemented — controller-owned runtime autoscaler |
 
 ---
+
+## Current controller-owned autoscaling implementation
+
+> This section is authoritative for the current implementation. Older KServe-native autoscaler / `spec.scaling` descriptions elsewhere in this document are historical design material and do not describe the current runtime path.
+
+The controller-side `runtimeAutoscaler` consumes load observations, computes a desired logical replica target from the service's existing policy, and publishes a normal inference-service change event. The ordinary reconciler applies that target to the engine-specific workload; no KServe autoscaler or Kubernetes HPA owns replica decisions.
+
+- **vLLM / KServe:** `changeEvent.Replicas` is applied to `LLMInferenceService.spec.replicas`. Multi-node replicas remain logical Engine Groups, each spanning `TP × PP / gpu_per_pod` rank Pods; scaling changes group count, never the rank count inside a group.
+- **Native SGLang PD:** Prefill and Decode have separate StatefulSets. A role's logical replica count is its Engine Group count; physical StatefulSet replicas equal `EngineGroups × PodGroupSize`. Each group has a rank-0 discovery Service. Decode is autoscaled by default; Prefill is opt-in per service through `prefill_enabled` in the service Autoscaling dialog. The dialog exposes this switch only for native SGLang PD services. Role status keeps Prefill and Decode concurrency, ready/desired Engine Groups, and ready/desired Pods separate.
+- **SGLang metrics:** with Prometheus configured, the controller sums fresh `sglang:num_queue_reqs` and `sglang:num_running_reqs` from ready rank-0 Pods by role. Without this role-aware source, the backward-compatible service-level concurrency report targets Decode. Missing or stale role metrics do not trigger speculative scaling.
+- **Target safety:** pending targets are committed only after their matching reconcile succeeds. New demand supersedes an older pending target; stale acknowledgements cannot overwrite newer demand. A failed reconcile releases its matching pending marker so a later observation can retry. Scale-down cooldown is enforced by the controller.
+- **Scale-to-zero:** supported for ordinary vLLM services according to policy. Native SGLang PD keeps at least one Engine Group in each role; whole-service suspension and restoration are not yet coordinated.
+
+The autoscaler is an observer and desired-state producer, not a second workload controller. Workload creation, discovery, readiness, scaling and teardown stay in the existing engine-specific reconciliation paths.
 
 ## 1. Goals and Non-Goals
 

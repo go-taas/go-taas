@@ -32,7 +32,10 @@ import (
 
 // eventTypeReconcileRoute is the heartbeat event that re-applies a
 // service's route without changing its running state.
-const eventTypeReconcileRoute = "reconcile_route"
+const (
+	eventTypeReconcileRoute    = "reconcile_route"
+	eventTypeAutoscalingResync = "autoscaling_resync"
+)
 
 // changeEvent mirrors the desired-state change published by the infer
 // module (architecture Section 4.5.1).
@@ -148,6 +151,9 @@ type autoscalingPolicy struct {
 	TargetConcurrency int  `json:"target_concurrency"`
 	ScaleToZero       bool `json:"scale_to_zero"`
 	CooldownSeconds   int  `json:"cooldown_seconds"`
+	// PrefillEnabled opts native SGLang PD into independent Prefill
+	// autoscaling. False preserves the established Decode-only default.
+	PrefillEnabled bool `json:"prefill_enabled,omitempty"`
 }
 
 // statusReport is the observed-state report published on the status
@@ -165,13 +171,25 @@ type statusReport struct {
 // autoscalingStatus is the autoscaling status block inside a status
 // report (feature #16, §6.2).
 type autoscalingStatus struct {
-	State              string `json:"state"`
-	CurrentReplicas    int    `json:"current_replicas"`
-	DesiredReplicas    int    `json:"desired_replicas"`
-	CurrentConcurrency int    `json:"current_concurrency"`
-	TargetConcurrency  int    `json:"target_concurrency"`
-	LastScalingEventAt string `json:"last_scaling_event_at"`
-	ErrorReason        string `json:"error_reason"`
+	State              string                           `json:"state"`
+	CurrentReplicas    int                              `json:"current_replicas"`
+	DesiredReplicas    int                              `json:"desired_replicas"`
+	CurrentConcurrency int                              `json:"current_concurrency"`
+	TargetConcurrency  int                              `json:"target_concurrency"`
+	LastScalingEventAt string                           `json:"last_scaling_event_at"`
+	ErrorReason        string                           `json:"error_reason"`
+	RoleStatus         map[string]roleAutoscalingStatus `json:"role_status,omitempty"`
+}
+
+// roleAutoscalingStatus reports both logical Engine Groups and physical pods.
+// The group count is the scheduling unit; pod count includes TP/PP ranks.
+type roleAutoscalingStatus struct {
+	DesiredGroups int32 `json:"desired_groups"`
+	ReadyGroups   int32 `json:"ready_groups"`
+	DesiredPods   int32 `json:"desired_pods"`
+	ReadyPods     int32 `json:"ready_pods"`
+	UpdatedPods   int32 `json:"updated_pods"`
+	CurrentConcurrency int32 `json:"current_concurrency"`
 }
 
 // k8sReconciler is the default Reconciler backed by the Kubernetes
@@ -264,6 +282,14 @@ type k8sReconciler struct {
 	// warmupHostPath is the node directory the warmup cache lives in. A
 	// cache-delivery pod mounts it directly.
 	warmupHostPath string
+	// runtimeRegistry selects the lifecycle adapter for each engine/topology.
+	// It defaults to the legacy implementation so existing reconciliation
+	// behavior remains unchanged while runtimes migrate behind the interface.
+	runtimeRegistry *RuntimeRegistry
+	// autoscaler tracks accepted service specs and concurrency observations.
+	// Its decisions are emitted back onto the existing desired-state subject.
+	autoscaler    *runtimeAutoscaler
+	sglangMetrics *sglangPrometheusMetrics
 }
 
 // ServiceStateProvider reports the current desired state of an inference
@@ -329,7 +355,7 @@ func newReconcilerWithClientset(clientset kubernetes.Interface, dyn dynamic.Inte
 	if scheme == nil {
 		scheme = NewSchemeCache()
 	}
-	return &k8sReconciler{
+	r := &k8sReconciler{
 		clientset:       clientset,
 		statusPublisher: statusPublisher,
 		endpointBaseURL: endpointBaseURL,
@@ -339,6 +365,15 @@ func newReconcilerWithClientset(clientset kubernetes.Interface, dyn dynamic.Inte
 		dynamic:         dyn,
 		scheme:          scheme,
 	}
+	r.runtimeRegistry = NewRuntimeRegistry(&legacyRuntimeLifecycle{reconciler: r})
+	// SGLang PD has a native Kubernetes workload and Router lifecycle. Register
+	// it explicitly; all other engines (including vLLM) retain the legacy/KServe
+	// adapter until their own migration is complete.
+	if err := r.runtimeRegistry.Register("sglang", topologyPD, &sglangNativeRuntime{reconciler: r}); err != nil {
+		panic(err) // constructor invariants: registry and adapter are non-nil
+	}
+	r.autoscaler = newRuntimeAutoscaler(r)
+	return r
 }
 
 // SetEPP enables the KServe InferencePool route for every model. The
@@ -359,6 +394,13 @@ func (r *k8sReconciler) SetSGLangRouterConfig(image string, args []string) error
 	r.sglangRouterImage = strings.TrimSpace(image)
 	r.sglangRouterArgs = append([]string(nil), args...)
 	return nil
+}
+
+// SetSGLangAutoscalingPrometheus configures the Prometheus read path used by
+// native SGLang PD autoscaling. An empty URL disables metrics-driven scaling
+// and leaves the existing Gateway concurrency-report path unchanged.
+func (r *k8sReconciler) SetSGLangAutoscalingPrometheus(baseURL string, timeout time.Duration) {
+	r.sglangMetrics = newSGLangPrometheusMetrics(baseURL, r.namespace, timeout)
 }
 
 // SetSGLangMooncakeConfig configures an externally managed Mooncake
@@ -497,6 +539,14 @@ func (r *k8sReconciler) ApplyInferServiceChange(ctx context.Context, msg mq.Mess
 	}
 
 	switch evt.EventType {
+	case eventTypeAutoscalingResync:
+		// This heartbeat only restores the in-memory autoscaler working set.
+		// It deliberately does not re-apply Kubernetes resources or wait for
+		// engine readiness.
+		if r.autoscaler != nil {
+			r.autoscaler.remember(evt)
+		}
+		return nil
 	case "delete":
 		return r.applyDelete(ctx, evt)
 	case "stop":
@@ -523,14 +573,14 @@ func (r *k8sReconciler) ApplyInferServiceChange(ctx context.Context, msg mq.Mess
 		// endpoints. applyUpsert reconciles the storm from the resolved
 		// spec, so the engine-args event reuses it.
 		return r.applyUpsert(ctx, evt)
-	case "reconcile_route":
+	case eventTypeReconcileRoute:
 		// Re-state the service: the object carries the model's route, so
-		// re-applying the is what restores the route of a service whose object
-		// was removed or edited out of band. The spec is unchanged when
-		// nothing was touched, so no pod is recreated.
-		//
-		// The event carries the whole desired state, exactly like every other
-		// event: the object is composed from it, not merged into it.
+		// re-applying it restores a route removed or edited out of band. Keep
+		// the autoscaler's live replica target: the database stores the
+		// create-time count, not the current autoscaling target.
+		if r.autoscaler != nil {
+			evt = r.autoscaler.preserveDesiredTargets(evt)
+		}
 		return r.applyUpsert(ctx, evt)
 	default:
 		return mq.Permanent(fmt.Errorf("controller: unknown event_type %q", evt.EventType))
@@ -867,6 +917,33 @@ const (
 // and returned together so the broker retries, but each resource is still
 // attempted.
 func (r *k8sReconciler) teardown(ctx context.Context, evt changeEvent) error {
+	var err error
+	if r.runtimeRegistry == nil {
+		err = r.teardownLegacy(ctx, evt)
+	} else {
+		err = r.runtimeRegistry.Teardown(ctx, evt)
+	}
+	if err == nil && r.autoscaler != nil {
+		r.autoscaler.forget(evt.ServiceID)
+	}
+	return err
+}
+
+// teardownLegacy preserves the existing ownership-aware, best-effort cleanup
+// path. Runtime adapters forward here until they own their complete resources.
+func (r *k8sReconciler) teardownLegacy(ctx context.Context, evt changeEvent) error {
+	// Preserve the old direct-call behavior while the registry adapter owns
+	// this cleanup in normal controller operation.
+	if isSGLangNativePD(evt) {
+		if err := r.deleteSGLangPDResources(ctx, evt); err != nil {
+			return err
+		}
+		return r.teardownWithRuntime(ctx, evt, true)
+	}
+	return r.teardownWithRuntime(ctx, evt, false)
+}
+
+func (r *k8sReconciler) teardownWithRuntime(ctx context.Context, evt changeEvent, nativeSGLang bool) error {
 	var errs []error
 
 	// Fast path: delete the well-known names. The ownership check keeps a
@@ -900,8 +977,10 @@ func (r *k8sReconciler) teardown(ctx context.Context, evt changeEvent) error {
 	if err := r.deleteRdmaClaimTemplate(ctx, evt); err != nil {
 		errs = append(errs, fmt.Errorf("controller: delete rdma claim template %s: %w", rdmaClaimTemplateName(evt), err))
 	}
-	if err := r.deleteSGLangPDResources(ctx, evt); err != nil {
-		errs = append(errs, fmt.Errorf("controller: delete SGLang PD resources: %w", err))
+	if !nativeSGLang {
+		if err := r.deleteSGLangPDResources(ctx, evt); err != nil {
+			errs = append(errs, fmt.Errorf("controller: delete SGLang PD resources: %w", err))
+		}
 	}
 
 	// Backstop: sweep every resource still labeled with the service id.
@@ -1119,6 +1198,46 @@ func validateAcceleratorPartition(evt changeEvent) error {
 //
 // A failure to converge reports failed with the reason (AC7).
 func (r *k8sReconciler) applyUpsert(ctx context.Context, evt changeEvent) error {
+	var err error
+	if r.runtimeRegistry == nil {
+		err = r.applyUpsertLegacy(ctx, evt)
+	} else {
+		err = r.runtimeRegistry.Apply(ctx, evt)
+	}
+	// A superseded event is acknowledged, but it must not become the
+	// autoscaler's committed desired state: a newer change owns the service.
+	if errors.Is(err, errReconcileSuperseded) {
+		if r.autoscaler != nil {
+			r.autoscaler.reject(evt)
+		}
+		return nil
+	}
+	if r.autoscaler != nil {
+		if err == nil {
+			if evt.EventType == eventTypeReconcileRoute {
+				r.autoscaler.resync(evt)
+			} else {
+				r.autoscaler.remember(evt)
+			}
+		} else {
+			r.autoscaler.reject(evt)
+		}
+	}
+	return err
+}
+
+// applyUpsertLegacy is the existing, fully featured reconciler. Runtime
+// adapters deliberately forward here until their native builders are migrated.
+func (r *k8sReconciler) applyUpsertLegacy(ctx context.Context, evt changeEvent) error {
+	// Preserve the historical helper contract for direct callers and tests.
+	// Production dispatch selects the native adapter explicitly via Registry.
+	return r.applyUpsertWithRuntime(ctx, evt, isSGLangNativePD(evt))
+}
+
+// applyUpsertWithRuntime keeps shared validation, ownership, storage, status and
+// readiness semantics in one place while the selected runtime owns workload
+// creation and teardown.
+func (r *k8sReconciler) applyUpsertWithRuntime(ctx context.Context, evt changeEvent, nativeSGLang bool) error {
 	// The desired workload is composed from the event alone, so an event
 	// without an engine image cannot start the selected engine. Every
 	// publisher resolves the image before publishing; a missing image is a
@@ -1134,7 +1253,7 @@ func (r *k8sReconciler) applyUpsert(ctx context.Context, evt changeEvent) error 
 	if r.serviceSuperseded(ctx, evt.ServiceID) {
 		logger.S().Infow("controller: skipping obsolete change, service is stopped, deleted or has a newer change queued",
 			"service_id", evt.ServiceID, "name", evt.Name, "event", evt.EventType)
-		return nil
+		return errReconcileSuperseded
 	}
 	// Enflame S60 is a GCushare partition, not a whole card. The API rejects
 	// this at creation; this guard keeps a pre-existing or hand-published
@@ -1202,16 +1321,10 @@ func (r *k8sReconciler) applyUpsert(ctx context.Context, evt changeEvent) error 
 		}
 	}
 	if isSGLangNativePD(evt) {
-		if r.gangScheduling() && !r.usesHAMiScheduler(evt) {
-			if err := applyPodGroup(ctx, r.dynamic, r.buildPodGroup(evt)); err != nil {
-				return r.reportFailure(ctx, evt, err)
-			}
-		} else if r.usesHAMiScheduler(evt) {
-			if err := deleteUnstructuredOwnedBy(ctx, r.dynamic, podGroupGVR, r.namespace, podGroupName(evt), evt.ServiceID); err != nil {
-				return r.reportFailure(ctx, evt, err)
-			}
+		if !nativeSGLang {
+			return r.reportFailure(ctx, evt, fmt.Errorf("controller: SGLang PD requires native runtime adapter"))
 		}
-		if err := r.applySGLangPD(ctx, evt); err != nil {
+		if err := r.applySGLangNativeWorkload(ctx, evt); err != nil {
 			return r.reportFailure(ctx, evt, err)
 		}
 	} else if r.dynamic != nil {
@@ -1282,6 +1395,38 @@ func (r *k8sReconciler) applyUpsert(ctx context.Context, evt changeEvent) error 
 		return r.reportFailure(ctx, evt, err)
 	}
 
+	// A zero-replica autoscaling target is a valid terminal serving state.
+	// Do not wait for an engine that intentionally has no Pods: the readiness
+	// probe would otherwise hold the durable change message until its timeout.
+	if desiredEnginePodCount(evt) == 0 {
+		endpoints := []string{r.endpointForEvent(evt)}
+		status := &autoscalingStatus{
+			State: "scaled-to-zero", CurrentReplicas: 0, DesiredReplicas: 0,
+		}
+		if err := r.publishStatusWithAutoscaling(ctx, evt.ServiceID, "running", endpoints, nil, status); err != nil {
+			logger.S().Warnw("controller: publish scaled-to-zero status failed",
+				"service_id", evt.ServiceID, "err", err)
+		}
+		logger.S().Infow("controller: inference service scaled to zero",
+			"service_id", evt.ServiceID, "name", evt.Name)
+		return nil
+	}
+
+	// Scale-to-zero is a valid autoscaling target for vLLM. There is no engine
+	// Pod to probe while the service is idle; publish the terminal observation
+	// and let the next non-zero desired-state event follow the normal cold-start
+	// readiness path.
+	if !isSGLangNativePD(evt) && evt.Autoscaling != nil &&
+		evt.Autoscaling.Enabled && evt.Autoscaling.ScaleToZero && evt.Replicas == 0 {
+		endpoints := []string{r.endpointForEvent(evt)}
+		status := &autoscalingStatus{State: "scaled-to-zero", CurrentReplicas: 0, DesiredReplicas: 0}
+		if err := r.publishStatusWithAutoscaling(ctx, evt.ServiceID, "running", endpoints, nil, status); err != nil {
+			logger.S().Warnw("controller: publish scaled-to-zero status failed", "service_id", evt.ServiceID, "err", err)
+		}
+		logger.S().Infow("controller: inference service scaled to zero", "service_id", evt.ServiceID, "name", evt.Name)
+		return nil
+	}
+
 	// Follow the pods: "starting" once the scheduler placed them on a node,
 	// "running" only when the engine itself answers. A pod that is merely
 	// Running has not loaded its weights yet, so its readiness says nothing
@@ -1290,28 +1435,11 @@ func (r *k8sReconciler) applyUpsert(ctx context.Context, evt changeEvent) error 
 		if errors.Is(err, errReconcileSuperseded) {
 			logger.S().Infow("controller: engine wait abandoned, service was stopped, deleted or has a newer change queued",
 				"service_id", evt.ServiceID, "name", evt.Name)
-			return nil
+			return errReconcileSuperseded
 		}
 		return r.reportFailure(ctx, evt, err)
 	}
 
-	if isSGLangNativePD(evt) {
-		if err := r.awaitSGLangRouterReady(ctx, evt); err != nil {
-			return r.reportFailure(ctx, evt, err)
-		}
-		if err := r.applySGLangFrontendService(ctx, evt); err != nil {
-			return r.reportFailure(ctx, evt, err)
-		}
-		if err := deleteLLMInferenceService(ctx, r.dynamic, r.namespace, llmSVCName(evt)); err != nil {
-			return r.reportFailure(ctx, evt, err)
-		}
-		if err := r.deleteLegacyDeployment(ctx, evt.Name); err != nil {
-			return r.reportFailure(ctx, evt, err)
-		}
-		if err := r.deleteLegacyHPA(ctx, evt.Name); err != nil {
-			return r.reportFailure(ctx, evt, err)
-		}
-	}
 	endpoints := []string{r.endpointForEvent(evt)}
 	// The replica count is pinned, so the served count is what the cluster
 	// reports: a running service with one ready pod says 1 of the 1..N range,
@@ -1325,7 +1453,12 @@ func (r *k8sReconciler) applyUpsert(ctx context.Context, evt changeEvent) error 
 			desiredReplicas += int(role.Replicas * role.PodGroupSize)
 		}
 	}
-	serving := &autoscalingStatus{CurrentReplicas: r.readyReplicaCount(ctx, evt), DesiredReplicas: desiredReplicas}
+	currentReplicas := r.readyReplicaCount(ctx, evt)
+	serving := &autoscalingStatus{
+		State: autoscalingReplicaState(currentReplicas, desiredReplicas),
+		CurrentReplicas: currentReplicas,
+		DesiredReplicas: desiredReplicas,
+	}
 	if err := r.publishStatusWithAutoscaling(ctx, evt.ServiceID, "running", endpoints, nil, serving); err != nil {
 		logger.S().Warnw("controller: publish running status failed",
 			"service_id", evt.ServiceID, "err", err)
@@ -1904,6 +2037,13 @@ func engineCommand(evt changeEvent, mountPath, weightPath, servedName string, ro
 		base = append(base, "--served-model-name", servedName)
 	}
 	base = append(base, topologyEngineArgs(evt.Image.Engine, role, engineArgs, evt)...)
+	// Native SGLang PD autoscaling consumes Engine queue metrics. Enable the
+	// exporter on both roles when autoscaling is active.
+	if isSGLangNativePD(evt) && evt.Autoscaling != nil && evt.Autoscaling.Enabled {
+		if _, configured := engineArgs["enable-metrics"]; !configured {
+			base = append(base, "--enable-metrics")
+		}
+	}
 	base = appendEngineArgs(base, engineArgs, extraArgs)
 	if !multiPod {
 		return base
@@ -2352,6 +2492,18 @@ func (r *k8sReconciler) cardTypeLabelKeyFor(ctx context.Context, cardType string
 // The in-cluster address has to name the workload Service and the port the
 // engine listens on.
 func (r *k8sReconciler) endpointForEvent(evt changeEvent) string {
+	if r.runtimeRegistry == nil {
+		return r.endpointForEventLegacy(evt)
+	}
+	endpoint, err := r.runtimeRegistry.EndpointForEvent(evt)
+	if err != nil {
+		logger.S().Warnw("controller: runtime endpoint lookup failed; using legacy endpoint", "service_id", evt.ServiceID, "err", err)
+		return r.endpointForEventLegacy(evt)
+	}
+	return endpoint
+}
+
+func (r *k8sReconciler) endpointForEventLegacy(evt changeEvent) string {
 	if r.endpointBaseURL != "" {
 		return strings.TrimSuffix(r.endpointBaseURL, "/") + "/" + evt.Name + "/v1"
 	}

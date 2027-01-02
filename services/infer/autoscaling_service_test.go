@@ -300,3 +300,45 @@ func TestAutoscalingStateProto(t *testing.T) {
 	assert.Equal(t, inferv1.AutoscalingState_AUTOSCALING_STATE_ERROR, autoscalingStateProto("error"))
 	assert.Equal(t, inferv1.AutoscalingState_AUTOSCALING_STATE_UNSPECIFIED, autoscalingStateProto("unknown"))
 }
+
+func TestAutoscalingPolicyPrefillEnabledRoundTrip(t *testing.T) {
+	protoPolicy := &inferv1.AutoscalingPolicy{
+		Enabled: true, MinReplicas: 1, MaxReplicas: 8,
+		TargetConcurrency: 16, CooldownSeconds: 60, PrefillEnabled: true,
+	}
+	modelPolicy := policyFromProto(protoPolicy)
+	require.NotNil(t, modelPolicy)
+	assert.True(t, modelPolicy.PrefillEnabled)
+
+	encoded, err := json.Marshal(modelPolicy)
+	require.NoError(t, err)
+	var stored map[string]any
+	require.NoError(t, json.Unmarshal(encoded, &stored))
+	assert.Equal(t, true, stored["prefill_enabled"], "per-service JSON policy must persist the opt-in")
+
+	got := policyToProto(modelPolicy)
+	require.NotNil(t, got)
+	assert.True(t, got.GetPrefillEnabled())
+}
+
+
+func TestPrefillAutoscalingSupportIsNativeSGLangPDOnly(t *testing.T) {
+	tests := []struct {
+		name     string
+		topology string
+		engine   string
+		want     bool
+	}{
+		{name: "native SGLang PD", topology: TopologyPD, engine: "sglang", want: true},
+		{name: "vLLM PD", topology: TopologyPD, engine: "vllm", want: false},
+		{name: "SGLang single", topology: TopologySingle, engine: "sglang", want: false},
+		{name: "SGLang multinode", topology: TopologyMultiNode, engine: "sglang", want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := supportsPrefillAutoscaling(tt.topology, tt.engine); got != tt.want {
+				t.Fatalf("supportsPrefillAutoscaling(%q, %q) = %v, want %v", tt.topology, tt.engine, got, tt.want)
+			}
+		})
+	}
+}

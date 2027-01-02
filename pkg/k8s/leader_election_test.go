@@ -307,9 +307,13 @@ func TestLeaderElectionGracefulReleasePreservesTakeoverCounter(t *testing.T) {
 	case <-time.After(20 * time.Second):
 		t.Fatal("the first replica never became the leader")
 	}
+	// Capture the counter after the initial acquisition. client-go counts
+	// that initial holder transition too, so a subsequent takeover must add
+	// exactly one rather than assume the absolute counter starts at zero.
+	transitionsBeforeTakeover := readTransitions(t, client)
 
-	// replica B waits, then takes over when A is released: that takeover
-	// increments the counter to 1.
+	// replica B waits, then takes over when A is released: the counter must
+	// increase by exactly one from the first leader's recorded baseline.
 	followerCtx, stopFollower := context.WithCancel(context.Background())
 	defer stopFollower()
 	followerErr := make(chan error, 1)
@@ -334,8 +338,8 @@ func TestLeaderElectionGracefulReleasePreservesTakeoverCounter(t *testing.T) {
 	}
 
 	transitionsAfterTakeover := readTransitions(t, client)
-	require.Equal(t, int32(1), transitionsAfterTakeover,
-		"the second holder should have incremented the takeover counter")
+	require.Equal(t, transitionsBeforeTakeover+1, transitionsAfterTakeover,
+		"the second holder should increment the takeover counter exactly once")
 
 	// B's graceful release must keep the counter, not reset it. The elector
 	// releases through the same releaseLease the handle calls; driving it once

@@ -60,6 +60,29 @@ func (r *Repository) FindByID(ctx context.Context, id string) (*Image, error) {
 	return row, nil
 }
 
+// EnginesByIDs returns the engine name for each image id in one query.
+// Missing image ids are omitted; callers can treat them as unsupported.
+func (r *Repository) EnginesByIDs(ctx context.Context, ids []string) (map[string]string, error) {
+	out := make(map[string]string, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	var rows []struct {
+		ID     string
+		Engine string
+	}
+	if err := r.DB(ctx).Model(&Image{}).
+		Select("id, engine").
+		Where("id IN ?", ids).
+		Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		out[row.ID] = row.Engine
+	}
+	return out, nil
+}
+
 // FindByTriple returns the image with the given (name, tag, accelerator)
 // triple. A miss maps to CodeImageNotFound.
 func (r *Repository) FindByTriple(ctx context.Context, name, tag, accelerator string) (*Image, error) {

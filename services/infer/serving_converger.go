@@ -57,7 +57,8 @@ type ServingConverger struct {
 	models   *model.Repository
 	pub      mq.Client
 	storage  storage.Config
-	interval time.Duration
+	interval        time.Duration
+	autoscalingOnly bool
 }
 
 // NewServingConverger builds the converger over the service repository, the
@@ -70,15 +71,16 @@ func NewServingConverger(repo *InferenceServiceRepository, models *model.Reposit
 }
 
 // NewServingConvergerFromConfig builds the converger from the shared
-// components when the feature is enabled. It returns nil when disabled or when
-// the required components are unavailable, so callers can pass the result
-// straight to AddRunner.
+// components. When ordinary serving convergence is disabled, it still runs
+// in autoscaling-only mode to rebuild the controller's in-memory working set
+// after a restart or leader failover. It returns nil when required components
+// are unavailable, so callers can pass the result straight to AddRunner.
 func NewServingConvergerFromConfig(components server.Components) *ServingConverger {
 	if components == nil || components.DB() == nil || components.MQ() == nil {
 		return nil
 	}
 	cfg := config.GetConfig()
-	if cfg == nil || !cfg.Infer.TeardownConverger.Enabled {
+	if cfg == nil {
 		return nil
 	}
 	raw := components.DB().GormDB()
@@ -97,7 +99,9 @@ func NewServingConvergerFromConfig(components server.Components) *ServingConverg
 	if cfg.Infer.TeardownConverger.Interval > 0 {
 		interval = cfg.Infer.TeardownConverger.Interval
 	}
-	return NewServingConverger(NewInferenceServiceRepository(db), model.NewRepository(db), pub, cfg.Storage, interval)
+	converger := NewServingConverger(NewInferenceServiceRepository(db), model.NewRepository(db), pub, cfg.Storage, interval)
+	converger.autoscalingOnly = !cfg.Infer.TeardownConverger.Enabled
+	return converger
 }
 
 // RunnerName implements server.Runner.
@@ -124,6 +128,35 @@ func (c *ServingConverger) runOnce(ctx context.Context) {
 	if c.repo == nil || c.pub == nil {
 		return
 	}
+	if c.autoscalingOnly {
+		// Rebuild the controller's in-memory autoscaler working set after a
+		// restart or leader failover. Page through the complete running fleet.
+		for offset := 0; ; offset += servingConvergerLimit {
+			rows, err := c.repo.ListRunningPage(ctx, offset, servingConvergerLimit)
+			if err != nil {
+				logger.S().Warnw("infer: autoscaling resync query failed", "offset", offset, "err", err)
+				return
+			}
+			for _, row := range rows {
+				evt, err := c.desiredState(ctx, row)
+				if err != nil {
+					logger.S().Warnw("infer: autoscaling resync resolve failed", "service_id", row.ID, "err", err)
+					continue
+				}
+				if evt.Autoscaling == nil || !evt.Autoscaling.Enabled {
+					continue
+				}
+				evt.EventType = "autoscaling_resync"
+				if err := publishChange(ctx, c.pub, evt); err != nil {
+					logger.S().Warnw("infer: autoscaling resync publish failed", "service_id", row.ID, "err", err)
+				}
+			}
+			if len(rows) < servingConvergerLimit {
+				return
+			}
+		}
+	}
+
 	rows, err := c.repo.ListNeedingConvergence(ctx, servingConvergerLimit, time.Now().UTC().Add(-servingRetryAfter))
 	if err != nil {
 		logger.S().Warnw("infer: serving converger query failed", "err", err)
@@ -132,13 +165,11 @@ func (c *ServingConverger) runOnce(ctx context.Context) {
 	for _, row := range rows {
 		evt, err := c.desiredState(ctx, row)
 		if err != nil {
-			logger.S().Warnw("infer: serving converger resolve failed",
-				"service_id", row.ID, "err", err)
+			logger.S().Warnw("infer: serving converger resolve failed", "service_id", row.ID, "err", err)
 			continue
 		}
 		if err := publishChange(ctx, c.pub, evt); err != nil {
-			logger.S().Warnw("infer: serving converger publish failed",
-				"service_id", row.ID, "err", err)
+			logger.S().Warnw("infer: serving converger publish failed", "service_id", row.ID, "err", err)
 		}
 	}
 }
@@ -148,5 +179,14 @@ func (c *ServingConverger) runOnce(ctx context.Context) {
 // it carries every resolved part: the model's weights, the engine image and
 // the engine's arguments.
 func (c *ServingConverger) desiredState(ctx context.Context, row *InferenceService) (changeEvent, error) {
-	return buildServiceEvent(ctx, c.models, c.storage, row, EventTypeReconcileRoute)
+	evt, err := buildServiceEvent(ctx, c.models, c.storage, row, EventTypeReconcileRoute)
+	if err != nil {
+		return changeEvent{}, err
+	}
+	policy, err := c.repo.ResolveEffectivePolicy(ctx, row)
+	if err != nil {
+		return changeEvent{}, err
+	}
+	evt.Autoscaling = policy
+	return evt, nil
 }

@@ -38,6 +38,7 @@ export function AutoscalingDialog({
     targetConcurrency: 32,
     scaleToZero: false,
     cooldownSeconds: 300,
+    prefillEnabled: service.prefillEnabled ?? false,
   });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -165,6 +166,15 @@ export function AutoscalingDialog({
           />
           {fieldErrors.targetConcurrency && <div className="field-error">{fieldErrors.targetConcurrency}</div>}
         </div>
+        {service.prefillAutoscalingSupported && (
+          <div className="form-field">
+            <label htmlFor="asd-prefill-enabled">{t('services.fieldPrefillAutoscaling')}</label>
+            <input id="asd-prefill-enabled" data-testid="asd-prefill-enabled" type="checkbox"
+              disabled={!policy.enabled} checked={policy.prefillEnabled ?? false}
+              onChange={(e) => set({ prefillEnabled: e.target.checked })} />
+            <div className="field-hint">{t('services.prefillAutoscalingHint')}</div>
+          </div>
+        )}
         <div className="form-field">
           <label htmlFor="asd-scale-to-zero">{t('services.fieldScaleToZero')}</label>
           <input

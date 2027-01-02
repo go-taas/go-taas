@@ -68,8 +68,19 @@ func TestFVTProjectMemberCRUD(t *testing.T) {
 	code, body = env.call(t, http.MethodPost, "/api/v1/admin/tenancy/projects/proj-a/members",
 		map[string]any{"userId": "u-3", "role": "admin"})
 	require.Equal(t, http.StatusOK, code, "body: %v", body)
+
+	// Remove the former administrator; u-3 keeps the project manageable.
+
 	code, body = env.call(t, http.MethodDelete, "/api/v1/admin/tenancy/projects/proj-a/members/u-2", nil)
 	require.Equal(t, http.StatusOK, code, "body: %v", body)
+
+	// The replacement administrator remains in the roster.
+	code, body = env.call(t, http.MethodGet, "/api/v1/admin/tenancy/projects/proj-a/members", nil)
+	require.Equal(t, http.StatusOK, code, "body: %v", body)
+	members = body["members"].([]any)
+	require.Len(t, members, 1)
+	assert.Equal(t, "u-3", members[0].(map[string]any)["userId"])
+	assert.Equal(t, tenancy.RoleAdmin, members[0].(map[string]any)["role"])
 
 	// Unknown project → 10006.
 	_, body = env.call(t, http.MethodGet, "/api/v1/admin/tenancy/projects/proj-missing/members", nil)

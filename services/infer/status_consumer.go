@@ -55,6 +55,16 @@ type autoscalingStatusReport struct {
 	TargetConcurrency  int    `json:"target_concurrency"`
 	LastScalingEventAt string `json:"last_scaling_event_at"`
 	ErrorReason        string `json:"error_reason"`
+	RoleStatus         map[string]autoscalingRoleStatusReport `json:"role_status,omitempty"`
+}
+
+type autoscalingRoleStatusReport struct {
+	CurrentConcurrency int32 `json:"current_concurrency"`
+	DesiredGroups int32 `json:"desired_groups"`
+	ReadyGroups int32 `json:"ready_groups"`
+	DesiredPods int32 `json:"desired_pods"`
+	ReadyPods int32 `json:"ready_pods"`
+	UpdatedPods int32 `json:"updated_pods"`
 }
 
 // StatusConsumer subscribes to the status subject and applies each
@@ -143,6 +153,18 @@ func (c *StatusConsumer) handle(ctx context.Context, msg mq.Message) error {
 		return nil
 	}
 
+	// Capture the previously persisted state before applying this report.
+	// The controller emits periodic observations; only a real service-state
+	// transition should fan out user-facing webhook/notification events.
+	previous, previousErr := c.repo.FindByID(ctx, report.ServiceID)
+	if previousErr != nil {
+		if ae, ok := apierrors.As(previousErr); ok && ae.Code == apierrors.CodeInferServiceNotFound {
+			return nil
+		}
+		return previousErr
+	}
+	stateChanged := statusReportChangesUserVisibleState(previous, report)
+
 	if err := c.repo.ApplyStatus(ctx, report.ServiceID, report.State, report.Endpoints, report.FailureReason, report.Autoscaling, report.AssignedSlice); err != nil {
 		if ae, ok := apierrors.As(err); ok && ae.Code == apierrors.CodeInferServiceNotFound {
 			// Late report for a deleted service: skip, do not retry.
@@ -157,29 +179,26 @@ func (c *StatusConsumer) handle(ctx context.Context, msg mq.Message) error {
 	// Feature #23 (AD10): publish the deployment.status_changed webhook
 	// event best-effort. A publish failure is logged and never fails the
 	// status application.
-	if c.publisher != nil {
-		if svc, err := c.repo.FindByID(ctx, report.ServiceID); err == nil && svc != nil {
-			webhook.PublishEvent(ctx, c.publisher, svc.OrganizationID,
-				webhook.EventDeploymentStatusChanged, "deploy-"+report.ServiceID,
-				map[string]any{
-					"service_id": report.ServiceID,
-					"state":      report.State,
-					"endpoints":  report.Endpoints,
-				})
-			// Feature #26 (AD9): publish the same event to
-			// notification.events for the in-console notification center.
-			notification.PublishEvent(ctx, c.publisher, svc.OrganizationID,
-				webhook.EventDeploymentStatusChanged, "deploy-"+report.ServiceID,
-				map[string]any{
-					"service_id": report.ServiceID,
-					"state":      report.State,
-					"endpoints":  report.Endpoints,
-				})
-		}
+	if c.publisher != nil && stateChanged && previous.State != StateStopped && previous.State != StateTerminated {
+		payload := map[string]any{"service_id": report.ServiceID, "state": report.State, "endpoints": report.Endpoints}
+		webhook.PublishEvent(ctx, c.publisher, previous.OrganizationID,
+			webhook.EventDeploymentStatusChanged, "deploy-"+report.ServiceID, payload)
+		notification.PublishEvent(ctx, c.publisher, previous.OrganizationID,
+			webhook.EventDeploymentStatusChanged, "deploy-"+report.ServiceID, payload)
 	}
 	logger.S().Infow("infer: status applied",
 		"service_id", report.ServiceID, "state", report.State)
 	return nil
+}
+
+func statusReportChangesUserVisibleState(previous *InferenceService, report statusReport) bool {
+	if previous == nil {
+		return false
+	}
+	if previous.State != report.State {
+		return true
+	}
+	return report.Autoscaling != nil && previous.AutoscalingState != report.Autoscaling.State
 }
 
 // isValidReportedState reports whether the controller-reported state is

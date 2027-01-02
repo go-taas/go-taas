@@ -14,6 +14,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/go-taas/go-taas/pkg/mq"
+	"github.com/go-taas/go-taas/services/image"
 	"github.com/go-taas/go-taas/services/model"
 
 	apierrors "github.com/go-taas/go-taas/pkg/errors"
@@ -36,7 +37,7 @@ func newInferTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open(testDSN(t)), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&InferenceService{}, &AutoscalingPolicy{}, &LoadTest{}, &DeploymentEvent{}, &InferenceServiceAccess{}))
+	require.NoError(t, db.AutoMigrate(&InferenceService{}, &AutoscalingPolicy{}, &LoadTest{}, &DeploymentEvent{}, &InferenceServiceAccess{}, &image.Image{}))
 	require.NoError(t, applyInferenceServiceNameIndex(db))
 	require.NoError(t, model.MigrateSchemaForFVT(db))
 	require.NoError(t, NewAutoscalingPolicyRepository(db).SeedDefault(context.Background()))

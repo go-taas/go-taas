@@ -30,6 +30,33 @@ The chart creates no Ingress. For HTTP(S) exposure it can own both Gateways
 (`ClusterIP`, `NodePort`, `LoadBalancer`) or add your own Ingress in front of
 the Service.
 
+
+## Native SGLang PD runtime
+
+SGLang services using the `pd` topology are reconciled by the controller's
+Kubernetes-native runtime: separate Prefill and Decode StatefulSets, role
+headless/discovery Services, and an SGLang Router are created and removed as
+one service lifecycle. vLLM continues through the KServe `LLMInferenceService` lifecycle; engines
+without a native controller path continue through their existing lifecycle.
+The controller-side runtime autoscaler publishes ordinary desired-state events
+and uses the same reconciler for replica updates. Decode is autoscaled by
+default; Prefill autoscaling is opt-in per service with `prefill_enabled: true`.
+When Prometheus is configured, SGLang PD load is collected from fresh queue and
+running-request metrics on ready rank-0 Pods. Native PD roles retain at least
+one Engine Group and do not support scale-to-zero.
+
+The controller must have the permissions rendered by
+`controller.rbac.create: true`. In particular, native PD needs StatefulSet,
+Service, ServiceAccount, Role and RoleBinding access in the inference
+namespace. If `controller.rbac.existingClusterRole` is used, grant the full
+rule set from `templates/rbac-controller.yaml` to that role.
+
+Keep `controller.leaderElection.enabled: true` when running multiple
+controller replicas (the chart default). Only the lease holder consumes
+desired-state events and runs the autoscaler, preventing competing autoscaler
+decisions and concurrent lifecycle operations. A single-replica deployment
+may disable leader election if it does not need HA.
+
 ## Inference gateway plugin (authentication and metering)
 
 `gatewayPlugin.enabled` adds a Wasm filter to the inference gateway that
@@ -618,9 +645,11 @@ Three mechanisms, highest precedence first:
 | `modelRouter.enabled` / `replicaCount` / `refreshInterval` | `false` / `2` / `30s` | serves provider-backed models on the data plane by choosing between the provider and the inference gateway |
 | `monitoring.prometheusURL` | `""` | Prometheus base URL; empty falls back to the controller's own samples |
 | `monitoring.inferenceNamespace` | `taas-infer` | Namespace the PromQL queries scope to |
-| `monitoring.inferenceServiceMonitor.*` | enabled | ServiceMonitor scraping the engine's own metrics through the KServe workload Service (needs the Prometheus Operator CRDs) |
+| `monitoring.inferenceServiceMonitor.*` | enabled | ServiceMonitor scraping KServe and native SGLang Engine Services (needs the Prometheus Operator CRDs); adds `namespace` / `pod` target labels |
 | `monitoring.gpuUtilizationMetric` / `gpuMemory*Metric` | DCGM | GPU exporter metric names; a HAMi vGPU cluster uses `hami_container_device_utilization_ratio` and `hami_vgpu_memory_*_bytes` |
 | `configOverrides` | `{}` | raw configuration file merged last |
+
+When `monitoring.prometheusURL` is set, the Controller also uses that Prometheus endpoint for native SGLang PD autoscaling. SGLang exports the scheduler gauges `sglang:num_running_reqs` and `sglang:num_queue_reqs`; the ServiceMonitor attaches Kubernetes `namespace` and `pod` target labels so the Controller can select the rank-0 Pod of each Engine Group. The default remains **Decode-only** to preserve existing behavior. To enable independent Prefill scaling for a native SGLang PD service, set `prefill_enabled: true` in that service's autoscaling policy (via `UpdateInferenceServiceAutoscaling`). The option is per service; the global default policy does not turn it on. The Prometheus Operator CRDs must be installed, and the ServiceMonitor labels must match the Prometheus instance's selector.
 
 `values.schema.json` validates the types, the `mode` and `service.type`
 enumerations and the port ranges; cross-field rules (an external dependency

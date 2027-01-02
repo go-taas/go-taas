@@ -58,6 +58,13 @@ var engineHTTPClient = &http.Client{Timeout: 3 * time.Second}
 // responds. Scheduling and container failures surface as failed with the
 // cluster's own reason.
 func (r *k8sReconciler) awaitEngineReady(ctx context.Context, evt changeEvent) error {
+	if r.runtimeRegistry == nil {
+		return r.awaitEngineReadyLegacy(ctx, evt)
+	}
+	return r.runtimeRegistry.AwaitEngineReady(ctx, evt)
+}
+
+func (r *k8sReconciler) awaitEngineReadyLegacy(ctx context.Context, evt changeEvent) error {
 	ctx, cancel := context.WithTimeout(ctx, engineReadyTimeout)
 	defer cancel()
 
@@ -480,6 +487,18 @@ func (r *k8sReconciler) llmInferenceServiceReady(ctx context.Context, evt change
 // beside the engine carries the same name and part-of labels, so matching on
 // those alone would count the router as a serving replica.
 func (r *k8sReconciler) enginePodSelector(evt changeEvent) string {
+	if r.runtimeRegistry == nil {
+		return r.enginePodSelectorLegacy(evt)
+	}
+	selector, err := r.runtimeRegistry.EnginePodSelector(evt)
+	if err != nil {
+		logger.S().Warnw("controller: runtime selector lookup failed; using legacy selector", "service_id", evt.ServiceID, "err", err)
+		return r.enginePodSelectorLegacy(evt)
+	}
+	return selector
+}
+
+func (r *k8sReconciler) enginePodSelectorLegacy(evt changeEvent) string {
 	if isSGLangNativePD(evt) {
 		return "app=" + evt.Name + "," + labelServiceID + "=" + evt.ServiceID + ",go-taas.com/component=" + sglangEngineComponent
 	}

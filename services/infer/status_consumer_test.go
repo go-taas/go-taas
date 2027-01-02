@@ -6,6 +6,23 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+func TestStatusReportChangesUserVisibleState(t *testing.T) {
+	previous := &InferenceService{State: StateRunning, AutoscalingState: "steady"}
+	unchanged := statusReport{State: StateRunning, Autoscaling: &autoscalingStatusReport{State: "steady"}}
+	if statusReportChangesUserVisibleState(previous, unchanged) {
+		t.Fatal("identical periodic status must not notify")
+	}
+	scaling := unchanged
+	scaling.Autoscaling = &autoscalingStatusReport{State: "scaling-up"}
+	if !statusReportChangesUserVisibleState(previous, scaling) {
+		t.Fatal("autoscaling state transition must notify")
+	}
+	lifecycle := unchanged
+	lifecycle.State = StateFailed
+	if !statusReportChangesUserVisibleState(previous, lifecycle) {
+		t.Fatal("lifecycle state transition must notify")
+	}
+}
 
 // TestIsValidReportedState verifies the set of states a controller report
 // may carry: the scheduling and engine-start phases (queued, starting)

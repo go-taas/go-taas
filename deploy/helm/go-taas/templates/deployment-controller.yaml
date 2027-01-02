@@ -8,6 +8,8 @@ metadata:
     {{- include "go-taas.labels" . | nindent 4 }}
     app.kubernetes.io/component: controller
 spec:
+  # Controller replicas are HA standbys; leader election ensures only one
+  # replica consumes inference events and runs runtime reconciliation/autoscaling.
   replicas: {{ .Values.controller.replicaCount }}
   selector:
     matchLabels:

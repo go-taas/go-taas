@@ -21,6 +21,32 @@
 
 Chart 不创建 Ingress。对外暴露方式由 `taasServer.service.type`（`ClusterIP`、`NodePort`、`LoadBalancer`）决定，或在网关端口前自行添加 Ingress。
 
+
+## SGLang PD 原生运行时
+
+使用 `pd` 拓扑的 SGLang 服务由 Controller 的 Kubernetes 原生 Runtime
+管理：分别创建 Prefill、Decode StatefulSet、角色级 Headless/发现 Service
+以及 SGLang Router，并在服务删除时统一清理。vLLM 仍走 KServe `LLMInferenceService` 生命周期；没有原生 Controller 路径的
+其他引擎继续走既有生命周期。
+
+SGLang PD 的自动扩缩容默认仅调整 Decode。若要为单个服务启用 Prefill
+独立扩缩容，请在该服务的 autoscaling 策略中设置 `prefill_enabled: true`，
+通过 `UpdateInferenceServiceAutoscaling` 更新。该开关按服务生效，默认关闭，
+不会改变既有服务的 Decode-only 行为。
+
+配置 Prometheus 后，Controller 从就绪的 rank-0 Pod 按角色采集新鲜的队列请求数与运行中请求数；缺失或过期的角色指标不会触发扩缩容。SGLang PD 的角色副本数表示逻辑 Engine Group 数，StatefulSet 副本数等于组数乘以每组 rank Pod 数。两个角色都至少保留一个 Engine Group，当前不支持缩容到零。
+
+Controller 必须拥有 `controller.rbac.create: true` 渲染出的权限。
+原生 PD 除常规推理负载权限外，还需要在推理命名空间管理 StatefulSet、
+Service、ServiceAccount、Role 和 RoleBinding。如果配置
+`controller.rbac.existingClusterRole`，请确保自定义 ClusterRole 包含
+`templates/rbac-controller.yaml` 中的完整规则。
+
+多副本 Controller 必须保持 `controller.leaderElection.enabled: true`
+（Chart 默认开启）。只有持有 Lease 的实例会消费期望状态事件并运行
+Autoscaler，避免多个实例同时计算扩缩容目标或并发操作同一组 StatefulSet。
+单副本且不需要 HA 时可以关闭 Leader Election。
+
 ## 推理网关插件（鉴权与计量）
 
 `gatewayPlugin.enabled` 会给推理网关挂上一个 Wasm 过滤器，校验 API Key 并上报词元用量，使推理流量在数据面
@@ -487,9 +513,11 @@ secrets:
 | `gatewayPlugin.enabled` / `failOpen` / `cacheTTL` / `verifyTimeout` | `false` / `false` / `30s` / `500ms` | 校验 API Key 并上报计量的 Wasm 过滤器 |
 | `monitoring.prometheusURL` | `""` | Prometheus 地址；为空时回退到控制器自身采集的样本 |
 | `monitoring.inferenceNamespace` | `taas-infer` | PromQL 查询限定的命名空间 |
-| `monitoring.inferenceServiceMonitor.*` | 启用 | 通过 KServe 工作负载 Service 抓取引擎自身指标的 ServiceMonitor（需要 Prometheus Operator CRD） |
+| `monitoring.inferenceServiceMonitor.*` | 启用 | 抓取 KServe 与原生 SGLang Engine Service 的 ServiceMonitor（需要 Prometheus Operator CRD）；会补充 `namespace` / `pod` 目标标签 |
 | `monitoring.gpuUtilizationMetric` / `gpuMemory*Metric` | DCGM | GPU 指标名；HAMi vGPU 集群使用 `hami_container_device_utilization_ratio` 与 `hami_vgpu_memory_*_bytes` |
 | `configOverrides` | `{}` | 最后合并的原始配置文件 |
+
+设置 `monitoring.prometheusURL` 后，Controller 也会使用该 Prometheus 实例驱动原生 SGLang PD 自动扩缩容。SGLang 提供调度器指标 `sglang:num_running_reqs` 和 `sglang:num_queue_reqs`；ServiceMonitor 会从 Kubernetes 抓取目标补充 `namespace`、`pod` 标签，使 Controller 能准确定位每个 Engine Group 的 rank-0 Pod。为保持兼容，默认仍然只自动伸缩 **Decode**，不会自动调整 Prefill 副本。需要预先安装 Prometheus Operator CRD，并确保 ServiceMonitor 标签符合 Prometheus 实例的选择器。
 
 `values.schema.json` 校验类型、`mode` 与 `service.type` 枚举以及端口范围；无法用 Schema 表达的跨字段规则（external 依赖必须有 host、external 数据库必须提供密码或设置 `secrets.existingSecret`）由模板给出明确报错。
 

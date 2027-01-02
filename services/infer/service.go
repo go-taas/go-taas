@@ -1250,10 +1250,15 @@ func (s *Service) ListInferenceServices(ctx context.Context, req *inferv1.ListIn
 		ids = append(ids, row.ID)
 	}
 	restricted := s.restrictedServiceIDs(ctx, repo, ids)
+	prefillSupport, err := prefillAutoscalingSupport(ctx, repo.db.DB(ctx), rows)
+	if err != nil {
+		return nil, err
+	}
 	services := make([]*inferv1.InferenceServiceSummary, 0, len(rows))
 	for _, row := range rows {
 		effective := effectivePolicyForRow(row, globalDefault)
 		summary := summarizeService(row, effective)
+		summary.PrefillAutoscalingSupported = prefillSupport[row.ID]
 		summary.AccessRestricted = restricted[row.ID]
 		s.withSharedGpu(ctx, summary, row)
 		services = append(services, summary)
@@ -1300,7 +1305,12 @@ func (s *Service) GetInferenceService(ctx context.Context, req *inferv1.GetInfer
 	if row.State == StateRunning {
 		endpoints = s.clientEndpoints(ctx, row)
 	}
+	prefillSupport, err := prefillAutoscalingSupport(ctx, repo.db.DB(ctx), []*InferenceService{row})
+	if err != nil {
+		return nil, err
+	}
 	summary := summarizeService(row, effective)
+	summary.PrefillAutoscalingSupported = prefillSupport[row.ID]
 	summary.AccessRestricted = s.restrictedServiceIDs(ctx, repo, []string{row.ID})[row.ID]
 	s.withSharedGpu(ctx, summary, row)
 	slice := assignedSliceFromRow(row)
@@ -1398,9 +1408,20 @@ func autoscalingStatusFromRow(row *InferenceService) *inferv1.AutoscalingStatus 
 		TargetConcurrency:  clampToInt32(row.AutoscalingTargetConcurrency),
 		ErrorReason:        row.AutoscalingErrorReason,
 	}
-	if row.AutoscalingLastScalingEventAt != nil {
-		status.LastScalingEventAt = row.AutoscalingLastScalingEventAt.Unix()
+	if len(row.AutoscalingRoleStatus) > 0 {
+		var roles map[string]autoscalingRoleStatusReport
+		if err := json.Unmarshal(row.AutoscalingRoleStatus, &roles); err == nil && len(roles) > 0 {
+			status.RoleStatus = make(map[string]*inferv1.AutoscalingRoleStatus, len(roles))
+			for role, observed := range roles {
+				status.RoleStatus[role] = &inferv1.AutoscalingRoleStatus{
+					CurrentConcurrency: observed.CurrentConcurrency,
+					DesiredGroups: observed.DesiredGroups, ReadyGroups: observed.ReadyGroups,
+					DesiredPods: observed.DesiredPods, ReadyPods: observed.ReadyPods, UpdatedPods: observed.UpdatedPods,
+				}
+			}
+		}
 	}
+	if row.AutoscalingLastScalingEventAt != nil { status.LastScalingEventAt = row.AutoscalingLastScalingEventAt.Unix() }
 	return status
 }
 
@@ -2668,6 +2689,44 @@ func (s *Service) resolvePoolName(ctx context.Context, poolID string) string {
 	return name
 }
 
+// prefillAutoscalingSupport resolves the engine capability for a page of
+// services in one query. PD topology is also supported by vLLM, but the
+// controller's independent Prefill autoscaler is currently native-SGLang-only.
+func prefillAutoscalingSupport(ctx context.Context, db *gorm.DB, rows []*InferenceService) (map[string]bool, error) {
+	out := make(map[string]bool, len(rows))
+	imageIDs := make([]string, 0, len(rows))
+	seen := make(map[string]struct{}, len(rows))
+	for _, row := range rows {
+		if row == nil || storedTopologyName(row.Topology) != TopologyPD || row.ImageID == "" {
+			continue
+		}
+		if _, ok := seen[row.ImageID]; ok {
+			continue
+		}
+		seen[row.ImageID] = struct{}{}
+		imageIDs = append(imageIDs, row.ImageID)
+	}
+	if len(imageIDs) == 0 {
+		return out, nil
+	}
+	engines, err := image.NewRepository(db).EnginesByIDs(ctx, imageIDs)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		if row != nil && storedTopologyName(row.Topology) == TopologyPD {
+			out[row.ID] = supportsPrefillAutoscaling(row.Topology, engines[row.ImageID])
+		}
+	}
+	return out, nil
+}
+
+// supportsPrefillAutoscaling reports whether the independent Prefill
+// autoscaler is available for the service's engine and topology.
+func supportsPrefillAutoscaling(topology, engine string) bool {
+	return storedTopologyName(topology) == TopologyPD && strings.EqualFold(strings.TrimSpace(engine), "sglang")
+}
+
 // summarizeService maps a row to the API summary. effective is the
 // resolved effective autoscaling policy (the global default when the
 // service stores {}).
@@ -2689,6 +2748,7 @@ func summarizeService(row *InferenceService, effective *AutoscalingPolicy) *infe
 		State:              row.State,
 		UpdatedAt:          row.UpdatedAt.Unix(),
 		AutoscalingEnabled: enabled,
+		PrefillEnabled:     effective != nil && effective.PrefillEnabled,
 		CurrentReplicas:    clampToInt32(row.AutoscalingCurrentReplicas),
 		MinReplicas:        clampToInt32(min),
 		MaxReplicas:        clampToInt32(max),

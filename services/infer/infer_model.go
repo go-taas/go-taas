@@ -120,6 +120,8 @@ type InferenceService struct {
 	AutoscalingLastScalingEventAt *time.Time
 	// AutoscalingErrorReason is the failure reason when state=error.
 	AutoscalingErrorReason string `gorm:"size:512;not null;default:''"`
+	// AutoscalingRoleStatus stores per-role SGLang PD observations.
+	AutoscalingRoleStatus datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
 	// PoolID is the vGPU slicing pool the service opted into (feature
 	// #52, AD2). Empty = whole card.
 	PoolID string `gorm:"column:pool_id;size:64;not null;default:'';index"`

@@ -6,7 +6,7 @@
 | 文档范围 | 架构与详细设计：服务拓扑的数据模型、创建/更新接口、控制器的期望状态、Pod 覆盖方式、路由、自动扩缩容、删除与本次实际执行的验证 |
 | 归属模块 | `services/infer`（拓扑校验、创建/更新、变更事件） · `internal/controller`（`serving.go`、`routing.go`、`reconciler.go`、`podgroup.go`） · `services/image`（`GetImageRegistryConfig`） · `web` 管理控制台（`DeployForm`、`ServiceDetailPage`、`InferenceServicesPage`、`ImagesPage`）与用户控制台（`OrgIdentity`） · `pkg/errors`（10319） |
 | 关联文档 | [服务运行时使用指南](../guides/serving-runtime.md)（实际创建了什么、一个请求怎么到达 Pod） · [模型目录与一键部署](./model-catalog-deployment.md)（部署表单与服务页面） · [推理自动扩缩容](./inference-autoscaling.md)（服务上的扩缩容策略） · [镜像管理](./image-management.md)（镜像清单与导入流程） · [SGLang 原生 PD Serving](./sglang-native-pd-serving.zh-cn.md)（SGLang 多 PD/TP/PP、Router 与 HiCache） |
-| 状态 | KServe 路径已实现；SGLang 原生 PD 路径见独立文档，GPU E2E 待验收 |
+| 状态 | vLLM KServe 路径与 SGLang 原生 PD Controller 路径已实现；GPU E2E 验收取决于目标环境 |
 
 ---
 
@@ -20,11 +20,12 @@
 | --- | --- | --- |
 | `single` | `spec.replicas` 与一个 `main` 模板；Pod 独占 `TP × PP` 张卡 | 1 |
 | `multinode` | 同一模板加 `spec.worker` 与 `spec.parallelism.data = TP × PP / gpu_per_pod` | TP × PP / gpu_per_pod |
-| `pd` | `spec.prefill{replicas,template}` 加 `spec.template` 里的 decode 模板，两者 `parallelism.data` 相同 | prefill Pod 数 + decode Pod 数 |
+| `pd`（KServe 支持的引擎） | `spec.prefill{replicas,template}` 加 `spec.template` 里的 decode 模板 | Prefill Pod 数 + Decode Pod 数 |
+| `pd`（SGLang 原生） | 独立的 Prefill / Decode StatefulSet；角色级 TP/PP 与 Engine Group 数 | 各角色 Engine Group 数 × 每组 rank Pod 数 |
 
 ## 2. 设计决策
 
-**AD1 — 一个服务一个对象，Pod 由平台定义。** `spec.template` 就是平台的引擎 Pod，经 JSON 转成 unstructured 形状，让 Kubernetes 的 `omitempty` 把空默认值挡在 CRD 之外。工作负载、Pod 身份与滚动更新由 KServe 负责，平台从不为服务写 `Deployment`。
+**AD1 — 一个期望服务，按引擎选择资源模型。** vLLM 使用平台提供的 `spec.template` 引擎 Pod 覆盖，由 KServe 物化工作负载并管理 Pod 身份。SGLang 原生 PD 刻意独立于该对象模型：Controller 直接管理 Prefill/Decode StatefulSet、Headless 与每组 discovery Service、Router Deployment 及其清理。
 
 **AD2 — 容器是覆盖，不是第二个容器。** 预置模板把模型服务容器命名为 `main`，KServe 按**名字**把覆盖合并进容器。因此平台的引擎容器必须改名为 `main`；叫别的名字只会被当成新容器加进去，Pod 里就会同时跑两个模型服务。
 
@@ -40,7 +41,7 @@
 
 **AD8 — 路由按模型解析服务，路由里带服务名。** 控制台给每个服务发布的入口是 `<host>/<service>/v1`，调用方因此有一条稳定的地址；模型名仍然写在请求体里。模型路由把模型解析成服务：开启 endpoint picker 时，它把请求转到内部 listener 上的 `/<推理命名空间>/<service>/v1/...`（KServe 路由），由该池的 endpoint picker 选 Pod；没有开启时，它把请求转给服务的工作负载，工作负载答的是标准的 OpenAI 路径。模型路由不认识的模型（平台没有发布的）退回数据面内部监听器。只有开启 endpoint picker 时才会存在按模型的路由对象。
 
-**AD9 — 自动扩缩容是对象自己的，不是第二个对象。** 策略变成 `spec.scaling` 的上下界，关闭自动扩缩容时控制器用 merge patch 钉住 `spec.replicas`，免得残留的扩缩器跟手动改副本数打架。
+**AD9 — 扩缩容决策由 Controller 管理，工作负载变更仍走普通 Reconcile。** Runtime Autoscaler 根据负载观测计算逻辑副本目标并发布普通期望状态事件。vLLM 路径更新 `LLMInferenceService.spec.replicas`；SGLang PD 路径更新各角色 StatefulSet 的 `EngineGroups × PodGroupSize`，并同步 rank-0 discovery Service。没有 KServe autoscaler 或 HPA 与其争抢副本数。
 
 **AD10 — 队伍来自标签，gang 来自调度器。** 只有多 Pod 副本、且 Volcano gang 调度开启、且不是 HAMi 切片时才写 PodGroup 和它的 Volcano 注解；HAMi 切片由 HAMi 自己的调度器放置，Volcano 管不到。
 
@@ -98,7 +99,7 @@ rpc UpdateInferenceServiceTopology(UpdateInferenceServiceTopologyRequest)
 
 ## 7. 自动扩缩容
 
-服务上的策略变成对象上的上下界 `spec.scaling{minReplicas,maxReplicas}`；允许缩到零的服务其下界是 `0`。工作负载按什么信号扩缩是运行时自己的事，平台不写触发器：写死的查询会在运行时改指标名的那一刻过期。关闭自动扩缩时，控制器在每次 apply 之后把 `spec.replicas` 钉住，手动改的副本数就是对象最终生效的值。扩缩器是运行时自己的，不是另建的 HPA。
+Controller 内的 `runtimeAutoscaler` 消费并发观测、评估服务策略并发布普通变更事件；它不会创建 KServe scaling block 或 HPA。Reconciler 将逻辑目标应用到 vLLM 的 `LLMInferenceService.spec.replicas`，或 SGLang PD 的 Prefill/Decode StatefulSet。多机工作负载的一个逻辑副本始终是完整 rank 组。SGLang PD 默认只自动扩缩 Decode，Prefill 通过 `prefill_enabled` 按服务显式开启；角色目标以 Engine Group 计数，StatefulSet 数量则是物理 rank Pod 数。SGLang 原生 PD 当前不支持缩容到零，每个角色至少保留一个组。
 
 ## 8. 错误
 

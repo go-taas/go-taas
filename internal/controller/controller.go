@@ -141,7 +141,7 @@ func (c *Controller) SetModelWarmupReconciler(reconciler *ModelWarmupReconciler)
 // background because broker clients differ in whether Subscribe blocks;
 // Run only owns the overall lifecycle.
 func (c *Controller) Run(ctx context.Context) error {
-	errCh := make(chan error, 4)
+	errCh := make(chan error, 8)
 
 	go func() {
 		if err := mq.SubscribeDurable(ctx, c.client, subjects.InferServiceChanges, "", func(msg mq.Message) error {
@@ -157,6 +157,23 @@ func (c *Controller) Run(ctx context.Context) error {
 			errCh <- err
 		}
 	}()
+	// Autoscaling consumes the same gateway concurrency reports that the
+	// infer module persists. The controller evaluates the already-published
+	// policy and republishes an ordinary desired-state event, so all engine
+	// lifecycle work still flows through the existing reconciler.
+	if autoscaler, ok := c.reconciler.(interface {
+		ApplyConcurrencyReport(context.Context, mq.Message) error
+		RunAutoscaling(context.Context)
+	}); ok {
+		go func() {
+			if err := mq.SubscribeDurable(ctx, c.client, subjects.InferServiceConcurrency, "", func(msg mq.Message) error {
+				return autoscaler.ApplyConcurrencyReport(ctx, msg)
+			}); err != nil {
+				errCh <- err
+			}
+		}()
+		go autoscaler.RunAutoscaling(ctx)
+	}
 	if c.modelTransfer != nil {
 		go func() {
 			if err := mq.SubscribeDurable(ctx, c.client, subjects.ModelTransfers, "", func(msg mq.Message) error {

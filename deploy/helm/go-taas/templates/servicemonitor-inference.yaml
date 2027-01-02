@@ -48,4 +48,11 @@ spec:
       path: {{ $sm.path }}
       interval: {{ $sm.interval }}
       scrapeTimeout: {{ $sm.scrapeTimeout }}
+      # SGLang does not emit Kubernetes identity labels itself. Attach them
+      # from endpoint discovery so the autoscaler can select each Engine Pod.
+      relabelings:
+        - sourceLabels: [__meta_kubernetes_namespace]
+          targetLabel: namespace
+        - sourceLabels: [__meta_kubernetes_pod_name]
+          targetLabel: pod
 {{- end }}

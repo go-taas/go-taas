@@ -245,8 +245,16 @@ func (r *k8sReconciler) buildLLMInferenceService(ctx context.Context, evt change
 		return nil, nil
 	}
 
+	// Worker replicas are the service-level desired count for both
+	// single-node and multi-node vLLM. PD keeps its role-local Decode count.
+	// Writing the desired value into the first object avoids briefly applying
+	// the serveRoles default (one) before pinLLMInferenceReplicas patches it.
+	replicas := main.Replicas
+	if main.Name == serveRoleWorker {
+		replicas = clampReplicas(evt.Replicas)
+	}
 	spec := map[string]any{
-		"replicas": int64(main.Replicas),
+		"replicas": int64(replicas),
 		// A model pod holds its accelerator for its whole life, so a rollout
 		// that starts the replacement before stopping the old one cannot fit:
 		// the new pod stays Pending on the device the old one still holds and
@@ -515,29 +523,31 @@ func deleteLLMInferenceService(ctx context.Context, dyn dynamic.Interface, names
 	return nil
 }
 
-// scalingAvailableNote is the operator-visible reason a service with an
-// autoscaling policy still runs at a fixed replica count.
-const scalingAvailableNote = "the cluster has no KServe autoscaler (KEDA or WVA); " +
-	"the service keeps its replica count"
+// scalingManagedNote explains why the KServe object carries a pinned replica
+// count even when autoscaling is enabled: Go TaaS computes the target and
+// publishes a desired-state event; the normal reconciler applies that target.
+// KServe's own KEDA/WVA scaling block is intentionally not used.
+const scalingManagedNote = "replica targets are managed by the Go TaaS runtime autoscaler; " +
+	"KServe autoscaling is not used"
 
-// notePinnedReplicas records, once per service, that a requested autoscaling
-// policy cannot be honored here. KServe rejects a scaling block that names no
-// autoscaler, and it rejects replicas next to one, so a policy only becomes a
-// scaling block when the cluster actually runs the autoscaler it names.
+// notePinnedReplicas records, once per service, that the KServe replica field
+// is intentionally kept under Go TaaS control. This is not a fixed-capacity
+// fallback: enabled policies are evaluated by runtimeAutoscaler, which sends
+// updated desired replica counts through the ordinary reconciliation path.
 func notePinnedReplicas(evt changeEvent) {
 	if evt.Autoscaling == nil || !evt.Autoscaling.Enabled {
 		return
 	}
-	if _, seen := autoscalingUnsupported.LoadOrStore(evt.ServiceID, struct{}{}); seen {
+	if _, seen := autoscalingManagedNoted.LoadOrStore(evt.ServiceID, struct{}{}); seen {
 		return
 	}
-	logger.S().Infow("controller: autoscaling requested but unavailable; keeping the fixed replica count",
-		"service_id", evt.ServiceID, "name", evt.Name, "note", scalingAvailableNote)
+	logger.S().Infow("controller: autoscaling managed by Go TaaS runtime autoscaler",
+		"service_id", evt.ServiceID, "name", evt.Name, "note", scalingManagedNote)
 }
 
-// autoscalingUnsupported remembers the services already reported as unable to
-// scale, so a resync does not repeat the warning for every service.
-var autoscalingUnsupported sync.Map
+// autoscalingManagedNoted remembers services already reported as using the
+// Go TaaS autoscaler, so a resync does not repeat the informational message.
+var autoscalingManagedNoted sync.Map
 
 // pinLLMInferenceReplicas sets the service's replica count when autoscaling is
 // off, so a manual scale is not fought by a stale autoscaler.

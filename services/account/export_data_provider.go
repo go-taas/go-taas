@@ -322,4 +322,5 @@ func (p *DBExportDataProvider) accountRows(ctx context.Context, orgID, userID st
 // JSON and CSV forms are stable and unambiguous.
 func formatExportTime(t time.Time) string {
 	return t.UTC().Format(time.RFC3339)
+
 }

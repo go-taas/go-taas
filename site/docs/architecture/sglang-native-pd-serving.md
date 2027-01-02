@@ -73,6 +73,18 @@ The router is the request-facing component for the disaggregated deployment. It 
 
 Go TaaS supplies the router configuration and workload integration; it does not replace the router's runtime scheduling logic.
 
+## Kubernetes lifecycle and Engine Group scaling
+
+Native SGLang PD does not create an `LLMInferenceService`. The controller owns the Kubernetes lifecycle for this path: one StatefulSet and headless Service per role; one rank-0 discovery Service per logical Engine Group; and a Router Deployment/Service with a dedicated ServiceAccount, Role and RoleBinding. The stable frontend Service switches to the Router only after the Router and all required leader endpoints are healthy.
+
+A role's configured replicas are its **logical Engine Group count**, not its StatefulSet Pod count:
+
+`statefulset replicas = role Engine Groups × role PodGroupSize`
+
+For example, Prefill groups of eight rank Pods scale from 16 to 24 Pods when the target changes from two to three groups; Decode remains unchanged. Scale-down withdraws the affected group's discovery Service before patching its StatefulSet, so the Router stops sending new requests before Kubernetes removes that group's ranks.
+
+Prefill and Decode targets are independent. Decode autoscaling is the default; Prefill autoscaling requires the service policy's `prefill_enabled: true`. With Prometheus configured, the controller sums fresh `sglang:num_queue_reqs` and `sglang:num_running_reqs` from ready rank-0 Pods by role. A role-less legacy concurrency report continues to target Decode. Pending targets are committed only after the matching reconcile succeeds; newer demand supersedes older pending work, and failed reconciles release the matching pending marker for retry. Native PD keeps at least one Engine Group per role and does not currently scale to zero.
+
 ## Native PD KV transfer
 
 The native PD path separates prompt processing from token generation:

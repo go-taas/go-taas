@@ -73,6 +73,18 @@ Router 是分离式服务面向请求的入口组件。它根据 SGLang Router �
 
 Go TaaS 负责提供 Router 配置及其工作负载集成，不替代 Router 的运行时调度逻辑。
 
+## Kubernetes 生命周期与 Engine Group 扩缩容
+
+SGLang 原生 PD 不创建 `LLMInferenceService`。该路径的 Kubernetes 生命周期由 Controller 管理：每个角色一个 StatefulSet 和 Headless Service；每个逻辑 Engine Group 一个 rank-0 discovery Service；以及带独立 ServiceAccount、Role、RoleBinding 的 Router Deployment/Service。只有 Router 和所有必需的 leader endpoint 健康后，稳定 frontend Service 才切换到 Router。
+
+角色配置的副本数是**逻辑 Engine Group 数量**，不是 StatefulSet Pod 数：
+
+`statefulset replicas = role Engine Groups × role PodGroupSize`
+
+例如 Prefill 每组包含 8 个 rank Pod，目标从 2 组扩到 3 组时，StatefulSet Pod 数从 16 变为 24，Decode 保持不变。缩容时先撤销受影响组的 discovery Service，再 patch StatefulSet，确保 Kubernetes 删除该组 rank 前 Router 已停止向该组发送新请求。
+
+Prefill 与 Decode 的目标相互独立。默认自动扩缩 Decode；Prefill 需要在服务策略中设置 `prefill_enabled: true`。配置 Prometheus 后，Controller 按角色汇总就绪 rank-0 Pod 上新鲜的 `sglang:num_queue_reqs` 与 `sglang:num_running_reqs`。不带 role 的旧版并发报告仍映射到 Decode。只有匹配的 reconcile 成功后才提交 pending 目标；新需求覆盖旧目标，失败的 reconcile 释放对应 pending 标记以便重试。原生 PD 每个角色至少保留一个 Engine Group，当前不支持缩容到零。
+
 ## 原生 PD KV 传输
 
 原生 PD 路径将 Prompt 处理与 Token 生成分离：

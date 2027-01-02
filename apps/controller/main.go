@@ -103,6 +103,15 @@ func main() {
 	if err := reconciler.SetSGLangRouterConfig(cfg.Controller.SGLangRouterImage, cfg.Controller.SGLangRouterArgs); err != nil {
 		logger.S().Fatalw("invalid SGLang Router configuration", "err", err)
 	}
+	// Native SGLang PD autoscaling reads role-specific queue depth from the
+	// Prometheus instance used by the resource-metrics page. Keep this an
+	// optional capability so test/custom Reconciler implementations do not
+	// have to expose Kubernetes-specific metrics configuration.
+	if metricsConfigurable, ok := reconciler.(interface {
+		SetSGLangAutoscalingPrometheus(baseURL string, timeout time.Duration)
+	}); ok {
+		metricsConfigurable.SetSGLangAutoscalingPrometheus(cfg.ResourceMetrics.PrometheusURL, cfg.ResourceMetrics.PrometheusTimeout)
+	}
 	if err := reconciler.SetSGLangMooncakeConfig(
 		controller.SGLangMooncakeConfig{
 			Enabled:             cfg.Controller.Mooncake.Enabled,

@@ -2,15 +2,20 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/kubernetes/fake"
+	ktesting "k8s.io/client-go/testing"
 
 	"github.com/go-taas/go-taas/pkg/mq"
 )
@@ -164,6 +169,142 @@ func TestApplyUpsertRejectsEventWithoutEngineImage(t *testing.T) {
 // count: the platform pins the requested count, so "current" has to come from
 // the pods that are actually ready, otherwise a serving service reports 0 and
 // the console shows a service that is neither scaling nor serving.
+func TestApplyUpsertScaleToZeroSkipsEngineReadiness(t *testing.T) {
+	r := testReconciler()
+	client := mq.NewFake()
+	r.statusPublisher = client
+	probed := false
+	r.engineProber = func(context.Context, string, int) bool {
+		probed = true
+		return false
+	}
+	var reports []statusReport
+	require.NoError(t, client.Subscribe(context.Background(), mq.DefaultSubjects().InferServiceStatus, func(msg mq.Message) error {
+		var report statusReport
+		if err := json.Unmarshal(msg.Body, &report); err != nil {
+			return err
+		}
+		reports = append(reports, report)
+		return nil
+	}))
+	evt := testChangeEvent("upsert", "scale-zero")
+	evt.Replicas = 0
+	evt.Autoscaling = &autoscalingPolicy{Enabled: true, ScaleToZero: true}
+	require.NoError(t, r.applyUpsert(context.Background(), evt))
+	require.False(t, probed, "scale-to-zero must not wait for an engine that has no Pods")
+	require.NotEmpty(t, reports)
+	require.NotNil(t, reports[len(reports)-1].Autoscaling)
+	assert.Equal(t, "scaled-to-zero", reports[len(reports)-1].Autoscaling.State)
+	assert.Equal(t, 0, reports[len(reports)-1].Autoscaling.CurrentReplicas)
+	assert.Equal(t, 0, reports[len(reports)-1].Autoscaling.DesiredReplicas)
+}
+
+// TestApplyUpsertRestoresFromScaleToZero covers the full vLLM cold-start
+// path after an idle scale-to-zero period. The zero-replica event must not
+// probe a missing engine; the next non-zero event must recreate the workload,
+// wait for the engine to answer, and report the service as steady.
+func TestApplyUpsertRestoresFromScaleToZero(t *testing.T) {
+	r := testReconciler()
+	client := mq.NewFake()
+	r.statusPublisher = client
+
+	var reports []statusReport
+	require.NoError(t, client.Subscribe(context.Background(), mq.DefaultSubjects().InferServiceStatus, func(msg mq.Message) error {
+		var report statusReport
+		if err := json.Unmarshal(msg.Body, &report); err != nil {
+			return err
+		}
+		reports = append(reports, report)
+		return nil
+	}))
+
+	probes := 0
+	r.engineProber = func(context.Context, string, int) bool {
+		probes++
+		return false
+	}
+	evt := testChangeEvent("upsert", "scale-zero-recovery")
+	evt.Autoscaling = &autoscalingPolicy{Enabled: true, MinReplicas: 0, MaxReplicas: 2, ScaleToZero: true}
+	evt.Replicas = 0
+
+	require.NoError(t, r.applyUpsert(context.Background(), evt))
+	require.Zero(t, probes, "scale-to-zero must not probe an engine that has no Pods")
+	require.NotEmpty(t, reports)
+	require.NotNil(t, reports[len(reports)-1].Autoscaling)
+	assert.Equal(t, "scaled-to-zero", reports[len(reports)-1].Autoscaling.State)
+
+	// Simulate the Kubernetes workload controller scheduling the replacement
+	// Pod after the autoscaler publishes the first non-zero desired target.
+	readyPod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "scale-zero-recovery-engine",
+			Namespace: reconcileNamespace,
+			Labels:    map[string]string{serviceLabelKey: evt.ServiceID},
+		},
+		Spec: corev1.PodSpec{NodeName: "gpu-node-1"},
+		Status: corev1.PodStatus{
+			PodIP: "10.0.0.10",
+			Conditions: []corev1.PodCondition{{
+				Type: corev1.PodReady, Status: corev1.ConditionTrue,
+			}},
+		},
+	}
+	_, err := r.clientset.CoreV1().Pods(r.namespace).Create(context.Background(), readyPod, metav1.CreateOptions{})
+	require.NoError(t, err)
+
+	r.engineProber = func(_ context.Context, host string, port int) bool {
+		probes++
+		assert.Equal(t, "10.0.0.10", host)
+		assert.Equal(t, enginePort, port)
+		return true
+	}
+	evt.Replicas = 1
+	require.NoError(t, r.applyUpsert(context.Background(), evt))
+
+	deployment, err := r.clientset.AppsV1().Deployments(r.namespace).Get(
+		context.Background(), evt.Name, metav1.GetOptions{},
+	)
+	require.NoError(t, err)
+	require.NotNil(t, deployment.Spec.Replicas)
+	assert.Equal(t, int32(1), *deployment.Spec.Replicas,
+		"the first non-zero target must restore the workload replica")
+
+	assert.Equal(t, 1, probes, "the restored engine must pass the readiness probe")
+	require.NotEmpty(t, reports)
+	final := reports[len(reports)-1]
+	assert.Equal(t, "running", final.State)
+	require.NotNil(t, final.Autoscaling)
+	assert.Equal(t, "steady", final.Autoscaling.State)
+	assert.Equal(t, 1, final.Autoscaling.CurrentReplicas)
+	assert.Equal(t, 1, final.Autoscaling.DesiredReplicas)
+
+	sawStarting := false
+	for _, report := range reports {
+		if report.State == "starting" {
+			sawStarting = true
+			break
+		}
+	}
+	assert.True(t, sawStarting, "restoring from zero must report starting before running")
+}
+
+func TestAutoscalingResyncEventRestoresWorkingSetWithoutKubernetesReconcile(t *testing.T) {
+	r := testReconciler()
+	r.autoscaler = newRuntimeAutoscaler(r)
+	evt := testChangeEvent(eventTypeAutoscalingResync, "autoscaling-resync")
+	evt.ServiceID = "service-resync"
+	evt.Autoscaling = &autoscalingPolicy{Enabled: true, MinReplicas: 1, MaxReplicas: 4, TargetConcurrency: 8}
+	body, err := json.Marshal(evt)
+	require.NoError(t, err)
+	require.NoError(t, r.ApplyInferServiceChange(context.Background(), mq.Message{Body: body}))
+	got, ok := r.autoscaler.events[evt.ServiceID]
+	require.True(t, ok, "autoscaling resync event must restore the working set")
+	assert.True(t, got.Autoscaling.Enabled)
+	deployments, err := r.clientset.AppsV1().Deployments(r.namespace).List(context.Background(), metav1.ListOptions{})
+	require.NoError(t, err)
+	assert.Empty(t, deployments.Items, "resync must not recreate or scale Kubernetes workloads")
+}
+
 func TestRunningStatusReportsTheServedReplicaCount(t *testing.T) {
 	evt := testChangeEvent("upsert", "demo")
 	ready := func(name string, ready bool) *corev1.Pod {
@@ -234,4 +375,92 @@ func TestNewReconcilerCarriesWarmupHostPath(t *testing.T) {
 		WeightsConfig{}, nil)
 	assert.Equal(t, "/models", plain.(*k8sReconciler).warmupHostPath,
 		"the default warmup directory is also mounted")
+}
+
+func TestApplyUpsertDoesNotRememberSupersededEvent(t *testing.T) {
+	r := testReconciler()
+	r.autoscaler = newRuntimeAutoscaler(r)
+	r.serviceState = func(context.Context, string) (string, time.Time, bool, error) {
+		return "stopped", time.Time{}, true, nil
+	}
+
+	evt := testChangeEvent("upsert", "obsolete")
+	r.autoscaler.pending[evt.ServiceID] = evt.Replicas
+	evt.Autoscaling = &autoscalingPolicy{
+		Enabled: true, MinReplicas: 1, MaxReplicas: 8, TargetConcurrency: 10,
+	}
+	require.NoError(t, r.applyUpsert(context.Background(), evt))
+
+	if _, ok := r.autoscaler.events[evt.ServiceID]; ok {
+		t.Fatal("superseded event must not enter the autoscaler working set")
+	}
+	if _, ok := r.autoscaler.pending[evt.ServiceID]; ok {
+		t.Fatal("superseded event must release its matching pending target")
+	}
+}
+
+func TestApplyUpsertFailureReleasesPendingTargetForRetry(t *testing.T) {
+	client := mq.NewFake()
+	r := testReconciler()
+	r.statusPublisher = client
+	r.autoscaler = newRuntimeAutoscaler(r)
+
+	committed := testChangeEvent("upsert", "retry-after-api-failure")
+	committed.Autoscaling = &autoscalingPolicy{
+		Enabled: true, MinReplicas: 1, MaxReplicas: 8, TargetConcurrency: 10,
+	}
+	r.autoscaler.remember(committed)
+
+	desired := committed
+	desired.Replicas = 3
+	r.autoscaler.pending[desired.ServiceID] = desired.Replicas
+
+	// Fail the real Kubernetes PVC create path, after the autoscaler has
+	// published and reserved the desired replica target.
+	pvcCreateFailed := false
+	r.clientset.(*fake.Clientset).PrependReactor("create", "persistentvolumeclaims",
+		func(ktesting.Action) (bool, runtime.Object, error) {
+			pvcCreateFailed = true
+			return true, nil, errors.New("simulated Kubernetes API outage")
+		})
+
+	var published []changeEvent
+	if err := client.Subscribe(context.Background(), mq.DefaultSubjects().InferServiceChanges,
+		func(msg mq.Message) error {
+			var got changeEvent
+			if err := json.Unmarshal(msg.Body, &got); err != nil {
+				return err
+			}
+			published = append(published, got)
+			return nil
+		}); err != nil {
+		t.Fatalf("subscribe to desired-state events: %v", err)
+	}
+
+	if err := r.applyUpsert(context.Background(), desired); err == nil {
+		t.Fatal("expected reconcile failure from simulated Kubernetes API outage")
+	}
+	if !pvcCreateFailed {
+		t.Fatal("expected reconcile to reach the Kubernetes PVC create request")
+	}
+	if _, ok := r.autoscaler.pending[desired.ServiceID]; ok {
+		t.Fatal("failed reconcile must release its pending target")
+	}
+
+	body, err := json.Marshal(concurrencyReport{ServiceID: committed.ServiceID, InFlight: 21})
+	if err != nil {
+		t.Fatalf("marshal concurrency report: %v", err)
+	}
+	if err := r.autoscaler.applyConcurrency(context.Background(), mq.Message{Body: body}); err != nil {
+		t.Fatalf("retry autoscaling decision after reconcile failure: %v", err)
+	}
+	if len(published) != 1 {
+		t.Fatalf("retry published %d desired-state events, want 1", len(published))
+	}
+	if published[0].Replicas != 3 {
+		t.Fatalf("retry target = %d replicas, want 3", published[0].Replicas)
+	}
+	if got := r.autoscaler.pending[desired.ServiceID]; got != 3 {
+		t.Fatalf("retry pending target = %d, want 3", got)
+	}
 }

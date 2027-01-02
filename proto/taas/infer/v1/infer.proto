@@ -769,6 +769,9 @@ message InferenceServiceSummary {
   // exists or no resolver is wired.
   string pool_id = 27;
   string pool_name = 28;
+  bool prefill_enabled = 29;
+  // prefill_autoscaling_supported is true only for native SGLang PD services.
+  bool prefill_autoscaling_supported = 30;
 }
 
 
@@ -1054,9 +1057,9 @@ message GetInferenceEndpointResponse {
   string base_url = 2;
 }
 
-// AutoscalingPolicy is the six-field autoscaling policy (feature #16,
-// AD2). It is stored as a jsonb column on inference_services and as the
-// singleton global-default row.
+// AutoscalingPolicy is the autoscaling policy (feature #16, AD2).
+// It is stored as a jsonb column on inference_services and as the
+// singleton global-default row. PrefillEnabled is per-service only.
 message AutoscalingPolicy {
   bool enabled = 1;
   int32 min_replicas = 2;
@@ -1064,6 +1067,10 @@ message AutoscalingPolicy {
   int32 target_concurrency = 4;
   bool scale_to_zero = 5;
   int32 cooldown_seconds = 6;
+  // prefill_enabled opts a native SGLang PD service into independent
+  // Prefill autoscaling. It is per-service and defaults to false so
+  // existing services retain Decode-only autoscaling.
+  bool prefill_enabled = 7;
 }
 
 // AutoscalingState is the closed enum the consoles render badges from
@@ -1091,6 +1098,16 @@ message AutoscalingStatus {
   int64 last_scaling_event_at = 6;
   // error_reason is populated when state = ERROR (FR3.4).
   string error_reason = 7;
+  map<string, AutoscalingRoleStatus> role_status = 8;
+}
+
+message AutoscalingRoleStatus {
+  int32 current_concurrency = 1;
+  int32 desired_groups = 2;
+  int32 ready_groups = 3;
+  int32 desired_pods = 4;
+  int32 ready_pods = 5;
+  int32 updated_pods = 6;
 }
 
 message GetAutoscalingPolicyRequest {}
